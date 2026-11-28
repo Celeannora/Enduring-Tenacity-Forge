@@ -30,28 +30,14 @@ Node.js or Java are needed.
 - Forge is GPL-3.0 and runs as a separate local program; see
   [`bridges/forge-bridge/README.md`](bridges/forge-bridge/README.md).
 
-## Launch on Windows (existing Node.js install)
+## Older launcher file
 
-Double-click **`Start MTG Deck Builder.cmd`** in this folder. It opens a visible
-terminal, starts the current checkout, and opens your browser when the app is
-ready. No administrator permissions are needed.
-
-- Keep the terminal open while using the app. Its menu offers **O** (open app),
-  **S** (stop), **R** (start/restart), **L** (logs) and **Q** (quit). Stop, quit,
-  Ctrl+C or closing the terminal stops only a server started by this launcher.
-- The address stays **http://localhost:5173**, preserving the same browser origin
-  and IndexedDB. Use the same browser/profile as before.
-- If the older ZIP copy is running, the terminal displays its PID and asks you to
-  type `YES` before stopping that exact legacy process. A changed listener is
-  refused. An unrelated program using the address is never stopped.
-- If another launcher already has the current checkout running, this launcher
-  borrows it and will not stop it. A foreign process on the port is refused with
-  instructions to free the port; no alternate address is selected.
-- First use requires Node.js LTS. Missing dependencies are reported with the
-  `npm ci --ignore-scripts` command; no download or install is started by default.
-  Run that command only after confirming you want to download the dependencies.
-- Startup diagnostics stay local in the ignored `.hermes/launcher/logs/` folder.
-  Keep the launcher together with `scripts/` and the rest of this checkout.
+`Start MTG Deck Builder.cmd` now does exactly the same as `Setup and Play.cmd`,
+so either file works. Running `scripts\Start-DeckBuilder.ps1` directly before
+setup has finished also hands off to setup automatically. Once running, the
+terminal menu offers **O** (open app), **S** (stop), **R** (start/restart),
+**L** (logs) and **Q** (quit). The address stays **http://localhost:5173**, so
+your browser data is kept.
 
 Launcher checks (Windows): `node --test tests/launcher.test.mjs` and
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/launcher-gui.ps1`.

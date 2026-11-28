@@ -296,6 +296,7 @@ try {
     }
     $launcherArgs = @{ Port = $Port }
     if ($NoBrowser) { $launcherArgs.NoBrowser = $true }
+    $env:ETF_SETUP_ACTIVE = '1'
     & (Join-Path $PSScriptRoot 'Start-DeckBuilder.ps1') @launcherArgs
 } finally {
     if (-not $SetupOnly) { Stop-Engine $engine }
