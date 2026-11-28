@@ -1,0 +1,40 @@
+# Node
+node_modules/
+dist/
+coverage/
+*.log
+
+# Process artifacts
+.sisyphus/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.env
+.venv/
+venv/
+*.egg-info/
+build/
+
+# App data (runtime artifacts at repo root; bundled source data under src/ is tracked)
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Meta refresh raw response cache
+/.cache/meta-refresh/
+dist-preview/
+
+# Local agent plans, archives, diagnostic reports and temporary outputs
+/.hermes/

@@ -1,0 +1,1191 @@
+{
+  "schemaVersion": 1,
+  "format": "standard",
+  "updatedAt": "2026-08-29",
+  "source": "MTGGoldfish representative Standard decklists fetched by scripts/refreshMetaSnapshot.ts",
+  "notes": "Inclusion frequency across 15 fetched representative mainboards; topDeckPresence is a published-list presence proxy, not a win rate.",
+  "cards": [
+    {
+      "name": "Island",
+      "playRate": 0.3333,
+      "copiesAvg": 1.6,
+      "topDeckPresence": 0.3333
+    },
+    {
+      "name": "Swamp",
+      "playRate": 0.3333,
+      "copiesAvg": 1.2,
+      "topDeckPresence": 0.3333
+    },
+    {
+      "name": "Multiversal Passage",
+      "playRate": 0.3333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.3333
+    },
+    {
+      "name": "Plains",
+      "playRate": 0.3333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.3333
+    },
+    {
+      "name": "Starting Town",
+      "playRate": 0.3333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.3333
+    },
+    {
+      "name": "Mountain",
+      "playRate": 0.2667,
+      "copiesAvg": 1.25,
+      "topDeckPresence": 0.2667
+    },
+    {
+      "name": "Erode",
+      "playRate": 0.2667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2667
+    },
+    {
+      "name": "Hallowed Fountain",
+      "playRate": 0.2667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2667
+    },
+    {
+      "name": "Soulstone Sanctuary",
+      "playRate": 0.2667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2667
+    },
+    {
+      "name": "Spell Snare",
+      "playRate": 0.2667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2667
+    },
+    {
+      "name": "Steam Vents",
+      "playRate": 0.2667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2667
+    },
+    {
+      "name": "Burst Lightning",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Forest",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Gloomlake Verge",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Godless Shrine",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Great Hall of the Biblioplex",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Requiting Hex",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Riverpyre Verge",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Spirebluff Canal",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Stock Up",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Watery Grave",
+      "playRate": 0.2,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.2
+    },
+    {
+      "name": "Icetill Explorer",
+      "playRate": 0.1333,
+      "copiesAvg": 1.5,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Superior Spider-Man",
+      "playRate": 0.1333,
+      "copiesAvg": 1.5,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Tersa Lightshatter",
+      "playRate": 0.1333,
+      "copiesAvg": 1.5,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Abandoned Air Temple",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Ba Sing Se",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Bitter Triumph",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Cavern of Souls",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Channeled Dragonfire",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Concealed Courtyard",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Earthbender Ascension",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Enduring Curiosity",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Escape Tunnel",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Esper Origins",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Fabled Passage",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Firebending Lesson",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Flitterwing Nuisance",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Floodfarm Verge",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Floodpits Drowner",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Greasewrench Goblin",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Hexing Squelcher",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Hidden Lair",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Hired Claw",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Jeskai Revelation",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Llanowar Elves",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Mightform Harmonizer",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Mistrise Village",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "No More Lies",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Nova Hellkite",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Petrified Hamlet",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Practiced Offense",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Restless Reef",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Sacred Foundry",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Sazh's Chocobo",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Shattered Sanctum",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Shoot the Sheriff",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Spell Pierce",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Stormcarved Coast",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Strategic Betrayal",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Sundown Pass",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Tablet of Discovery",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "The Wondrous Wasp",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Voice of Victory",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Winternight Stories",
+      "playRate": 0.1333,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.1333
+    },
+    {
+      "name": "Sleight of Hand",
+      "playRate": 0.0667,
+      "copiesAvg": 2,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Aang, Swift Savior",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Abandon Attachments",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Accumulate Wisdom",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Amalia Benavides Aguirre",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Ardyn, the Usurper",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Artist's Talent",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Aunt May",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Avatar's Wrath",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Aven Interrupter",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Avengers Disassembled",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Bleachbone Verge",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Blood Crypt",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Bloodghast",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Breeding Pool",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Bringer of the Last Gift",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Broadside Barrage",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Carnage, Crimson Chaos",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Case of the Uneaten Feast",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Colorstorm Stallion",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Combustion Technique",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Consult the Star Charts",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Cool but Rude",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Cori Mountain Monastery",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Corpses of the Lost",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Dark Knight's Greatsword",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Day of Black Sun",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Day of Judgment",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Daydream",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Deadly Cover-Up",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Deceit",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Deep-Cavern Bat",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Demolition Field",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Desolation Prowler",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Disruptive Stormbrood",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Dissection Practice",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Doomsday Excruciator",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Dream Beavers",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Duress",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Dyadrine, Synthesis Amalgam",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Eddymurk Crab",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Elven Passage",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Emberheart Challenger",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Emeritus of Ideation",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Essence Channeler",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Flashback",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Formidable Speaker",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Forsaken Miner",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Get Lost",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Get Out",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Glen Elendra Guardian",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Glimpse the Core",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Gollum, Riddle Master",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Haliya, Guided by Light",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Hardened Academic",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Hearth Elemental",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "High Noon",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Hinterland Sanctifier",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Hushwood Verge",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Impractical Joke",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Inevitable Defeat",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Inspiring Vantage",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Inti, Seneschal of the Sun",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Iridescent Vinelasher",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Iroh's Demonstration",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Iron-Shield Elf",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "It'll Quench Ya!",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Jadzi, Steward of Fate",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Kaito, Bane of Nightmares",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Kellan, Planar Trailblazer",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Kiora, the Rising Tide",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Lightning Helix",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Lumbering Worldwagon",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Lunar Convocation",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "M.O.D.O.K.",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Malcolm, Alluring Scoundrel",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Marauding Mako",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Meltstrider's Resolve",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Meticulous Archive",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Momo, Friendly Flier",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Moonshadow",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Moseo, Vein's New Dean",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Mossborn Hydra",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Negate",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Nighthowl Pursuer",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "North Wind Avatar",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Oblivious Bookworm",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Opt",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Ouroboroid",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Overgrown Tomb",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Overlord of the Balemurk",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Prismari Charm",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Promising Vein",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Quantum Riddler",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Raise the Past",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Rapid Rescue",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Razorkin Needlehead",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Realm of Koh",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Restless Anchorage",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Sage of the Skies",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Sapling Nursery",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Scalding Viper",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Sear",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Shared Roots",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Shock",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Skycoach Conductor",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Smaug the Magnificent",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Springleaf Drum",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Spyglass Siren",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Starfield Shepherd",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Starscape Cleric",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Steamcore Scholar",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Stirring Hopesinger",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Sunbillow Verge",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Sunderflock",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Sunset Saboteur",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Surrak, Elusive Hunter",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Temple Garden",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Thor, God of Thunder",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Three Steps Ahead",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Tishana's Tidebinder",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Together as One",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Tokka & Rahzar, Terrible Twos",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Town Greeter",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Traumatic Critique",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Undercity Sewers",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Vibrant Outburst",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Wan Shi Tong, Librarian",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Wastewood Verge",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "We Say Thee Nay!",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Wistfulness",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Zhao, the Moon Slayer",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    },
+    {
+      "name": "Zoraline, Cosmos Caller",
+      "playRate": 0.0667,
+      "copiesAvg": 1,
+      "topDeckPresence": 0.0667
+    }
+  ]
+}

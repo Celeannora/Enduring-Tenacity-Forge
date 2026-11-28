@@ -1,0 +1,2313 @@
+[
+  {
+    "name": "Abandoned Air Temple",
+    "roles": []
+  },
+  {
+    "name": "Abrade",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Aclazotz, Deepest Betrayal // Temple of the Dead",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Aetherize",
+    "roles": []
+  },
+  {
+    "name": "Aftermath Analyst",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Agatha's Soul Cauldron",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Ajani, Caller of the Pride",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Alesha, Who Laughs at Fate",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "An Offer You Can't Refuse",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Anim Pakal, Thousandth Moon",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Annie Joins Up",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Annul",
+    "roles": []
+  },
+  {
+    "name": "Anzrag, the Quake-Mole",
+    "roles": []
+  },
+  {
+    "name": "Appa, Steadfast Guardian",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Arabella, Abandoned Doll",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Archangel of Tithes",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Archdruid's Charm",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Archmage of Runes",
+    "roles": [
+      "Payoff",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Arid Archway",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Artist's Talent",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Assassin's Trophy",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Aunt May",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Aurelia, the Law Above",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Aurelia, the Warleader",
+    "roles": []
+  },
+  {
+    "name": "Authority of the Consuls",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Aven Interrupter",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Badgermole Cub",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Balmor, Battlemage Captain",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Banishing Light",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Banner of Kinship",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Bartolomé del Presidio",
+    "roles": []
+  },
+  {
+    "name": "Basilisk Collar",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Baylen, the Haymaker",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Bender's Waterskin",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Beseech the Mirror",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Bitter Triumph",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Blasphemous Edict",
+    "roles": []
+  },
+  {
+    "name": "Blazemire Verge",
+    "roles": []
+  },
+  {
+    "name": "Blood Crypt",
+    "roles": []
+  },
+  {
+    "name": "Bloodghast",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Bloodletter of Aclazotz",
+    "roles": []
+  },
+  {
+    "name": "Bloodthirsty Conqueror",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Bloom Tender",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Bloomvine Regent // Claim Territory",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Blossoming Tortoise",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Bolt Bend",
+    "roles": []
+  },
+  {
+    "name": "Boltwave",
+    "roles": []
+  },
+  {
+    "name": "Bonehoard Dracosaur",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Boros Charm",
+    "roles": []
+  },
+  {
+    "name": "Bramble Familiar // Fetch Quest",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Brass's Bounty",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Brass's Tunnel-Grinder // Tecutlan, the Searing Rift",
+    "roles": []
+  },
+  {
+    "name": "Breeding Pool",
+    "roles": []
+  },
+  {
+    "name": "Bria, Riptide Rogue",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Bristly Bill, Spine Sower",
+    "roles": []
+  },
+  {
+    "name": "Burnished Hart",
+    "roles": []
+  },
+  {
+    "name": "Bushwhack",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Buster Sword",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Camellia, the Seedmiser",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Cancel",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Caretaker's Talent",
+    "roles": [
+      "Payoff",
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Carnelian Orb of Dragonkind",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Cathar Commando",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Cavern of Souls",
+    "roles": []
+  },
+  {
+    "name": "Chameleon, Master of Disguise",
+    "roles": []
+  },
+  {
+    "name": "Chandra, Flameshaper",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Chandra, Spark Hunter",
+    "roles": [
+      "Payoff",
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Charming Prince",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Charred Foyer // Warped Space",
+    "roles": []
+  },
+  {
+    "name": "Chimil, the Inner Sun",
+    "roles": []
+  },
+  {
+    "name": "Circuitous Route",
+    "roles": []
+  },
+  {
+    "name": "Claim Jumper",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Collector's Vault",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Commercial District",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Consuming Aberration",
+    "roles": []
+  },
+  {
+    "name": "Corrupted Conviction",
+    "roles": []
+  },
+  {
+    "name": "Coruscation Mage",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Craterhoof Behemoth",
+    "roles": []
+  },
+  {
+    "name": "Crib Swap",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Crime Novelist",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Crystal Fragments // Summon: Alexander",
+    "roles": []
+  },
+  {
+    "name": "Dark Confidant",
+    "roles": []
+  },
+  {
+    "name": "Dawn's Truce",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Day of Judgment",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Dazzling Denial",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Dazzling Theater // Prop Room",
+    "roles": []
+  },
+  {
+    "name": "Death Baron",
+    "roles": []
+  },
+  {
+    "name": "Deathcap Glade",
+    "roles": []
+  },
+  {
+    "name": "Decadent Dragon // Expensive Taste",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Delney, Streetwise Lookout",
+    "roles": []
+  },
+  {
+    "name": "Demand Answers",
+    "roles": []
+  },
+  {
+    "name": "Demolition Field",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Diamond Pick-Axe",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Disdainful Stroke",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Disenchant",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Doc Aurlock, Grizzled Genius",
+    "roles": []
+  },
+  {
+    "name": "Dollmaker's Shop // Porcelain Gallery",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Doubling Season",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Dour Port-Mage",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Dragonhawk, Fate's Tempest",
+    "roles": []
+  },
+  {
+    "name": "Dragonlord's Servant",
+    "roles": []
+  },
+  {
+    "name": "Dragonmaster Outcast",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Drakuseth, Maw of Flames",
+    "roles": []
+  },
+  {
+    "name": "Dreamroot Cascade",
+    "roles": []
+  },
+  {
+    "name": "Dwynen, Gilt-Leaf Daen",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Eddie Brock // Venom, Lethal Protector",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Electro, Assaulting Battery",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Elspeth, Storm Slayer",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Elusive Otter // Grove's Bounty",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Elvish Archdruid",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Empyrean Eagle",
+    "roles": []
+  },
+  {
+    "name": "Enduring Courage",
+    "roles": []
+  },
+  {
+    "name": "Enduring Curiosity",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Enduring Innocence",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Enduring Tenacity",
+    "roles": []
+  },
+  {
+    "name": "Enduring Vitality",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Enter the Enigma",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Entity Tracker",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Escape Tunnel",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Essence Scatter",
+    "roles": []
+  },
+  {
+    "name": "Etali, Primal Storm",
+    "roles": []
+  },
+  {
+    "name": "Ethereal Armor",
+    "roles": []
+  },
+  {
+    "name": "Evendo, Waking Haven",
+    "roles": []
+  },
+  {
+    "name": "Evolving Wilds",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Exalted Sunborn",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Exemplar of Light",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Expedition Map",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Exsanguinate",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Fabled Passage",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Fake Your Own Death",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Fanatical Firebrand",
+    "roles": []
+  },
+  {
+    "name": "Feed the Swarm",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Felidar Retreat",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Final Showdown",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Finale of Revelation",
+    "roles": []
+  },
+  {
+    "name": "Firebrand Archer",
+    "roles": []
+  },
+  {
+    "name": "Fireshrieker",
+    "roles": []
+  },
+  {
+    "name": "Forensic Gadgeteer",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Forest",
+    "roles": []
+  },
+  {
+    "name": "Forsaken Miner",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Fountainport",
+    "roles": []
+  },
+  {
+    "name": "Freya Crescent",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Frontier Bivouac",
+    "roles": []
+  },
+  {
+    "name": "Fumigate",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Funeral Room // Awakening Hall",
+    "roles": [
+      "Payoff",
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Garruk's Uprising",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Generous Plunderer",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Get Lost",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Ghalta, Primal Hunger",
+    "roles": []
+  },
+  {
+    "name": "Ghalta, Stampede Tyrant",
+    "roles": []
+  },
+  {
+    "name": "Giada, Font of Hope",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Gilded Lotus",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Gishath, Sun's Avatar",
+    "roles": []
+  },
+  {
+    "name": "Gloomlake Verge",
+    "roles": []
+  },
+  {
+    "name": "Godless Shrine",
+    "roles": []
+  },
+  {
+    "name": "Goldvein Hydra",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Goldvein Pick",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Gonti, Night Minister",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Grab the Prize",
+    "roles": []
+  },
+  {
+    "name": "Grand Abolisher",
+    "roles": []
+  },
+  {
+    "name": "Great Train Heist",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Greedy Freebooter",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Growing Rites of Itlimoc // Itlimoc, Cradle of the Sun",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Guttersnipe",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Gwen Stacy // Ghost-Spider",
+    "roles": []
+  },
+  {
+    "name": "Halana and Alena, Partners",
+    "roles": []
+  },
+  {
+    "name": "Hallowed Fountain",
+    "roles": []
+  },
+  {
+    "name": "Harrier Strix",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Healer's Hawk",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Hedge Maze",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Hedge Shredder",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Hedron Archive",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Heraldic Banner",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Herd Heirloom",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Hero's Downfall",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Hexing Squelcher",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "High Fae Trickster",
+    "roles": []
+  },
+  {
+    "name": "Hinterland Sanctifier",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Homunculus Horde",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Honest Rutstein",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Hope Estheim",
+    "roles": []
+  },
+  {
+    "name": "Hulking Raptor",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Icetill Explorer",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Impact Tremors",
+    "roles": []
+  },
+  {
+    "name": "Imprisoned in the Moon",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Infestation Sage",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Ingenious Prodigy",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Innkeeper's Talent",
+    "roles": []
+  },
+  {
+    "name": "Inquisitive Glimmer",
+    "roles": []
+  },
+  {
+    "name": "Insatiable Avarice",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Insidious Fungus",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Inspiring Call",
+    "roles": [
+      "Payoff",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Inspiring Overseer",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Inti, Seneschal of the Sun",
+    "roles": []
+  },
+  {
+    "name": "Into the Flood Maw",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Iridescent Vinelasher",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Ishgard, the Holy See // Faith & Grief",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Island",
+    "roles": []
+  },
+  {
+    "name": "It'll Quench Ya!",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Jace Reawakened",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Jazal Goldmane",
+    "roles": []
+  },
+  {
+    "name": "Jidoor, Aristocratic Capital // Overture",
+    "roles": []
+  },
+  {
+    "name": "Kaito, Bane of Nightmares",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Kaito, Cunning Infiltrator",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Kambal, Profiteering Mayor",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Kefka, Court Mage // Kefka, Ruler of Ruin",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Kellan, the Fae-Blooded // Birthright Boon",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Koma, World-Eater",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Kona, Rescue Beastie",
+    "roles": []
+  },
+  {
+    "name": "Krenko, Mob Boss",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Kutzil, Malamet Exemplar",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Lady Octopus, Inspired Inventor",
+    "roles": []
+  },
+  {
+    "name": "Lathliss, Dragon Queen",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Lathril, Blade of the Elves",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Lightning Strike",
+    "roles": []
+  },
+  {
+    "name": "Lightning, Army of One",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Likeness Looter",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Liliana, Dreadhorde General",
+    "roles": [
+      "Payoff",
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Lindblum, Industrial Regency // Mage Siege",
+    "roles": []
+  },
+  {
+    "name": "Llanowar Elves",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Long River's Pull",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Loot, Exuberant Explorer",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Lumra, Bellow of the Woods",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Lyra Dawnbringer",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Maha, Its Feathers Night",
+    "roles": []
+  },
+  {
+    "name": "Malcolm, Alluring Scoundrel",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Marang River Regent // Coil and Catch",
+    "roles": []
+  },
+  {
+    "name": "Marauding Blight-Priest",
+    "roles": []
+  },
+  {
+    "name": "Marauding Mako",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Marvin, Murderous Mimic",
+    "roles": []
+  },
+  {
+    "name": "Massacre Girl, Known Killer",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Massacre Wurm",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Matzalantli, the Great Door // The Core",
+    "roles": []
+  },
+  {
+    "name": "Mentor of the Meek",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Meteor Golem",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Meticulous Archive",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Midgar, City of Mako // Reactor Raid",
+    "roles": []
+  },
+  {
+    "name": "Midnight Reaper",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Miles Morales // Ultimate Spider-Man",
+    "roles": []
+  },
+  {
+    "name": "Mirror Room // Fractured Realm",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Mistrise Village",
+    "roles": []
+  },
+  {
+    "name": "Mockingbird",
+    "roles": []
+  },
+  {
+    "name": "Monument to Endurance",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Moonshaker Cavalry",
+    "roles": []
+  },
+  {
+    "name": "Mortify",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Mossborn Hydra",
+    "roles": []
+  },
+  {
+    "name": "Mountain",
+    "roles": []
+  },
+  {
+    "name": "Muldrotha, the Gravetide",
+    "roles": []
+  },
+  {
+    "name": "Muraganda Raceway",
+    "roles": []
+  },
+  {
+    "name": "Murder",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Mystic Monastery",
+    "roles": []
+  },
+  {
+    "name": "Nature's Rhythm",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Negate",
+    "roles": []
+  },
+  {
+    "name": "Night of the Sweets' Revenge",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Niv-Mizzet, Visionary",
+    "roles": []
+  },
+  {
+    "name": "Nomad Outpost",
+    "roles": []
+  },
+  {
+    "name": "Norman Osborn // Green Goblin",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Not Dead After All",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Ojer Axonil, Deepest Might // Temple of Power",
+    "roles": []
+  },
+  {
+    "name": "Ojer Kaslem, Deepest Growth // Temple of Cultivation",
+    "roles": []
+  },
+  {
+    "name": "Ojer Pakpatiq, Deepest Epoch // Temple of Cyclical Time",
+    "roles": []
+  },
+  {
+    "name": "Ojer Taq, Deepest Foundation // Temple of Civilization",
+    "roles": []
+  },
+  {
+    "name": "Omniscience",
+    "roles": []
+  },
+  {
+    "name": "Opt",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Opulent Palace",
+    "roles": []
+  },
+  {
+    "name": "Origin of Metalbending",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Ouroboroid",
+    "roles": []
+  },
+  {
+    "name": "Overgrown Tomb",
+    "roles": []
+  },
+  {
+    "name": "Overlord of the Balemurk",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Painful Quandary",
+    "roles": []
+  },
+  {
+    "name": "Parting Gust",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Patchwork Banner",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Peter Parker // Amazing Spider-Man",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Phyrexian Arena",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Plains",
+    "roles": []
+  },
+  {
+    "name": "Prime Speaker Zegana",
+    "roles": []
+  },
+  {
+    "name": "Professor Dellian Fel",
+    "roles": [
+      "Enabler",
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Quintorius Kand",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Rakdos, Patron of Chaos",
+    "roles": []
+  },
+  {
+    "name": "Ral, Crackling Wit",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Ramos, Dragon Engine",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Rampaging Baloths",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Raucous Theater",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Razorkin Needlehead",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Reassembling Skeleton",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Reckless Lackey",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Reclamation Sage",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Redirect Lightning",
+    "roles": []
+  },
+  {
+    "name": "Refute",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Requisition Raid",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Restoration Magic",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Return the Favor",
+    "roles": []
+  },
+  {
+    "name": "Rise of the Dark Realms",
+    "roles": []
+  },
+  {
+    "name": "Rite of Replication",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Roaming Throne",
+    "roles": []
+  },
+  {
+    "name": "Rogue's Passage",
+    "roles": []
+  },
+  {
+    "name": "Ruby, Daring Tracker",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Rune-Scarred Demon",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Sacred Foundry",
+    "roles": []
+  },
+  {
+    "name": "Sandsteppe Citadel",
+    "roles": []
+  },
+  {
+    "name": "Satoru, the Infiltrator",
+    "roles": [
+      "Payoff",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Savage Ventmaw",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Sazh's Chocobo",
+    "roles": []
+  },
+  {
+    "name": "Scavenging Ooze",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Scrawling Crawler",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Season of Gathering",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Secluded Courtyard",
+    "roles": []
+  },
+  {
+    "name": "Seize the Spoils",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Sephiroth, Fabled SOLDIER // Sephiroth, One-Winged Angel",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Shadowy Backstreet",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Shared Roots",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Shattered Sanctum",
+    "roles": []
+  },
+  {
+    "name": "Sheltered by Ghosts",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Shock",
+    "roles": []
+  },
+  {
+    "name": "Silent Hallcreeper",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Snakeskin Veil",
+    "roles": []
+  },
+  {
+    "name": "Snarling Gorehound",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Solemn Simulacrum",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Soul-Guide Lantern",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Sovereign Okinec Ahau",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Space-Time Anomaly",
+    "roles": []
+  },
+  {
+    "name": "Spectral Sailor",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Spell Pierce",
+    "roles": []
+  },
+  {
+    "name": "Spell Stutter",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Spelunking",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Spider-Sense",
+    "roles": []
+  },
+  {
+    "name": "Split Up",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Springbloom Druid",
+    "roles": []
+  },
+  {
+    "name": "Springleaf Drum",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Stadium Headliner",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Starfall Invocation",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Starfield Vocalist",
+    "roles": []
+  },
+  {
+    "name": "Starscape Cleric",
+    "roles": [
+      "Payoff",
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Starting Town",
+    "roles": []
+  },
+  {
+    "name": "Steam Vents",
+    "roles": []
+  },
+  {
+    "name": "Steel Hellkite",
+    "roles": []
+  },
+  {
+    "name": "Stiltzkin, Moogle Merchant",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Stomping Ground",
+    "roles": []
+  },
+  {
+    "name": "Stormcarved Coast",
+    "roles": []
+  },
+  {
+    "name": "Stormcatch Mentor",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Stroke of Midnight",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Summon: Bahamut",
+    "roles": []
+  },
+  {
+    "name": "Summon: Fenrir",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Sundown Pass",
+    "roles": []
+  },
+  {
+    "name": "Sunspine Lynx",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Swamp",
+    "roles": []
+  },
+  {
+    "name": "Swiftfoot Boots",
+    "roles": []
+  },
+  {
+    "name": "Sword of Wealth and Power",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Syncopate",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Talion, the Kindly Lord",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Tannuk, Memorial Ensign",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Tarrian's Soulcleaver",
+    "roles": []
+  },
+  {
+    "name": "Tatyova, Benthic Druid",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Taurean Mauler",
+    "roles": []
+  },
+  {
+    "name": "Temple Garden",
+    "roles": []
+  },
+  {
+    "name": "Temple of Abandon",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Deceit",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Enlightenment",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Epiphany",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Malady",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Malice",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Mystery",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Plenty",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Silence",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temple of Triumph",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Temur Battlecrier",
+    "roles": [
+      "Payoff"
+    ]
+  },
+  {
+    "name": "Terramorphic Expanse",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Terrasymbiosis",
+    "roles": []
+  },
+  {
+    "name": "Terror of the Peaks",
+    "roles": []
+  },
+  {
+    "name": "Tezzeret, Cruel Captain",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "The Aetherspark",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "The Earth Crystal",
+    "roles": []
+  },
+  {
+    "name": "The Eternity Elevator",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "The Fire Crystal",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "The Goose Mother",
+    "roles": [
+      "Payoff",
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "The Jolly Balloon Man",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "The Mindskinner",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "The Soul Stone",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "The Wind Crystal",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Thousand Moons Smithy // Barracks of the Thousand",
+    "roles": []
+  },
+  {
+    "name": "Three Steps Ahead",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Three Tree City",
+    "roles": []
+  },
+  {
+    "name": "Thrill of Possibility",
+    "roles": []
+  },
+  {
+    "name": "Thundering Falls",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Tinybones, the Pickpocket",
+    "roles": []
+  },
+  {
+    "name": "Tishana's Tidebinder",
+    "roles": []
+  },
+  {
+    "name": "Treasure Map // Treasure Cove",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Trumpeting Carnosaur",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Twinflame Tyrant",
+    "roles": []
+  },
+  {
+    "name": "Twitching Doll",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Ugin, Eye of the Storms",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Umbral Collar Zealot",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Undercity Sewers",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Underground Mortuary",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Unstoppable Slasher",
+    "roles": []
+  },
+  {
+    "name": "Untimely Malfunction",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Valgavoth, Terror Eater",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Valley Floodcaller",
+    "roles": []
+  },
+  {
+    "name": "Vampiric Rites",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Vengeful Bloodwitch",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Vile Entomber",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Virtue of Courage // Embereth Blaze",
+    "roles": []
+  },
+  {
+    "name": "Virtue of Knowledge // Vantress Visions",
+    "roles": []
+  },
+  {
+    "name": "Virtue of Loyalty // Ardenvale Fealty",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Virtue of Persistence // Locthwain Scorn",
+    "roles": [
+      "Enabler",
+      "Protection"
+    ]
+  },
+  {
+    "name": "Virtue of Strength // Garenbrig Growth",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Virulent Emissary",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Vivien Reid",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Voice of Victory",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Walk-In Closet // Forgotten Cellar",
+    "roles": []
+  },
+  {
+    "name": "Wan Shi Tong, Librarian",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Warleader's Call",
+    "roles": []
+  },
+  {
+    "name": "Watery Grave",
+    "roles": []
+  },
+  {
+    "name": "Wear Down",
+    "roles": [
+      "Protection",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Weftstalker Ardent",
+    "roles": []
+  },
+  {
+    "name": "Wildwood Scourge",
+    "roles": []
+  },
+  {
+    "name": "Wishclaw Talisman",
+    "roles": [
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Withering Torment",
+    "roles": [
+      "Protection"
+    ]
+  },
+  {
+    "name": "Yenna, Redtooth Regent",
+    "roles": [
+      "Enabler",
+      "Consistency"
+    ]
+  },
+  {
+    "name": "Ygra, Eater of All",
+    "roles": [
+      "Enabler"
+    ]
+  },
+  {
+    "name": "Zack Fair",
+    "roles": []
+  },
+  {
+    "name": "Zetalpa, Primal Dawn",
+    "roles": []
+  }
+]
