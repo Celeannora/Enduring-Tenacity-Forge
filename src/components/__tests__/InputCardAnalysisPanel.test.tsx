@@ -178,7 +178,7 @@ it("renders all three blueprint selectors with explicit dark, legible field styl
   for (const label of ["Blueprint archetype", "Blueprint speed", "Blueprint spell ratio"]) {
     const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
     expect(select).not.toBeNull();
-    for (const className of ["rounded", "border", "border-zinc-700", "bg-zinc-950", "text-zinc-200", "p-1"]) {
+    for (const className of ["rounded", "border", "border-line-strong", "bg-abyss", "text-ink", "p-1"]) {
       expect(select.classList.contains(className), `${label}: ${className}`).toBe(true);
     }
   }

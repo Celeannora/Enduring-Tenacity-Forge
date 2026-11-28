@@ -13,7 +13,9 @@ function recordStr(d: SavedDeck): string {
 }
 
 interface Props {
-  onClose: () => void;
+  onClose?: () => void;
+  /** "page" fills its container (My decks view); default is the legacy side drawer. */
+  variant?: "drawer" | "page";
 }
 
 // ── Inline rename row ──────────────────────────────────────────────────────
@@ -55,8 +57,8 @@ function DeckRow({ deck, isActive, confirming, onLoad, onDelete, onRename }: Dec
 
   return (
     <div
-      className={`group flex items-start justify-between gap-2 px-3 py-2.5 border-b border-zinc-900 hover:bg-zinc-900 ${
-        isActive ? "bg-zinc-900 border-l-2 border-l-teal-500" : ""
+      className={`group flex items-start justify-between gap-2 px-3 py-2.5 border-b border-line hover:bg-surface-1 ${
+        isActive ? "bg-surface-1 border-l-2 border-l-gold" : ""
       }`}
     >
       <div className="flex-1 min-w-0">
@@ -70,7 +72,7 @@ function DeckRow({ deck, isActive, confirming, onLoad, onDelete, onRename }: Dec
               if (e.key === "Enter")  { e.preventDefault(); commit(); }
               if (e.key === "Escape") { e.preventDefault(); cancel(); }
             }}
-            className="w-full rounded border border-teal-600 bg-zinc-800 px-1.5 py-0.5 text-xs font-medium text-zinc-100 outline-none ring-1 ring-teal-500/40"
+            className="w-full rounded border border-gold bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink outline-none ring-1 ring-gold/40"
             aria-label="Rename deck"
           />
         ) : (
@@ -79,13 +81,13 @@ function DeckRow({ deck, isActive, confirming, onLoad, onDelete, onRename }: Dec
             onDoubleClick={e => { e.stopPropagation(); startEdit(); }}
             className="w-full text-left"
           >
-            <p className="truncate text-xs font-medium text-zinc-200">{deck.name}</p>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              <span className="text-teal-400 font-medium">{winRate(deck)}</span>
+            <p className="truncate text-xs font-medium text-ink">{deck.name}</p>
+            <p className="text-xs text-ink-subtle mt-0.5">
+              <span className="text-flame font-medium">{winRate(deck)}</span>
               {" "}
-              <span className="text-zinc-600">{recordStr(deck)}</span>
+              <span className="text-ink-subtle">{recordStr(deck)}</span>
             </p>
-            <p className="text-xs text-zinc-700">
+            <p className="text-xs text-ink-subtle">
               {new Date(deck.updatedAt).toLocaleDateString()}
             </p>
           </button>
@@ -97,7 +99,7 @@ function DeckRow({ deck, isActive, confirming, onLoad, onDelete, onRename }: Dec
         {!editing && (
           <button
             onClick={e => { e.stopPropagation(); startEdit(); }}
-            className="rounded p-0.5 text-zinc-600 opacity-0 group-hover:opacity-100 hover:text-zinc-300 transition-opacity"
+            className="rounded p-0.5 text-ink-subtle opacity-0 group-hover:opacity-100 hover:text-ink transition-opacity"
             title="Rename deck"
             aria-label="Rename deck"
           >
@@ -111,8 +113,8 @@ function DeckRow({ deck, isActive, confirming, onLoad, onDelete, onRename }: Dec
           onClick={onDelete}
           className={`shrink-0 rounded px-1.5 py-0.5 text-xs transition-colors ${
             confirming
-              ? "bg-red-900 text-red-200"
-              : "text-zinc-600 hover:text-red-400"
+              ? "bg-danger/15 text-danger-ink"
+              : "text-ink-subtle hover:text-danger-ink"
           }`}
           title={confirming ? "Click again to confirm" : "Delete deck"}
         >
@@ -125,7 +127,7 @@ function DeckRow({ deck, isActive, confirming, onLoad, onDelete, onRename }: Dec
 
 // ── Main panel ──────────────────────────────────────────────────────────────
 
-export function DeckListPanel({ onClose }: Props) {
+export function DeckListPanel({ onClose, variant = "drawer" }: Props) {
   const {
     activeDeckId,
     deckName,
@@ -151,7 +153,7 @@ export function DeckListPanel({ onClose }: Props) {
 
   const handleLoad = async (id: string) => {
     await loadSavedDeck(id);
-    onClose();
+    onClose?.();
   };
 
   const handleDelete = async (id: string) => {
@@ -161,38 +163,38 @@ export function DeckListPanel({ onClose }: Props) {
   };
 
   return (
-    <aside className="flex flex-col h-full w-72 border-r border-zinc-800 bg-zinc-950">
+    <aside className={`flex h-full flex-col bg-abyss ${variant === "page" ? "w-full" : "w-72 border-r border-line"}`}>
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800">
-        <h2 className="text-sm font-semibold text-zinc-100">My Decks</h2>
-        <button onClick={onClose} className="text-zinc-500 hover:text-zinc-200" aria-label="Close deck list">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-line">
+        <h2 className="text-sm font-semibold text-ink">{variant === "page" ? "Saved on this computer" : "My Decks"}</h2>
+        {variant !== "page" && <button onClick={onClose} className="text-ink-subtle hover:text-ink" aria-label="Close deck list">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
-        </button>
+        </button>}
       </div>
 
       {/* Actions */}
-      <div className="flex gap-2 px-3 py-2 border-b border-zinc-800">
+      <div className="flex gap-2 px-3 py-2 border-b border-line">
         <button
-          onClick={() => { newDeck(); onClose(); }}
-          className="flex-1 rounded bg-zinc-800 px-2 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-700"
+          onClick={() => { newDeck(); onClose?.(); }}
+          className="btn-secondary flex-1 text-xs"
         >
-          + New
+          New deck
         </button>
         <button
           onClick={handleSave}
           disabled={saving}
-          className="flex-1 rounded bg-teal-700 px-2 py-1.5 text-xs font-medium text-white hover:bg-teal-600 disabled:opacity-50"
+          className="btn-primary flex-1 text-xs"
         >
-          {saving ? "Saving…" : "Save Current"}
+          {saving ? "Saving…" : "Save current deck"}
         </button>
       </div>
 
       {/* Deck list */}
       <div className="flex-1 overflow-y-auto">
         {savedDecks.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-12 text-zinc-600 gap-2">
+          <div className="flex flex-col items-center justify-center py-12 text-ink-subtle gap-2">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-8 w-8">
               <path d="M19 11H5m14 0a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2m14 0V9a2 2 0 0 0-2-2M5 11V9a2 2 0 0 1 2-2m0 0V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2M7 7h10" />
             </svg>
@@ -213,8 +215,8 @@ export function DeckListPanel({ onClose }: Props) {
       </div>
 
       {/* Current deck hint */}
-      <div className="px-3 py-2 border-t border-zinc-800 text-xs text-zinc-600">
-        Active: <span className="text-zinc-400">{deckName}</span>
+      <div className="px-3 py-2 border-t border-line text-xs text-ink-subtle">
+        Active: <span className="text-ink-muted">{deckName}</span>
       </div>
     </aside>
   );

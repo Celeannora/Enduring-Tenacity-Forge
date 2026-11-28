@@ -48,12 +48,17 @@ export function useDBStatus() {
     isEmpty: true,
   });
 
+  // False until the first status read finishes, so the UI can avoid flashing the first-run screen.
+  const [checked, setChecked] = useState(false);
+
   async function refresh() {
     try {
       const s = await fetchStatus();
       setStatus(s);
     } catch {
       // DB not yet open
+    } finally {
+      setChecked(true);
     }
   }
 
@@ -72,6 +77,7 @@ export function useDBStatus() {
 
   return {
     isReady: !status.isEmpty,
+    isChecking: !checked,
     cardCount: status.cardCount,
     setCount: status.setCount,
     lastImportedAt: status.lastImportedAt,

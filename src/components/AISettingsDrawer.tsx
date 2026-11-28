@@ -44,21 +44,21 @@ export function AISettingsDrawer({ onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-end bg-black/50 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end justify-end bg-abyss/50 backdrop-blur-sm"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="AI provider settings"
     >
       <div
-        className="h-full w-full max-w-md overflow-y-auto border-l border-zinc-800 bg-zinc-950 p-6 text-sm text-zinc-200 shadow-2xl"
+        className="h-full w-full max-w-md overflow-y-auto border-l border-line bg-abyss p-6 text-sm text-ink shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-6 flex items-center justify-between">
           <h2 className="text-lg font-semibold">AI Provider Settings</h2>
           <button
             onClick={onClose}
-            className="text-zinc-500 hover:text-zinc-200"
+            className="text-ink-subtle hover:text-ink"
             aria-label="Close"
           >
             ✕
@@ -67,11 +67,11 @@ export function AISettingsDrawer({ onClose }: Props) {
 
         <div className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-400">Provider</label>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Provider</label>
             <select
               value={settings.providerId}
               onChange={(e) => update("providerId", e.target.value as AISettings["providerId"])}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5"
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5"
             >
               <option value="none">None (offline only)</option>
               <option value="openai">OpenAI</option>
@@ -83,15 +83,15 @@ export function AISettingsDrawer({ onClose }: Props) {
           {settings.providerId === "openai" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-400">API Key</label>
+                <label className="mb-1 block text-xs font-medium text-ink-muted">API Key</label>
                 <input
                   type="password"
                   value={settings.openaiApiKey ?? ""}
                   onChange={(e) => update("openaiApiKey", e.target.value)}
                   placeholder="sk-…"
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs"
+                  className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 font-mono text-xs"
                 />
-                <p className="mt-1 text-xs text-zinc-500">Stored in your browser&apos;s localStorage. Never sent to anyone but OpenAI.</p>
+                <p className="mt-1 text-xs text-ink-subtle">Stored in your browser&apos;s localStorage. Never sent to anyone but OpenAI.</p>
               </div>
               <ModelPicker
                 label="Model"
@@ -107,11 +107,11 @@ export function AISettingsDrawer({ onClose }: Props) {
           {settings.providerId === "ollama" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-400">Base URL</label>
+                <label className="mb-1 block text-xs font-medium text-ink-muted">Base URL</label>
                 <input
                   value={settings.ollamaBaseUrl ?? "http://localhost:11434"}
                   onChange={(e) => update("ollamaBaseUrl", e.target.value)}
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs"
+                  className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 font-mono text-xs"
                 />
               </div>
               <ModelPicker
@@ -129,25 +129,25 @@ export function AISettingsDrawer({ onClose }: Props) {
           {settings.providerId === "llamacpp" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-400">Base URL</label>
+                <label className="mb-1 block text-xs font-medium text-ink-muted">Base URL</label>
                 <input
                   value={settings.llamaCppBaseUrl ?? "http://localhost:8080"}
                   onChange={(e) => update("llamaCppBaseUrl", e.target.value)}
                   placeholder="http://localhost:8080 (llama.cpp) or http://localhost:1234 (LM Studio)"
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs"
+                  className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 font-mono text-xs"
                 />
-                <p className="mt-1 text-[11px] text-zinc-500">
+                <p className="mt-1 text-[11px] text-ink-subtle">
                   Enter the server root only (e.g. <code>http://localhost:1234</code>). A trailing <code>/v1</code> is stripped automatically.
                 </p>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-400">API Key (optional)</label>
+                <label className="mb-1 block text-xs font-medium text-ink-muted">API Key (optional)</label>
                 <input
                   type="password"
                   value={settings.llamaCppApiKey ?? ""}
                   onChange={(e) => update("llamaCppApiKey", e.target.value)}
                   placeholder="(blank for unauthenticated local servers)"
-                  className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs"
+                  className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 font-mono text-xs"
                 />
               </div>
               <ModelPicker
@@ -166,16 +166,16 @@ export function AISettingsDrawer({ onClose }: Props) {
                 }
               />
               <div>
-                <label className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+                <label className="flex items-center gap-2 text-xs font-medium text-ink-muted">
                   <input
                     type="checkbox"
                     checked={settings.llamaCppUseJsonSchema ?? false}
                     onChange={(e) => update("llamaCppUseJsonSchema", e.target.checked)}
-                    className="h-3.5 w-3.5 rounded border-zinc-700 bg-zinc-900"
+                    className="h-3.5 w-3.5 rounded border-line-strong bg-surface-1"
                   />
                   Constrain output to JSON schema
                 </label>
-                <p className="mt-1 text-[11px] text-zinc-500">
+                <p className="mt-1 text-[11px] text-ink-subtle">
                   Sends <code>response_format: json_schema</code> for stricter deck JSON. Leave off unless your
                   server supports it — some local models hang under grammar-constrained JSON mode.
                 </p>
@@ -187,20 +187,20 @@ export function AISettingsDrawer({ onClose }: Props) {
             <button
               onClick={onTest}
               disabled={testing || settings.providerId === "none"}
-              className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs hover:bg-zinc-800 disabled:opacity-50"
+              className="rounded-lg border border-line-strong bg-surface-1 px-3 py-1.5 text-xs hover:bg-surface-2 disabled:opacity-50"
             >
               {testing ? "Testing…" : "Test Connection"}
             </button>
             <button
               onClick={onSave}
-              className="ml-auto rounded-lg bg-teal-600 px-4 py-1.5 text-xs font-medium hover:bg-teal-500"
+              className="ml-auto rounded-lg bg-gold text-on-accent px-4 py-1.5 text-xs font-medium hover:bg-gold-light"
             >
               Save
             </button>
           </div>
 
           {testStatus && (
-            <div className="rounded-md border border-zinc-800 bg-zinc-900/60 p-2 text-xs text-zinc-300">
+            <div className="rounded-md border border-line bg-surface-1/60 p-2 text-xs text-ink">
               {testStatus}
             </div>
           )}
@@ -250,18 +250,18 @@ function ModelPicker({ label, value, onChange, fetcher, deps, fallback, hint }: 
   return (
     <div>
       <div className="mb-1 flex items-center justify-between">
-        <label className="block text-xs font-medium text-zinc-400">{label}</label>
+        <label className="block text-xs font-medium text-ink-muted">{label}</label>
         <div className="flex items-center gap-2 text-[11px]">
           <button
             onClick={refresh}
             disabled={loading}
-            className="text-teal-400 hover:text-teal-300 disabled:opacity-50"
+            className="text-flame hover:text-flame-light disabled:opacity-50"
           >
             {loading ? "Loading…" : "↻ Refresh"}
           </button>
           <button
             onClick={() => setManual((m) => !m)}
-            className="text-zinc-500 hover:text-zinc-300"
+            className="text-ink-subtle hover:text-ink"
           >
             {showManual ? "Pick from list" : "Custom…"}
           </button>
@@ -272,20 +272,20 @@ function ModelPicker({ label, value, onChange, fetcher, deps, fallback, hint }: 
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={fallback}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs"
+          className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 font-mono text-xs"
         />
       ) : (
         <select
           value={models.includes(value) ? value : ""}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-xs"
+          className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 font-mono text-xs"
         >
           {!models.includes(value) && <option value="">— select model —</option>}
           {models.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
       )}
-      {error && <p className="mt-1 text-[11px] text-amber-400">{error} — use Custom… to enter manually.</p>}
-      {hint && <p className="mt-1 text-xs text-zinc-500">{hint}</p>}
+      {error && <p className="mt-1 text-[11px] text-ember-ink">{error} — use Custom… to enter manually.</p>}
+      {hint && <p className="mt-1 text-xs text-ink-subtle">{hint}</p>}
     </div>
   );
 }

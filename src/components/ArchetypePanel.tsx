@@ -12,14 +12,14 @@ import { THEME_ID_TO_LABEL } from "../lib/archetypeVocab";
 import type { DeckEntry } from "../lib/legality";
 
 const ARCHETYPE_COLOR: Record<string, string> = {
-  Aggro:    "text-red-400",
-  Midrange: "text-amber-400",
-  Control:  "text-blue-400",
-  Tempo:    "text-cyan-400",
-  Combo:    "text-purple-400",
-  Ramp:     "text-green-400",
-  Prison:   "text-indigo-400",
-  Unknown:  "text-zinc-500",
+  Aggro:    "text-danger-ink",
+  Midrange: "text-ember-ink",
+  Control:  "text-flame-light",
+  Tempo:    "text-flame-light",
+  Combo:    "text-rose",
+  Ramp:     "text-flame-light",
+  Prison:   "text-rose",
+  Unknown:  "text-ink-subtle",
 };
 
 const ROLE_LABELS: Array<{ key: keyof RoleComposition; label: string }> = [
@@ -34,9 +34,9 @@ const ROLE_LABELS: Array<{ key: keyof RoleComposition; label: string }> = [
 
 function confidenceBar(pct: number) {
   return (
-    <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
+    <div className="h-1.5 w-full bg-surface-2 rounded-full overflow-hidden">
       <div
-        className="h-full bg-teal-500 rounded-full transition-all"
+        className="h-full bg-gold rounded-full transition-all"
         style={{ width: `${Math.round(pct * 100)}%` }}
       />
     </div>
@@ -59,7 +59,7 @@ export function ArchetypePanel() {
 
   if (mainboard.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-zinc-500 text-sm">
+      <div className="flex flex-col items-center justify-center py-16 text-ink-subtle text-sm">
         <p>Add cards to detect archetype.</p>
       </div>
     );
@@ -71,14 +71,14 @@ export function ArchetypePanel() {
       {/* Archetype detection */}
       <section>
         <div className="flex items-center justify-between mb-1">
-          <h3 className="font-semibold text-zinc-200">Detected Archetype</h3>
+          <h3 className="font-semibold text-ink">Detected Archetype</h3>
           <span className={`text-lg font-bold ${ARCHETYPE_COLOR[detection.archetype]}`}>
             {detection.archetype}
           </span>
         </div>
         <div className="flex items-center gap-2">
           {confidenceBar(detection.confidence)}
-          <span className="text-zinc-500 whitespace-nowrap">
+          <span className="text-ink-subtle whitespace-nowrap">
             {Math.round(detection.confidence * 100)}% confidence
           </span>
         </div>
@@ -87,7 +87,7 @@ export function ArchetypePanel() {
             {detection.themes.map((t) => (
               <span
                 key={t.id}
-                className="rounded-full bg-purple-600/20 px-2.5 py-0.5 text-xs text-purple-200"
+                className="rounded-full bg-rose/20 px-2.5 py-0.5 text-xs text-rose"
                 title={`${Math.round(t.score * 100)}% confidence`}
               >
                 {THEME_ID_TO_LABEL[t.id]}
@@ -96,7 +96,7 @@ export function ArchetypePanel() {
           </div>
         )}
         {detection.signals.length > 0 && (
-          <ul className="mt-2 space-y-0.5 text-zinc-500">
+          <ul className="mt-2 space-y-0.5 text-ink-subtle">
             {detection.signals.map((s, i) => <li key={i}>· {s}</li>)}
           </ul>
         )}
@@ -104,7 +104,7 @@ export function ArchetypePanel() {
 
       {/* Role composition vs benchmark */}
       <section>
-        <h3 className="font-semibold text-zinc-200 mb-2">Role Composition</h3>
+        <h3 className="font-semibold text-ink mb-2">Role Composition</h3>
         <div className="space-y-2">
           {ROLE_LABELS.map(({ key, label }) => {
             const actual = comp[key] ?? 0;
@@ -114,19 +114,19 @@ export function ArchetypePanel() {
 
             return (
               <div key={key} className="flex items-center gap-3">
-                <span className="w-28 text-zinc-400 shrink-0">{label}</span>
-                <div className="flex-1 h-2 bg-zinc-800 rounded-full overflow-hidden">
+                <span className="w-28 text-ink-muted shrink-0">{label}</span>
+                <div className="flex-1 h-2 bg-surface-2 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${
-                      ok ? "bg-teal-500" : "bg-amber-500"
+                      ok ? "bg-gold" : "bg-ember"
                     }`}
                     style={{ width: `${Math.round(pct * 100)}%` }}
                   />
                 </div>
-                <span className="text-zinc-400 w-24 text-right">
+                <span className="text-ink-muted w-24 text-right">
                   {actual}
                   {target > 0 && (
-                    <span className="text-zinc-600"> / {target}</span>
+                    <span className="text-ink-subtle"> / {target}</span>
                   )}
                 </span>
               </div>
@@ -138,12 +138,12 @@ export function ArchetypePanel() {
       {/* Mechanics fingerprint */}
       {mechanics.length > 0 && (
         <section>
-          <h3 className="font-semibold text-zinc-200 mb-2">Mechanics</h3>
+          <h3 className="font-semibold text-ink mb-2">Mechanics</h3>
           <div className="flex flex-wrap gap-1.5">
             {mechanics.map(m => (
               <span
                 key={m}
-                className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-xs capitalize text-zinc-300"
+                className="rounded-full bg-surface-2 px-2.5 py-0.5 text-xs capitalize text-ink"
               >
                 {m}
               </span>
@@ -155,22 +155,22 @@ export function ArchetypePanel() {
       {/* Top card scores */}
       {scores.length > 0 && (
         <section>
-          <h3 className="font-semibold text-zinc-200 mb-2">Top Cards by Score</h3>
+          <h3 className="font-semibold text-ink mb-2">Top Cards by Score</h3>
           <div className="space-y-1.5">
             {scores.map(s => (
               <div
                 key={s.card.id}
-                className="flex items-center justify-between rounded-md bg-zinc-800 px-3 py-1.5"
+                className="flex items-center justify-between rounded-md bg-surface-2 px-3 py-1.5"
               >
-                <span className="text-zinc-100">{s.card.name}</span>
+                <span className="text-ink">{s.card.name}</span>
                 <div className="flex items-center gap-2">
                   <span className={`text-xs font-bold ${
-                    s.grade === "S" ? "text-yellow-400" :
-                    s.grade === "A" ? "text-teal-400" :
-                    s.grade === "B" ? "text-blue-400" :
-                    s.grade === "C" ? "text-zinc-400" : "text-red-400"
+                    s.grade === "S" ? "text-ember-ink" :
+                    s.grade === "A" ? "text-flame" :
+                    s.grade === "B" ? "text-flame-light" :
+                    s.grade === "C" ? "text-ink-muted" : "text-danger-ink"
                   }`}>{s.grade}</span>
-                  <span className="text-zinc-500">{s.composite}</span>
+                  <span className="text-ink-subtle">{s.composite}</span>
                 </div>
               </div>
             ))}

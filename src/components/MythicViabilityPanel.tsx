@@ -24,15 +24,15 @@ interface Props {
 
 /** Color-code a 0–100 value: red < 45, yellow 45–65, green > 65 */
 function barColor(value: number): string {
-  if (value >= 65) return "bg-green-500";
-  if (value >= 45) return "bg-yellow-400";
-  return "bg-red-500";
+  if (value >= 65) return "bg-flame";
+  if (value >= 45) return "bg-ember";
+  return "bg-danger";
 }
 
 function textColor(value: number): string {
-  if (value >= 65) return "text-green-400";
-  if (value >= 45) return "text-yellow-300";
-  return "text-red-400";
+  if (value >= 65) return "text-flame-light";
+  if (value >= 45) return "text-ember-ink";
+  return "text-danger-ink";
 }
 
 function ScoreBar({ label, value }: { label: string; value: number }) {
@@ -40,10 +40,10 @@ function ScoreBar({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex flex-col gap-0.5">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-zinc-400">{label}</span>
+        <span className="text-ink-muted">{label}</span>
         <span className={`font-bold tabular-nums ${textColor(clamped)}`}>{clamped.toFixed(0)}</span>
       </div>
-      <div className="h-1.5 w-full rounded-full bg-zinc-700 overflow-hidden">
+      <div className="h-1.5 w-full rounded-full bg-surface-3 overflow-hidden">
         <div
           className={`h-full rounded-full transition-all duration-300 ${barColor(clamped)}`}
           style={{ width: `${clamped}%` }}
@@ -68,24 +68,24 @@ function CompetitiveTrack({ report }: { report: MythicViabilityReport }) {
     const tier1 = c.winRate >= 55;
     const age = formatAge(c.lastUpdated);
     return (
-      <div className="rounded-md border border-zinc-700 bg-zinc-900/60 p-2 space-y-1">
+      <div className="rounded-md border border-line-strong bg-surface-1/60 p-2 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${tier1 ? "bg-yellow-500 text-black" : "bg-purple-600 text-white"}`}>
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${tier1 ? "bg-ember text-on-accent" : "bg-rose text-ink"}`}>
             {tier1 ? "🏆 Tier-1 win rate" : "💎 Competitive"}
           </span>
-          <span className="text-sm font-bold text-zinc-100 tabular-nums">{c.winRate.toFixed(1)}% WR</span>
+          <span className="text-sm font-bold text-ink tabular-nums">{c.winRate.toFixed(1)}% WR</span>
           {c.confidenceInterval && (
-            <span className="text-[11px] text-zinc-500 tabular-nums">
+            <span className="text-[11px] text-ink-subtle tabular-nums">
               95% CI {c.confidenceInterval[0].toFixed(1)}–{c.confidenceInterval[1].toFixed(1)}%
             </span>
           )}
         </div>
-        <div className="text-[11px] text-zinc-400">
-          Matched <strong className="text-zinc-200">{c.sourceArchetype}</strong>
-          {c.sampleSize != null && <span className="text-zinc-500"> · {c.sampleSize.toLocaleString()} games</span>}
-          {c.matchConfidence != null && <span className="text-zinc-500"> · match {(c.matchConfidence * 100).toFixed(0)}%</span>}
+        <div className="text-[11px] text-ink-muted">
+          Matched <strong className="text-ink">{c.sourceArchetype}</strong>
+          {c.sampleSize != null && <span className="text-ink-subtle"> · {c.sampleSize.toLocaleString()} games</span>}
+          {c.matchConfidence != null && <span className="text-ink-subtle"> · match {(c.matchConfidence * 100).toFixed(0)}%</span>}
         </div>
-        <div className="text-[10px] text-zinc-600">
+        <div className="text-[10px] text-ink-subtle">
           Real ladder win rate{c.source ? ` · ${c.source}` : ""}{age ? ` · ${age}` : ""}
         </div>
       </div>
@@ -100,14 +100,14 @@ function CompetitiveTrack({ report }: { report: MythicViabilityReport }) {
         : "No comparable market data — this deck doesn't match a tracked archetype.";
 
   return (
-    <div className="rounded-md border border-dashed border-zinc-700 bg-zinc-900/40 p-2 space-y-1">
+    <div className="rounded-md border border-dashed border-line-strong bg-surface-1/40 p-2 space-y-1">
       <div className="flex items-center gap-2">
-        <span className="rounded-full bg-zinc-700 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-zinc-300">
+        <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink">
           ❔ No market data
         </span>
-        <span className="text-xs text-zinc-400">Structural soundness only</span>
+        <span className="text-xs text-ink-muted">Structural soundness only</span>
       </div>
-      <div className="text-[11px] text-zinc-500">{message}</div>
+      <div className="text-[11px] text-ink-subtle">{message}</div>
     </div>
   );
 }
@@ -115,13 +115,13 @@ function CompetitiveTrack({ report }: { report: MythicViabilityReport }) {
 export function MythicViabilityPanel({ report, tempoScore, cardAdvantageScore, comboChains = [], verifiedCombos = [] }: Props) {
   const s = report.structural;
   return (
-    <div className="rounded-lg border border-zinc-700 bg-zinc-800/60 p-3 text-sm space-y-3">
+    <div className="rounded-lg border border-line-strong bg-surface-2/60 p-3 text-sm space-y-3">
 
       {/* ── Track 1: Structural soundness ─────────────────────────────── */}
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold uppercase tracking-wide text-zinc-300">Structural soundness</span>
-          <span className={`text-sm font-bold tabular-nums ${textColor(s.score)}`}>{s.score}<span className="text-zinc-600 text-xs">/100</span></span>
+          <span className="text-xs font-semibold uppercase tracking-wide text-ink">Structural soundness</span>
+          <span className={`text-sm font-bold tabular-nums ${textColor(s.score)}`}>{s.score}<span className="text-ink-subtle text-xs">/100</span></span>
         </div>
         <ScoreBar label="Mana base (Karsten)" value={s.manaBase} />
         <ScoreBar label="Curve" value={s.curve} />
@@ -131,24 +131,24 @@ export function MythicViabilityPanel({ report, tempoScore, cardAdvantageScore, c
       </div>
 
       {/* ── Track 2: Competitive strength ─────────────────────────────── */}
-      <div className="space-y-1 pt-1 border-t border-zinc-700">
-        <span className="text-xs font-semibold uppercase tracking-wide text-zinc-300">Competitive strength</span>
+      <div className="space-y-1 pt-1 border-t border-line-strong">
+        <span className="text-xs font-semibold uppercase tracking-wide text-ink">Competitive strength</span>
         <CompetitiveTrack report={report} />
       </div>
 
       {/* ── Secondary stats: Tempo + Card Advantage ──────────────────── */}
       {(tempoScore !== undefined || cardAdvantageScore !== undefined) && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 border-t border-zinc-700">
+        <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 border-t border-line-strong">
           {tempoScore !== undefined && (
-            <span className="text-xs text-zinc-400">
+            <span className="text-xs text-ink-muted">
               Tempo: <strong className={textColor(tempoScore)}>{tempoScore.toFixed(0)}</strong>
-              <span className="text-zinc-600">/100</span>
+              <span className="text-ink-subtle">/100</span>
             </span>
           )}
           {cardAdvantageScore !== undefined && (
-            <span className="text-xs text-zinc-400">
+            <span className="text-xs text-ink-muted">
               Card Adv: <strong className={textColor(cardAdvantageScore)}>{cardAdvantageScore.toFixed(0)}</strong>
-              <span className="text-zinc-600">/100</span>
+              <span className="text-ink-subtle">/100</span>
             </span>
           )}
         </div>
@@ -156,18 +156,18 @@ export function MythicViabilityPanel({ report, tempoScore, cardAdvantageScore, c
 
       {/* ── Multi-hop combo signals ───────────────────────────────────── */}
       {(comboChains.length > 0 || verifiedCombos.length > 0) && (
-        <div className="space-y-1 pt-1 border-t border-zinc-700">
-          <div className="text-xs font-semibold uppercase tracking-wide text-zinc-300">Combo chains found</div>
+        <div className="space-y-1 pt-1 border-t border-line-strong">
+          <div className="text-xs font-semibold uppercase tracking-wide text-ink">Combo chains found</div>
           <div className="space-y-1">
             {comboChains.slice(0, 5).map((chain) => (
-              <div key={`${chain.kind}:${chain.oracleIds.join("|")}`} className="rounded border border-teal-900/50 bg-teal-950/20 px-2 py-1.5 text-[11px] text-zinc-300">
-                <span className="mr-1 font-semibold text-teal-300">{chain.kind === "loop" ? "Recurring loop" : "Chain"}</span>
+              <div key={`${chain.kind}:${chain.oracleIds.join("|")}`} className="rounded border border-flame-deep/50 bg-flame-deep/20 px-2 py-1.5 text-[11px] text-ink">
+                <span className="mr-1 font-semibold text-flame-light">{chain.kind === "loop" ? "Recurring loop" : "Chain"}</span>
                 <span>{chain.explanation}</span>
               </div>
             ))}
             {verifiedCombos.slice(0, 5).map((combo) => (
-              <div key={combo.id} className="rounded border border-purple-900/50 bg-purple-950/20 px-2 py-1.5 text-[11px] text-zinc-300">
-                <span className="mr-1 font-semibold text-purple-300">Verified combo</span>
+              <div key={combo.id} className="rounded border border-rose/50 bg-rose/10 px-2 py-1.5 text-[11px] text-ink">
+                <span className="mr-1 font-semibold text-rose">Verified combo</span>
                 <span>{combo.explanation}</span>
               </div>
             ))}
@@ -177,10 +177,10 @@ export function MythicViabilityPanel({ report, tempoScore, cardAdvantageScore, c
 
       {/* ── Structural notes ─────────────────────────────────────────── */}
       {s.notes.length > 0 && (
-        <ul className="space-y-0.5 pt-1 border-t border-zinc-700">
+        <ul className="space-y-0.5 pt-1 border-t border-line-strong">
           {s.notes.map((note, i) => (
-            <li key={i} className="flex gap-1.5 text-xs text-zinc-400">
-              <span className="shrink-0 text-zinc-600">•</span>
+            <li key={i} className="flex gap-1.5 text-xs text-ink-muted">
+              <span className="shrink-0 text-ink-subtle">•</span>
               <span>{note}</span>
             </li>
           ))}

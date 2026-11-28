@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { searchCards, type CardFilters, type SortField } from "../lib/search";
-import type { CardRecord } from "../lib/types";
+import type { CardRecord, ManaColor } from "../lib/types";
 import { useDeckStore } from "../store/deckStore";
 import { computeSynergyScoreV2 } from "../lib/generator/synergyModel";
 import { cardSynergyTags, quickSynergyView } from "../lib/analysis/reasoningView";
 import { recommendSynergyCards, type SynergyCandidate } from "../lib/analysis/synergyRecommender";
 import { CONSTRUCTED_FORMATS, type ConstructedFormat } from "../lib/formats";
+import { ManaPip } from "./ui/brand";
 
 // How many real synergistic cards to surface in the inline quick-check panel.
 const QUICK_SYNERGY_LIMIT = 8;
@@ -16,17 +17,14 @@ const COLORS = ["W", "U", "B", "R", "G"];
 const COLOR_LABEL: Record<string, string> = {
   W: "White", U: "Blue", B: "Black", R: "Red", G: "Green",
 };
-const COLOR_EMOJI: Record<string, string> = {
-  W: "☀", U: "💧", B: "💀", R: "🔥", G: "🌲",
-};
 const RARITIES = ["common", "uncommon", "rare", "mythic"];
 
 function ColorBadge({ colors }: { colors: string[] }) {
-  if (!colors.length) return <span className="text-zinc-500 text-xs">Colorless</span>;
+  if (!colors.length) return <span className="text-ink-subtle text-xs">Colorless</span>;
   return (
     <span className="flex gap-0.5 text-xs" aria-label={colors.map(c => COLOR_LABEL[c] ?? c).join(", ")}>
       {colors.map((c) => (
-        <span key={c} aria-hidden="true">{COLOR_EMOJI[c] ?? c}</span>
+        <ManaPip key={c} color={c as ManaColor} size={14} />
       ))}
     </span>
   );
@@ -99,7 +97,7 @@ export function CardRow({
   }, [synergyOpen, card, synergyFormat]);
 
   return (
-    <div className="flex flex-col gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 hover:border-zinc-700">
+    <div className="flex flex-col gap-1 rounded-lg border border-line bg-surface-1 px-3 py-2 hover:border-line-strong">
       <div className="flex items-center gap-2">
         <button
           onClick={() => {
@@ -110,21 +108,21 @@ export function CardRow({
           aria-expanded={onCardClick ? undefined : expanded}
           aria-controls={onCardClick ? undefined : panelId}
         >
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-zinc-100">{card.name}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-medium text-ink">{card.name}</span>
             <div className="flex items-center gap-2">
               <ColorBadge colors={colors} />
               {card.cmc > 0 && (
-                <span className="text-xs text-zinc-400">{card.cmc} CMC</span>
+                <span className="whitespace-nowrap text-xs text-ink-muted">MV {card.cmc}</span>
               )}
               {synergy !== null && synergy > 0 && (
                 <span
                   className={`text-xs ${
                     synergy >= 20
-                      ? "text-amber-400"
+                      ? "text-ember-ink"
                       : synergy >= 10
-                      ? "text-teal-400"
-                      : "text-zinc-500"
+                      ? "text-flame"
+                      : "text-ink-subtle"
                   }`}
                   aria-label={`Synergy score: ${synergy} out of 30`}
                 >
@@ -133,14 +131,14 @@ export function CardRow({
               )}
             </div>
           </div>
-          <p className="text-xs text-zinc-500 truncate">{card.typeLine}</p>
+          <p className="text-xs text-ink-subtle truncate">{card.typeLine}</p>
         </button>
         <button
           onClick={() => setSynergyOpen((v) => !v)}
           className={`shrink-0 rounded px-2 py-1 text-xs font-medium transition-colors ${
             synergyOpen
-              ? "bg-teal-800 text-teal-100"
-              : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
+              ? "bg-flame-deep/40 text-flame-light"
+              : "bg-surface-2 text-ink-muted hover:bg-surface-3 hover:text-ink"
           }`}
           aria-expanded={synergyOpen}
           aria-controls={synergyPanelId}
@@ -151,7 +149,7 @@ export function CardRow({
         </button>
         <button
           onClick={() => onAdd(card)}
-          className="shrink-0 rounded bg-teal-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-teal-500"
+          className="shrink-0 rounded bg-gold px-2.5 py-1 text-xs font-medium text-on-accent hover:bg-gold-light"
           aria-label={`Add ${card.name} to deck`}
         >
           <span aria-hidden="true">+</span>
@@ -159,7 +157,7 @@ export function CardRow({
       </div>
 
       {expanded && !onCardClick && (
-        <div id={panelId} className="mt-1 border-t border-zinc-800 pt-2 text-xs">
+        <div id={panelId} className="mt-1 border-t border-line pt-2 text-xs">
           {card.imageNormal && (
             <img
               src={card.imageNormal}
@@ -170,25 +168,25 @@ export function CardRow({
               className="mb-2 rounded-md"
             />
           )}
-          <p className="whitespace-pre-wrap text-zinc-400">{card.oracleText}</p>
+          <p className="whitespace-pre-wrap text-ink-muted">{card.oracleText}</p>
           {card.priceUsd !== null && card.priceUsd !== undefined && (
-            <p className="mt-1 text-zinc-500">${card.priceUsd.toFixed(2)}</p>
+            <p className="mt-1 text-ink-subtle">${card.priceUsd.toFixed(2)}</p>
           )}
         </div>
       )}
 
       {synergyOpen && (
-        <div id={synergyPanelId} className="mt-1 border-t border-zinc-800 pt-2 text-xs">
+        <div id={synergyPanelId} className="mt-1 border-t border-line pt-2 text-xs">
           {/* PRIMARY: real synergistic cards from the database, seeded with this card. */}
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="font-medium text-zinc-300">Synergistic cards</span>
-            <label className="flex items-center gap-1 text-[10px] text-zinc-500">
+            <span className="font-medium text-ink">Synergistic cards</span>
+            <label className="flex items-center gap-1 text-[10px] text-ink-subtle">
               <span className="sr-only sm:not-sr-only">Format</span>
               <select
                 value={synergyFormat}
                 onChange={(e) => setSynergyFormat(e.target.value as ConstructedFormat)}
                 aria-label={`Synergy format filter for ${card.name}`}
-                className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-[10px] text-zinc-200"
+                className="rounded border border-line-strong bg-surface-1 px-1.5 py-0.5 text-[10px] text-ink"
               >
                 {CONSTRUCTED_FORMATS.map((f) => (
                   <option key={f.id} value={f.id}>{f.label}</option>
@@ -197,20 +195,20 @@ export function CardRow({
             </label>
           </div>
           {recsLoading && (
-            <p className="text-[11px] text-zinc-500" aria-live="polite">Finding synergistic cards…</p>
+            <p className="text-[11px] text-ink-subtle" aria-live="polite">Finding synergistic cards…</p>
           )}
           {recsError && (
-            <p className="text-[11px] text-red-400">Couldn’t load synergy suggestions: {recsError}</p>
+            <p className="text-[11px] text-danger-ink">Couldn’t load synergy suggestions: {recsError}</p>
           )}
           {!recsLoading && !recsError && recs && recs.length === 0 && (
-            <p className="text-[11px] text-zinc-500">No synergistic cards found in the database for {card.name}.</p>
+            <p className="text-[11px] text-ink-subtle">No synergistic cards found in the database for {card.name}.</p>
           )}
           {!recsLoading && recs && recs.length > 0 && (
             <ul className="space-y-1">
               {recs.map((cand) => (
                 <li
                   key={cand.card.oracleId}
-                  className="flex items-start justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/60 px-2 py-1"
+                  className="flex items-start justify-between gap-2 rounded border border-line bg-surface-1/60 px-2 py-1"
                 >
                   <button
                     onClick={() => onCardClick?.(cand.card)}
@@ -218,18 +216,18 @@ export function CardRow({
                     title={onCardClick ? `View ${cand.card.name}` : undefined}
                   >
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-[11px] font-medium text-zinc-200">{cand.card.name}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-zinc-500" title="Synergy score">
+                      <span className="truncate text-[11px] font-medium text-ink">{cand.card.name}</span>
+                      <span className="shrink-0 font-mono text-[10px] text-ink-subtle" title="Synergy score">
                         {cand.score.toFixed(1)}
                       </span>
                     </span>
                     {cand.reasons[0] && (
-                      <span className="mt-0.5 block text-[10px] leading-snug text-zinc-500">{cand.reasons[0]}</span>
+                      <span className="mt-0.5 block text-[10px] leading-snug text-ink-subtle">{cand.reasons[0]}</span>
                     )}
                   </button>
                   <button
                     onClick={() => onAdd(cand.card)}
-                    className="shrink-0 rounded bg-teal-700 px-1.5 py-0.5 text-[11px] font-medium text-white hover:bg-teal-500"
+                    className="shrink-0 rounded bg-gold px-1.5 py-0.5 text-[11px] font-medium text-on-accent hover:bg-gold-light"
                     aria-label={`Add ${cand.card.name} to deck`}
                   >
                     <span aria-hidden="true">+</span>
@@ -240,65 +238,65 @@ export function CardRow({
           )}
 
           {/* SECONDARY: how this card relates to the current deck (supplementary). */}
-          <div className="mt-2 border-t border-zinc-800/60 pt-2">
+          <div className="mt-2 border-t border-line/60 pt-2">
           {synergyDetail ? (
             <>
               <div className="mb-1.5 flex items-center gap-2">
-                <span className="font-medium text-zinc-300">Synergy with deck</span>
-                <span className="text-zinc-500">score {synergyDetail.score}/30</span>
+                <span className="font-medium text-ink">Synergy with deck</span>
+                <span className="text-ink-subtle">score {synergyDetail.score}/30</span>
               </div>
 
               {synergyDetail.sharedAxes.length > 0 ? (
                 <div className="mb-1.5 flex flex-wrap items-center gap-1">
-                  <span className="text-zinc-500">Shared axes:</span>
+                  <span className="text-ink-subtle">Shared axes:</span>
                   {synergyDetail.sharedAxes.map((axis) => (
                     <span
                       key={axis}
-                      className="rounded-full border border-teal-800/60 bg-teal-900/40 px-1.5 py-0.5 text-[10px] text-teal-300"
+                      className="rounded-full border border-flame-deep/60 bg-flame-deep/40 px-1.5 py-0.5 text-[10px] text-flame-light"
                     >
                       {axis}
                     </span>
                   ))}
                 </div>
               ) : (
-                <p className="mb-1.5 text-zinc-500">No shared mechanic axes with the deck.</p>
+                <p className="mb-1.5 text-ink-subtle">No shared mechanic axes with the deck.</p>
               )}
 
               {synergyDetail.feeds.length > 0 && (
-                <p className="text-[11px] leading-snug text-zinc-400">
-                  <span className="text-zinc-500">Feeds:</span> {synergyDetail.feeds.join(", ")}
+                <p className="text-[11px] leading-snug text-ink-muted">
+                  <span className="text-ink-subtle">Feeds:</span> {synergyDetail.feeds.join(", ")}
                 </p>
               )}
               {synergyDetail.fedBy.length > 0 && (
-                <p className="text-[11px] leading-snug text-zinc-400">
-                  <span className="text-zinc-500">Fed by:</span> {synergyDetail.fedBy.join(", ")}
+                <p className="text-[11px] leading-snug text-ink-muted">
+                  <span className="text-ink-subtle">Fed by:</span> {synergyDetail.fedBy.join(", ")}
                 </p>
               )}
               {synergyDetail.partnerCount === 0 && (
-                <p className="text-[11px] leading-snug text-zinc-500">
+                <p className="text-[11px] leading-snug text-ink-subtle">
                   No direct source↔payoff partners in the deck yet.
                 </p>
               )}
               {synergyDetail.partnerCount > 0 && (
-                <p className="mt-1 text-[10px] text-zinc-600">
+                <p className="mt-1 text-[10px] text-ink-subtle">
                   {synergyDetail.partnerCount} synergy partner{synergyDetail.partnerCount === 1 ? "" : "s"} in deck
                 </p>
               )}
             </>
           ) : cardTags ? (
             <>
-              <div className="mb-1.5 font-medium text-zinc-300">Card synergy tags</div>
-              <p className="mb-1.5 text-[11px] leading-snug text-zinc-500">
+              <div className="mb-1.5 font-medium text-ink">Card synergy tags</div>
+              <p className="mb-1.5 text-[11px] leading-snug text-ink-subtle">
                 Your deck is empty — add a few cards first to see partner synergy. Meanwhile, here is what this card brings on its own:
               </p>
 
               {cardTags.sourceAxes.length > 0 && (
                 <div className="mb-1 flex flex-wrap items-center gap-1">
-                  <span className="text-zinc-500">Produces:</span>
+                  <span className="text-ink-subtle">Produces:</span>
                   {cardTags.sourceAxes.map((axis) => (
                     <span
                       key={`src-${axis}`}
-                      className="rounded-full border border-teal-800/60 bg-teal-900/40 px-1.5 py-0.5 text-[10px] text-teal-300"
+                      className="rounded-full border border-flame-deep/60 bg-flame-deep/40 px-1.5 py-0.5 text-[10px] text-flame-light"
                     >
                       {axis}
                     </span>
@@ -307,11 +305,11 @@ export function CardRow({
               )}
               {cardTags.payoffAxes.length > 0 && (
                 <div className="mb-1 flex flex-wrap items-center gap-1">
-                  <span className="text-zinc-500">Pays off:</span>
+                  <span className="text-ink-subtle">Pays off:</span>
                   {cardTags.payoffAxes.map((axis) => (
                     <span
                       key={`pay-${axis}`}
-                      className="rounded-full border border-amber-800/60 bg-amber-900/30 px-1.5 py-0.5 text-[10px] text-amber-300"
+                      className="rounded-full border border-ember/60 bg-ember/15 px-1.5 py-0.5 text-[10px] text-ember-ink"
                     >
                       {axis}
                     </span>
@@ -319,11 +317,11 @@ export function CardRow({
                 </div>
               )}
               {cardTags.sourceAxes.length === 0 && cardTags.payoffAxes.length === 0 && (
-                <p className="mb-1 text-[11px] leading-snug text-zinc-500">
+                <p className="mb-1 text-[11px] leading-snug text-ink-subtle">
                   No notable mechanic axes detected for this card.
                 </p>
               )}
-              <p className="mt-1 text-[10px] text-zinc-600">Role: {cardTags.engineRole}</p>
+              <p className="mt-1 text-[10px] text-ink-subtle">Role: {cardTags.engineRole}</p>
             </>
           ) : null}
           </div>
@@ -409,7 +407,7 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search cards…"
-          className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 focus:border-teal-500 focus:outline-none"
+          className="w-full rounded-lg border border-line-strong bg-surface-1 px-3 py-2 text-sm text-ink placeholder-ink-subtle focus:border-gold focus:outline-none"
         />
       </div>
 
@@ -420,13 +418,13 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
             key={c}
             onClick={() => toggleColor(c)}
             aria-pressed={colors.includes(c)}
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${
               colors.includes(c)
-                ? "bg-teal-600 text-white"
-                : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
+                ? "bg-gold text-on-accent"
+                : "bg-surface-2 text-ink-muted hover:bg-surface-3"
             }`}
           >
-            <span aria-hidden="true">{COLOR_EMOJI[c]} </span>{COLOR_LABEL[c]}
+            <ManaPip color={c as ManaColor} size={14} />{COLOR_LABEL[c]}
           </button>
         ))}
       </div>
@@ -440,8 +438,8 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
             aria-pressed={rarities.includes(r)}
             className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize transition-colors ${
               rarities.includes(r)
-                ? "bg-teal-600 text-white"
-                : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
+                ? "bg-gold text-on-accent"
+                : "bg-surface-2 text-ink-muted hover:bg-surface-3"
             }`}
           >
             {r}
@@ -451,37 +449,37 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
 
       {/* CMC + sort */}
       <div className="flex gap-2">
-        <label htmlFor="cmc-min" className="sr-only">Minimum CMC</label>
+        <label htmlFor="cmc-min" className="sr-only">Minimum mana value</label>
         <input
           id="cmc-min"
           type="number"
           min={0}
           value={cmcMin}
           onChange={(e) => setCmcMin(e.target.value)}
-          placeholder="CMC min"
+          placeholder="Min MV"
           aria-label="Minimum converted mana cost"
-          className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 placeholder-zinc-500"
+          className="w-20 rounded border border-line-strong bg-surface-1 px-2 py-1 text-xs text-ink placeholder-ink-subtle"
         />
-        <label htmlFor="cmc-max" className="sr-only">Maximum CMC</label>
+        <label htmlFor="cmc-max" className="sr-only">Maximum mana value</label>
         <input
           id="cmc-max"
           type="number"
           min={0}
           value={cmcMax}
           onChange={(e) => setCmcMax(e.target.value)}
-          placeholder="CMC max"
+          placeholder="Max MV"
           aria-label="Maximum converted mana cost"
-          className="w-20 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100 placeholder-zinc-500"
+          className="w-20 rounded border border-line-strong bg-surface-1 px-2 py-1 text-xs text-ink placeholder-ink-subtle"
         />
         <label htmlFor="sort-by" className="sr-only">Sort by</label>
         <select
           id="sort-by"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SortField)}
-          className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+          className="rounded border border-line-strong bg-surface-1 px-2 py-1 text-xs text-ink"
         >
           <option value="name">Name</option>
-          <option value="cmc">CMC</option>
+          <option value="cmc">Mana value</option>
           <option value="rarity">Rarity</option>
           <option value="priceUsd">Price</option>
           <option value="edhrecRank">Popularity</option>
@@ -505,18 +503,18 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           />
         ))}
         {loading && (
-          <p className="text-center text-xs text-zinc-500 py-4" aria-live="polite">Loading…</p>
+          <p className="text-center text-xs text-ink-subtle py-4" aria-live="polite">Loading…</p>
         )}
         {!loading && hasMore && (
           <button
             onClick={loadMore}
-            className="w-full py-2 text-xs text-zinc-400 hover:text-zinc-200"
+            className="w-full py-2 text-xs text-ink-muted hover:text-ink"
           >
             Load more
           </button>
         )}
         {!loading && results.length === 0 && (
-          <p className="text-center text-xs text-zinc-500 py-8">No cards found</p>
+          <p className="text-center text-xs text-ink-subtle py-8">No cards found</p>
         )}
       </div>
     </div>

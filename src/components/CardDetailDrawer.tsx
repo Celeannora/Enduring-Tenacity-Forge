@@ -11,17 +11,17 @@ interface Props {
 }
 
 const MANA_COLORS: Record<string, string> = {
-  W: "bg-yellow-100 text-yellow-900",
-  U: "bg-blue-700 text-white",
-  B: "bg-zinc-900 text-zinc-100 border border-zinc-600",
-  R: "bg-red-700 text-white",
-  G: "bg-green-700 text-white",
-  C: "bg-zinc-500 text-white",
+  W: "bg-mana-w text-on-accent",
+  U: "bg-mana-u text-on-accent",
+  B: "bg-mana-b text-on-accent",
+  R: "bg-mana-r text-on-accent",
+  G: "bg-mana-g text-on-accent",
+  C: "bg-mana-c text-on-accent",
 };
 
 function ManaSymbol({ symbol }: { symbol: string }) {
   const cleaned = symbol.replace(/[{}]/g, "");
-  const cls = MANA_COLORS[cleaned] ?? "bg-zinc-700 text-zinc-200";
+  const cls = MANA_COLORS[cleaned] ?? "bg-surface-3 text-ink";
   return (
     <span
       className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-xs font-bold ${cls}`}
@@ -72,9 +72,9 @@ export function CardDetailDrawer({ card, onClose }: Props) {
     card.legalityStandard === "banned" ? "BANNED"         : "Not Legal";
 
   const rotationColor =
-    rotationLabel === "Standard Legal" ? "text-emerald-400" :
-    rotationLabel === "BANNED"          ? "text-red-400"     :
-    rotationLabel === "Coming Soon"     ? "text-yellow-400"  : "text-zinc-500";
+    rotationLabel === "Standard Legal" ? "text-flame-light" :
+    rotationLabel === "BANNED"          ? "text-danger-ink"     :
+    rotationLabel === "Coming Soon"     ? "text-ember-ink"  : "text-ink-subtle";
 
   return (
     <div
@@ -84,15 +84,15 @@ export function CardDetailDrawer({ card, onClose }: Props) {
       aria-labelledby="card-drawer-title"
     >
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-abyss/60" onClick={onClose} aria-hidden="true" />
 
-      <aside className="relative z-10 flex h-full w-[420px] flex-col overflow-y-auto border-l border-zinc-700 bg-zinc-950 shadow-2xl">
-        <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-4 py-3">
-          <h2 id="card-drawer-title" className="truncate font-semibold text-zinc-100">{card.name}</h2>
+      <aside className="relative z-10 flex h-full w-[420px] flex-col overflow-y-auto border-l border-line-strong bg-abyss shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
+          <h2 id="card-drawer-title" className="truncate font-semibold text-ink">{card.name}</h2>
           <button
             ref={closeBtnRef}
             onClick={onClose}
-            className="text-zinc-500 hover:text-zinc-200"
+            className="text-ink-subtle hover:text-ink"
             aria-label="Close card detail"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -107,7 +107,7 @@ export function CardDetailDrawer({ card, onClose }: Props) {
               loading="lazy" className="rounded-xl self-center shadow-lg" />
           ) : (
             <div
-              className="h-[390px] w-[280px] self-center rounded-xl bg-zinc-800 flex items-center justify-center text-zinc-600 text-sm"
+              className="h-[390px] w-[280px] self-center rounded-xl bg-surface-2 flex items-center justify-center text-ink-subtle text-sm"
               role="img"
               aria-label={`No image available for ${card.name}`}
             >
@@ -119,15 +119,15 @@ export function CardDetailDrawer({ card, onClose }: Props) {
             {card.manaCost && (
               <div className="flex items-center gap-1 flex-wrap" aria-label={`Mana cost: ${card.manaCost}`}>
                 {parseManaSymbols(card.manaCost).map((s, i) => <ManaSymbol key={i} symbol={s} />)}
-                <span className="ml-1 text-xs text-zinc-500">MV {card.cmc}</span>
+                <span className="ml-1 text-xs text-ink-subtle">MV {card.cmc}</span>
               </div>
             )}
-            <div className="text-sm text-zinc-300">{card.typeLine}</div>
+            <div className="text-sm text-ink">{card.typeLine}</div>
             <div className={`text-xs font-medium ${rotationColor}`}>{rotationLabel}</div>
           </div>
 
           {card.oracleText && (
-            <div className="rounded-lg bg-zinc-900 px-3 py-2 text-sm leading-relaxed text-zinc-300 whitespace-pre-line">
+            <div className="rounded-lg bg-surface-1 px-3 py-2 text-sm leading-relaxed text-ink whitespace-pre-line">
               {card.oracleText}
             </div>
           )}
@@ -135,13 +135,13 @@ export function CardDetailDrawer({ card, onClose }: Props) {
           {(card.power || card.toughness || card.loyalty) && (
             <div className="flex gap-3 text-sm">
               {(card.power || card.toughness) && (
-                <span className="rounded bg-zinc-800 px-2 py-1 font-mono text-zinc-200"
+                <span className="rounded bg-surface-2 px-2 py-1 font-mono text-ink"
                   aria-label={`Power ${card.power}, Toughness ${card.toughness}`}>
                   {card.power}/{card.toughness}
                 </span>
               )}
               {card.loyalty && (
-                <span className="rounded bg-zinc-800 px-2 py-1 font-mono text-zinc-200">Loyalty: {card.loyalty}</span>
+                <span className="rounded bg-surface-2 px-2 py-1 font-mono text-ink">Loyalty: {card.loyalty}</span>
               )}
             </div>
           )}
@@ -149,7 +149,7 @@ export function CardDetailDrawer({ card, onClose }: Props) {
           {roles.length > 0 && (
             <div className="flex flex-wrap gap-1" aria-label="Card roles">
               {roles.map((r) => (
-                <span key={r} className="rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">{r}</span>
+                <span key={r} className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink">{r}</span>
               ))}
             </div>
           )}
@@ -159,7 +159,7 @@ export function CardDetailDrawer({ card, onClose }: Props) {
             <ScoreTile label="Signal"  value={String(signal)}  sub="/30" />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-ink-subtle">
             {card.priceUsd     != null && <span aria-label={`Price ${card.priceUsd.toFixed(2)} USD`}>${card.priceUsd.toFixed(2)} USD</span>}
             {card.priceUsdFoil != null && <span aria-label={`Foil price ${card.priceUsdFoil.toFixed(2)} USD`}>${card.priceUsdFoil.toFixed(2)} foil</span>}
             <span>{card.setName}</span>
@@ -181,10 +181,10 @@ export function CardDetailDrawer({ card, onClose }: Props) {
 
 function ScoreTile({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
-    <div className="flex flex-col items-center rounded-lg bg-zinc-900 py-2" aria-label={`${label}: ${value} ${sub}`}>
-      <span className="text-base font-bold text-zinc-100" aria-hidden="true">{value}</span>
-      <span className="text-xs text-zinc-500" aria-hidden="true">{sub}</span>
-      <span className="text-xs text-zinc-600" aria-hidden="true">{label}</span>
+    <div className="flex flex-col items-center rounded-lg bg-surface-1 py-2" aria-label={`${label}: ${value} ${sub}`}>
+      <span className="text-base font-bold text-ink" aria-hidden="true">{value}</span>
+      <span className="text-xs text-ink-subtle" aria-hidden="true">{sub}</span>
+      <span className="text-xs text-ink-subtle" aria-hidden="true">{label}</span>
     </div>
   );
 }
@@ -193,15 +193,15 @@ function DeckQtyRow({
   label, copies, max, onAdd, onRemove
 }: { label: string; copies: number; max: number; onAdd: () => void; onRemove: () => void }) {
   return (
-    <div className="flex items-center justify-between rounded-lg bg-zinc-900 px-3 py-2">
-      <span className="text-sm text-zinc-400" id={`qty-label-${label.toLowerCase()}`}>{label}</span>
+    <div className="flex items-center justify-between rounded-lg bg-surface-1 px-3 py-2">
+      <span className="text-sm text-ink-muted" id={`qty-label-${label.toLowerCase()}`}>{label}</span>
       <div className="flex items-center gap-3" role="group" aria-labelledby={`qty-label-${label.toLowerCase()}`}>
         <button onClick={onRemove} disabled={copies === 0}
-          className="h-7 w-7 rounded bg-zinc-800 text-zinc-300 hover:bg-zinc-700 disabled:opacity-30 text-sm font-bold"
+          className="h-7 w-7 rounded bg-surface-2 text-ink hover:bg-surface-3 disabled:opacity-30 text-sm font-bold"
           aria-label={`Remove one copy from ${label}`}>−</button>
-        <span className="w-4 text-center font-mono text-sm text-zinc-200" aria-label={`${copies} copies`}>{copies}</span>
+        <span className="w-4 text-center font-mono text-sm text-ink" aria-label={`${copies} copies`}>{copies}</span>
         <button onClick={onAdd} disabled={copies >= max}
-          className="h-7 w-7 rounded bg-teal-700 text-white hover:bg-teal-600 disabled:opacity-30 text-sm font-bold"
+          className="h-7 w-7 rounded bg-gold text-on-accent hover:bg-gold disabled:opacity-30 text-sm font-bold"
           aria-label={`Add one copy to ${label}`}>+</button>
       </div>
     </div>

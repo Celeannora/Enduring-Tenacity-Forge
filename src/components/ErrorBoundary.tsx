@@ -29,27 +29,27 @@ export class ErrorBoundary extends Component<Props, State> {
     if (!this.state.error) return this.props.children;
     const { error, info } = this.state;
     return (
-      <div className="flex h-[100dvh] w-full items-start justify-center overflow-y-auto bg-zinc-950 p-6 text-zinc-100">
+      <div className="flex h-[100dvh] w-full items-start justify-center overflow-y-auto bg-abyss p-6 text-ink">
         <div className="w-full max-w-2xl space-y-4">
-          <h1 className="text-xl font-semibold text-red-400">Something went wrong</h1>
-          <div className="rounded-lg border border-red-800 bg-red-950/40 p-4 text-sm text-red-200">
+          <h1 className="text-xl font-semibold text-danger-ink">Something went wrong</h1>
+          <div className="rounded-lg border border-danger/50 bg-danger/15 p-4 text-sm text-danger-ink">
             <div className="font-medium">{error.name}: {error.message}</div>
           </div>
           {error.stack && (
-            <pre className="max-h-72 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-400 whitespace-pre-wrap">
+            <pre className="max-h-72 overflow-auto rounded-lg border border-line bg-surface-1 p-3 text-xs text-ink-muted whitespace-pre-wrap">
               {error.stack}
             </pre>
           )}
           {info?.componentStack && (
-            <pre className="max-h-48 overflow-auto rounded-lg border border-zinc-800 bg-zinc-900 p-3 text-xs text-zinc-500 whitespace-pre-wrap">
+            <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-surface-1 p-3 text-xs text-ink-subtle whitespace-pre-wrap">
               {info.componentStack}
             </pre>
           )}
           <div className="flex gap-3">
-            <button onClick={this.reset} className="rounded-lg bg-zinc-800 px-4 py-2 text-sm hover:bg-zinc-700">
+            <button onClick={this.reset} className="rounded-lg bg-surface-2 px-4 py-2 text-sm hover:bg-surface-3">
               Try Again
             </button>
-            <button onClick={this.reload} className="rounded-lg bg-teal-600 px-4 py-2 text-sm hover:bg-teal-500">
+            <button onClick={this.reload} className="btn-primary">
               Reload Page
             </button>
           </div>

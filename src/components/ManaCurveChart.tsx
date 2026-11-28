@@ -11,13 +11,13 @@ interface Props {
 }
 
 const TYPE_COLORS: Record<string, string> = {
-  creatures:     "#3b82f6",
-  instants:      "#f97316",
-  sorceries:     "#a855f7",
-  enchantments:  "#22c55e",
-  artifacts:     "#94a3b8",
-  planeswalkers: "#eab308",
-  other:         "#6b7280"
+  creatures:     "rgb(var(--c-flame))",
+  instants:      "rgb(var(--c-gold))",
+  sorceries:     "rgb(var(--c-rose))",
+  enchantments:  "rgb(var(--c-flame-deep))",
+  artifacts:     "rgb(var(--c-ink-muted))",
+  planeswalkers: "rgb(var(--c-ember))",
+  other:         "rgb(var(--c-line-strong))"
 };
 
 const TYPE_KEYS = ["creatures", "instants", "sorceries", "enchantments", "artifacts", "planeswalkers", "other"] as const;
@@ -28,7 +28,7 @@ function slotCount(slot: CurveSlot, key: TypeKey): number {
 }
 
 export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile, avgMV: propAvgMV }: Props) {
-  // When called with no props (RightPanel Curve tab), derive from store
+  // When called with no props (Deck health view), derive from store
   const entries = useDeckStore((s) => s.entries);
 
   const curve = useMemo<CurveSlot[]>(() => {
@@ -59,7 +59,7 @@ export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile
 
   if (entries.length === 0 && !propCurve) {
     return (
-      <div className="flex items-center justify-center py-8 text-xs text-zinc-600">
+      <div className="flex items-center justify-center py-8 text-xs text-ink-subtle">
         Add cards to see mana curve
       </div>
     );
@@ -68,9 +68,9 @@ export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-semibold text-zinc-200">Mana Curve</span>
-        <span className="text-xs text-zinc-400">
-          Avg MV: <span className="text-zinc-200 font-mono">{avgMV}</span>
+        <span className="text-xs text-ink-subtle">Cards by mana value</span>
+        <span className="text-xs text-ink-muted">
+          Avg MV: <span className="text-ink font-mono">{avgMV}</span>
         </span>
       </div>
 
@@ -85,7 +85,7 @@ export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile
               <div className="relative w-full flex flex-col justify-end" style={{ height: "96px" }}>
                 {/* Ideal curve marker */}
                 <div
-                  className="absolute left-0 right-0 border-t border-dashed border-zinc-500 opacity-50"
+                  className="absolute left-0 right-0 border-t border-dashed border-line-strong opacity-50"
                   style={{ bottom: `${(idealHeight / maxTotal) * 96}px` }}
                 />
                 {/* Stacked bars by type */}
@@ -108,9 +108,9 @@ export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile
                   })}
                 </div>
               </div>
-              <span className="text-xs text-zinc-500">{slot.mv === 7 ? "7+" : slot.mv}</span>
+              <span className="text-xs text-ink-subtle">{slot.mv === 7 ? "7+" : slot.mv}</span>
               {slot.total > 0 && (
-                <span className="text-xs text-zinc-300 font-mono">{slot.total}</span>
+                <span className="text-xs text-ink font-mono">{slot.total}</span>
               )}
             </div>
           );
@@ -122,12 +122,12 @@ export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile
         {TYPE_KEYS.filter((t) => curve.some((s) => slotCount(s, t) > 0)).map((type) => (
           <div key={type} className="flex items-center gap-1">
             <div className="w-2 h-2 rounded-sm" style={{ backgroundColor: TYPE_COLORS[type] }} />
-            <span className="text-xs text-zinc-400 capitalize">{type}</span>
+            <span className="text-xs text-ink-muted capitalize">{type}</span>
           </div>
         ))}
         <div className="flex items-center gap-1">
-          <div className="w-4 h-0 border-t border-dashed border-zinc-500" />
-          <span className="text-xs text-zinc-500 capitalize">ideal ({archetypeProfile})</span>
+          <div className="w-4 h-0 border-t border-dashed border-line-strong" />
+          <span className="text-xs text-ink-subtle capitalize">ideal ({archetypeProfile})</span>
         </div>
       </div>
     </div>

@@ -2,37 +2,122 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── Fonts (SIL OFL, self-hosted so the app works offline) ─────────────── */
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Cinzel";
+  src: url("/fonts/Cinzel.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ── Glimmer design tokens: the single source of every color in the app ──
+   Values are RGB channels so Tailwind opacity modifiers work.
+   Contrast (WCAG 2.2): ink-subtle is >= 5.0:1 on every surface, ember-ink and
+   danger-ink are >= 5.1:1 on surface-3; on-accent on gold is 12.4:1. */
 :root {
-  --color-primary: #4f98a3;
-  --font-body: 'Inter', system-ui, sans-serif;
+  --c-abyss: 5 11 16;          /* #050B10 page */
+  --c-abyss-2: 7 20 27;        /* #07141B */
+  --c-surface-1: 10 29 39;     /* #0A1D27 panels */
+  --c-surface-2: 18 48 58;     /* #12303A raised */
+  --c-surface-3: 23 63 76;     /* #173F4C hover / top */
+  --c-line: 30 70 83;          /* #1E4653 hairlines */
+  --c-line-strong: 46 101 117; /* #2E6575 control borders (3:1 on abyss) */
+  --c-ink: 234 228 214;        /* #EAE4D6 body text */
+  --c-ink-muted: 194 187 172;  /* #C2BBAC */
+  --c-ink-subtle: 179 173 159; /* #B3AD9F smallest allowed text */
+  --c-on-accent: 5 11 16;      /* text on gold */
+  --c-gold: 246 198 107;       /* #F6C66B glimmer gold */
+  --c-gold-light: 247 207 122; /* #F7CF7A */
+  --c-gold-highlight: 255 244 208; /* #FFF4D0 */
+  --c-ember: 228 138 76;       /* #E48A4C fills, borders */
+  --c-ember-ink: 238 158 102;  /* #EE9E66 warning text */
+  --c-rose: 242 184 160;       /* #F2B8A0 rare highlight */
+  --c-flame: 45 212 191;       /* #2DD4BF links, success */
+  --c-flame-light: 94 234 212; /* #5EEAD4 */
+  --c-flame-deep: 15 118 110;  /* #0F766E fills only */
+  --c-parchment: 251 231 181;  /* #FBE7B5 headings */
+  --c-parchment-2: 243 223 174;/* #F3DFAE */
+  --c-danger: 248 113 113;     /* #F87171 */
+  --c-danger-ink: 251 145 145; /* #FB9191 error text */
+  /* Mana identity pips (card-game convention, not brand accents) */
+  --c-mana-w: 248 240 214;
+  --c-mana-u: 150 196 240;
+  --c-mana-b: 176 162 186;
+  --c-mana-r: 246 152 124;
+  --c-mana-g: 140 212 156;
+  --c-mana-c: 200 196 188;
+
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-display: "Cinzel", Georgia, serif;
+  color-scheme: dark;
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+* { box-sizing: border-box; margin: 0; padding: 0; }
 
-html {
-  -webkit-font-smoothing: antialiased;
-  scroll-behavior: smooth;
-}
+/* The hidden attribute always wins over display utilities (kept-mounted views and tab panels). */
+[hidden] { display: none !important; }
+
+html { -webkit-font-smoothing: antialiased; scroll-behavior: smooth; }
 
 body {
   min-height: 100dvh;
   font-family: var(--font-body);
-  background-color: #0a0a0a;
-  color: #e4e4e7;
+  background-color: rgb(var(--c-abyss));
+  background-image: radial-gradient(120% 80% at 50% -10%, rgb(var(--c-surface-2) / 0.55) 0%, rgb(var(--c-abyss-2)) 45%, rgb(var(--c-abyss)) 100%);
+  background-attachment: fixed;
+  color: rgb(var(--c-ink));
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid rgb(var(--c-gold));
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 4px rgb(var(--c-gold) / 0.18);
+}
+
+select, input, textarea { color-scheme: dark; }
+select option { background: rgb(var(--c-surface-1)); color: rgb(var(--c-ink)); }
+::placeholder { color: rgb(var(--c-ink-subtle)); opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Scrollbar */
-::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 9999px; }
-::-webkit-scrollbar-thumb:hover { background: #52525b; }
+::-webkit-scrollbar-thumb { background: rgb(var(--c-line-strong)); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--c-surface-3)); }
+
+@layer components {
+  .pip-letter::before { content: attr(data-pip); line-height: 1; }
+  .font-display-caps { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.06em; }
+  .hairline { border-color: rgb(var(--c-gold) / 0.18); }
+  .panel { @apply rounded-xl border border-line bg-surface-1/80; }
+  .eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-subtle; }
+
+  .btn { @apply inline-flex min-h-[32px] items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply btn bg-gold text-on-accent hover:bg-gold-light; }
+  .btn-secondary { @apply btn border border-line-strong bg-surface-1 text-ink hover:bg-surface-2; }
+  .btn-ghost { @apply btn text-ink-muted hover:bg-surface-2 hover:text-ink; }
+  .btn-danger { @apply btn border border-danger/50 bg-danger/10 text-danger-ink hover:bg-danger/20; }
+  /* The one glowing element per view. */
+  .glimmer { box-shadow: 0 0 0 1px rgb(var(--c-gold) / 0.6), 0 0 22px rgb(var(--c-gold) / 0.32); }
+
+  .field { @apply w-full rounded-lg border border-line-strong bg-abyss-2 px-2.5 py-1.5 text-sm text-ink focus:border-gold focus:outline-none; }
+  .choice { @apply rounded-lg border border-line bg-surface-1 text-left text-ink-muted transition-colors hover:border-line-strong hover:bg-surface-2; }
+  .choice-on { @apply border-gold bg-gold/10 text-ink; }
+}
