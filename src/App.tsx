@@ -335,7 +335,7 @@ export default function App() {
             {/* Build: deck | one tool panel. Kept mounted so generator state survives navigation. */}
             <div
               hidden={view !== "build"}
-              className="h-full min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(400px,460px)]"
+              className="h-full min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(400px,34vw,640px)]"
             >
               <section aria-label="Your deck" className={`${col("deck")} h-full min-h-0 flex-col overflow-hidden border-r hairline`}>
                 <DeckPanel

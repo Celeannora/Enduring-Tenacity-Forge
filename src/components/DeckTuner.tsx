@@ -24,7 +24,6 @@ const STRENGTHS: { id: Strength; label: string; blurb: string }[] = [
   { id: "balanced", label: "Balanced", blurb: "A few changes with decent evidence." },
   { id: "bold", label: "Bold", blurb: "Acts on weaker leads. Retest after." },
 ];
-const KIND_LABEL: Record<Suggestion["kind"], string> = { cut: "Cut", boost: "More copies", addLand: "Add a land", cutLand: "Cut a land", room: "Make room" };
 const CONF_CLASS = { low: "text-ink-subtle", medium: "text-ember-ink", high: "text-flame-light" } as const;
 
 function loadSettings(): TunerSettings {
@@ -101,7 +100,6 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
     setPlan(p);
   }, [suggestionKey]);
   const [undo, setUndo] = useState<UndoSnapshot | null>(null);
-  const [showTable, setShowTable] = useState(false);
 
   const mainCount = mainEntries.reduce((n, e) => n + e.quantity, 0);
   const planned = Object.entries(plan).filter(([, d]) => d !== 0);
@@ -152,48 +150,105 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
   const focusOptions = results.filter((r) => (r.run.gameRecords?.length ?? 0) > 0);
   const weightingValue = settings.weighting.kind === "focus" ? `focus:${settings.weighting.archetypeId}` : settings.weighting.kind;
   const cards = [...report.cards].sort((a, b) => Number(a.isLand) - Number(b.isLand) || (a.impact ?? 0) - (b.impact ?? 0));
+  const perf = new Map(report.cards.map((c) => [c.oracleId, c]));
+  const outs = set.suggestions.filter((s) => s.delta < 0);
+  const ins = set.suggestions.filter((s) => s.delta > 0);
+  const [panel, setPanel] = useState<"none" | "options" | "cards">("none");
+  const n = (x: number) => Math.round(x);
+  const short = (s: Suggestion): string => {
+    const c = perf.get(s.oracleId);
+    if (s.kind === "addLand") return `Short on lands in ${n(report.lands.screw)} of ${n(report.lands.games)} games`;
+    if (s.kind === "cutLand") return `Flooded in ${n(report.lands.flood)} of ${n(report.lands.games)} games`;
+    if (!c) return s.reason;
+    const parts = [c.cast > 0 ? `won ${n(c.winsWhenCast)} of ${n(c.cast)} when cast` : `never cast in ${n(c.drawn)} games`];
+    if (s.delta < 0 && c.heldCastable >= 1) parts.push(`stuck in hand ${n(c.heldCastable)}×`);
+    if (s.kind === "room") parts.push("makes room for a land");
+    const t = parts.join(", ");
+    return t[0].toUpperCase() + t.slice(1);
+  };
+  const outN = -planned.filter(([, d]) => d < 0).reduce((x, [, d]) => x + d, 0);
+  const inN = planned.filter(([, d]) => d > 0).reduce((x, [, d]) => x + d, 0);
+
+  const row = (s: Suggestion) => {
+    const d = plan[s.oracleId] ?? 0;
+    const { min, max } = limits(s.oracleId);
+    const have = byId.get(s.oracleId)?.quantity ?? 0;
+    return (
+      <li key={s.id} className={`flex items-center gap-2 py-2 ${d === 0 ? "opacity-50" : ""}`} title={s.reason}>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm leading-snug sm:truncate text-ink"><strong className="font-semibold">{s.name}</strong> <span className="text-xs tabular-nums text-ink-subtle">{have} → {have + d}</span></p>
+          <p className="text-xs leading-snug sm:truncate text-ink-muted">{short(s)}<span className={`ml-1.5 ${CONF_CLASS[s.confidence]}`}>· {s.confidence === "high" ? "strong" : s.confidence === "medium" ? "some evidence" : "early"}</span></p>
+        </div>
+        <Stepper value={d} min={min} max={max} label={`Change for ${s.name}`} onChange={(v) => setDelta(s.oracleId, v)} />
+      </li>
+    );
+  };
 
   return (
-    <section aria-labelledby="tuner-title" className="panel space-y-4 p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h3 id="tuner-title" className="text-sm font-semibold text-parchment">3. Improve the deck from these games</h3>
-          <p className="mt-1 max-w-2xl text-xs text-ink-muted">
-            Based on {report.gamesRaw} recorded game{report.gamesRaw === 1 ? "" : "s"}: which cards were cast in wins or losses, which sat in hand, and how often you missed or flooded on lands. Small samples are noisy; review each change.{report.gamesRaw < 30 && " With this few games, treat suggestions as leads to try, then test again."}
-          </p>
+    <section aria-labelledby="tuner-title" className="panel p-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <h3 id="tuner-title" className="text-sm font-semibold text-parchment">3. Suggested changes</h3>
+          <p className="text-xs text-ink-muted">From {report.gamesRaw} game{report.gamesRaw === 1 ? "" : "s"}{report.gamesRaw < 30 ? ". Leads to try, then test again" : ""}.</p>
         </div>
+        {!undo && (
+          <div role="radiogroup" aria-label="How much to change" className="inline-flex rounded-lg border border-line p-0.5">
+            {STRENGTHS.map((s) => {
+              const on = settings.strength === s.id;
+              return (
+                <button key={s.id} type="button" role="radio" aria-checked={on} title={s.blurb} onClick={() => setSettings((x) => ({ ...x, strength: s.id }))}
+                  className={`min-h-[32px] rounded-md px-3 text-xs font-semibold ${on ? "bg-gold/15 text-gold" : "text-ink-muted hover:text-ink"}`}>
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {undo ? (
-        <div className="space-y-3 rounded-lg border border-flame/40 bg-flame-deep/20 p-3 text-sm" role="status">
-          <p className="text-ink"><strong className="font-semibold text-flame-light">Changes applied:</strong> {undo.label}.</p>
-          <p className="text-ink-muted">Test the new version to see whether it helped. The results will be compared with this run.</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-primary" disabled={running} onClick={() => { setUndo(null); onRetest(); }}>Test the new version</button>
-            {mainCount < target && <button type="button" className="btn-secondary" onClick={() => requestFillWithGenerator()}>Fill {target - mainCount} open slot{target - mainCount === 1 ? "" : "s"} with the generator</button>}
-            <button type="button" className="btn-ghost" onClick={revert}>Undo</button>
-          </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-flame/40 bg-flame-deep/20 p-3 text-sm" role="status">
+          <p className="w-full text-ink"><strong className="font-semibold text-flame-light">Applied:</strong> {undo.label}.</p>
+          <button type="button" className="btn-primary" disabled={running} onClick={() => { setUndo(null); onRetest(); }}>Test the new version</button>
+          {mainCount < target && <button type="button" className="btn-secondary" onClick={() => requestFillWithGenerator()}>Fill {target - mainCount} open slot{target - mainCount === 1 ? "" : "s"} with the generator</button>}
+          <button type="button" className="btn-ghost" onClick={revert}>Undo</button>
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-            <div>
-              <p id="tuner-strength" className="mb-1 text-xs text-ink-subtle">How much to change</p>
-              <div role="radiogroup" aria-labelledby="tuner-strength" className="grid grid-cols-3 gap-1.5">
-                {STRENGTHS.map((s) => {
-                  const on = settings.strength === s.id;
-                  return (
-                    <button key={s.id} type="button" role="radio" aria-checked={on} title={s.blurb} onClick={() => setSettings((x) => ({ ...x, strength: s.id }))}
-                      className={`choice min-h-[44px] px-2 text-center ${on ? "choice-on" : ""}`}>
-                      <span className={`block text-sm font-semibold ${on ? "text-gold" : "text-ink"}`}>{s.label}</span>
-                    </button>
-                  );
-                })}
+          {set.suggestions.length > 0 ? (
+            <div className="mt-3 grid grid-cols-1 gap-x-6 md:grid-cols-2">
+              <div>
+                <p className="eyebrow border-b hairline pb-1">Take out {outN > 0 && `(${outN})`}</p>
+                {outs.length ? <ul className="divide-y divide-line">{outs.map(row)}</ul>
+                  : <p className="py-2 text-xs text-ink-subtle">Nothing.</p>}
               </div>
-              <p className="mt-1 text-xs text-ink-subtle">{STRENGTHS.find((s) => s.id === settings.strength)?.blurb}</p>
+              <div className="mt-3 md:mt-0">
+                <p className="eyebrow border-b hairline pb-1">Put in {inN > 0 && `(${inN})`}</p>
+                {ins.length ? <ul className="divide-y divide-line">{ins.map(row)}</ul>
+                  : <p className="py-2 text-xs text-ink-subtle">{set.openSlots > 0 ? `${set.openSlots} open slot${set.openSlots === 1 ? "" : "s"}: add cards yourself or let the generator fill them after applying.` : "Nothing."}</p>}
+              </div>
             </div>
-            <div className="space-y-2 text-sm">
-              <label className="flex flex-wrap items-center gap-2">
+          ) : (
+            <p className="mt-3 text-sm text-ink-muted">{set.notes[0]}</p>
+          )}
+          {set.suggestions.length > 0 && set.notes.filter((x) => !/slot/.test(x)).map((x) => <p key={x} className="mt-2 text-xs text-ink-subtle">{x}</p>)}
+
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t hairline pt-3">
+            <button type="button" className={`btn-ghost text-xs ${panel === "options" ? "text-ink" : ""}`} aria-expanded={panel === "options"} onClick={() => setPanel((p) => (p === "options" ? "none" : "options"))}>
+              <IconChevron size={12} className={panel === "options" ? "rotate-90" : ""} /> Options
+            </button>
+            <button type="button" className={`btn-ghost text-xs ${panel === "cards" ? "text-ink" : ""}`} aria-expanded={panel === "cards"} onClick={() => setPanel((p) => (p === "cards" ? "none" : "cards"))}>
+              <IconChevron size={12} className={panel === "cards" ? "rotate-90" : ""} /> All cards
+            </button>
+            <p className={`ml-auto text-sm tabular-nums ${after === target ? "text-ink-muted" : "text-ember-ink"}`}>Deck after: <strong className="text-ink">{after}</strong>/{target}</p>
+            <button type="button" className="btn-primary" disabled={planned.length === 0 || running} onClick={apply}>
+              Apply {planned.length} change{planned.length === 1 ? "" : "s"}
+            </button>
+          </div>
+
+          {panel === "options" && (
+            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg bg-abyss-2/60 p-3 text-sm">
+              <label className="flex items-center gap-2">
                 <span className="text-xs text-ink-subtle">Learn from</span>
                 <select className="field w-auto min-w-0 max-w-full" value={weightingValue} onChange={(e) => {
                   const v = e.target.value;
@@ -204,60 +259,19 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
                   {focusOptions.map((o) => <option key={o.archetypeId} value={`focus:${o.archetypeId}`}>Only vs {o.name}</option>)}
                 </select>
               </label>
-              <label className="flex min-h-[32px] items-center gap-2">
+              <label className="flex items-center gap-2">
                 <input type="checkbox" className="h-4 w-4 accent-gold" checked={settings.allowLands} onChange={(e) => setSettings((x) => ({ ...x, allowLands: e.target.checked }))} />
-                Suggest land count changes
+                Land count changes
               </label>
-              <label className="flex min-h-[32px] items-center gap-2">
+              <label className="flex items-center gap-2">
                 <input type="checkbox" className="h-4 w-4 accent-gold" checked={settings.allowMoreCopies} onChange={(e) => setSettings((x) => ({ ...x, allowMoreCopies: e.target.checked }))} />
-                Fill cut slots with more copies of strong cards
+                Refill with more copies of strong cards
               </label>
+              {report.lands.games > 0 && <p className="w-full text-xs text-ink-subtle">{report.lands.landCount} lands. Short on lands early in {n(report.lands.screw)} of {n(report.lands.games)} games, flooded in {n(report.lands.flood)}.</p>}
             </div>
-          </div>
-
-          {report.lands.games > 0 && (
-            <p className="text-xs text-ink-muted">
-              Lands: {report.lands.landCount} in the deck. Stuck on too few early in {Math.round(report.lands.screw)} of {Math.round(report.lands.games)} games; flooded late in {Math.round(report.lands.flood)}.
-            </p>
           )}
-
-          {set.suggestions.length > 0 && (
-            <ul className="divide-y divide-line rounded-lg border border-line" aria-label="Suggested changes">
-              {set.suggestions.map((s) => {
-                const d = plan[s.oracleId] ?? 0;
-                const on = d !== 0;
-                const { min, max } = limits(s.oracleId);
-                return (
-                  <li key={s.id} className="flex flex-wrap items-start gap-3 p-3 sm:flex-nowrap">
-                    <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-gold" checked={on} aria-label={`Include: ${KIND_LABEL[s.kind]} ${s.name}`}
-                      onChange={(e) => setDelta(s.oracleId, e.target.checked ? s.delta : 0)} />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm text-ink"><span className="text-xs uppercase tracking-wide text-ink-subtle">{KIND_LABEL[s.kind]}</span> <strong className="font-semibold">{s.name}</strong> <span className="text-xs text-ink-subtle">({byId.get(s.oracleId)?.quantity ?? 0} in deck)</span></p>
-                      <p className="mt-0.5 text-xs text-ink-muted">{s.reason} <span className={CONF_CLASS[s.confidence]}>{s.confidence === "high" ? "Strong evidence." : s.confidence === "medium" ? "Some evidence." : "Early sign only."}</span></p>
-                    </div>
-                    <Stepper value={d} min={min} max={max} label={`Change for ${s.name}`} onChange={(n) => setDelta(s.oracleId, n)} />
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {set.notes.map((n) => <p key={n} className="text-sm text-ink-muted">{n}</p>)}
-
-          <details className="group" open={showTable} onToggle={(e) => setShowTable((e.target as HTMLDetailsElement).open)}>
-            <summary className="flex min-h-[32px] cursor-pointer list-none items-center gap-2 text-sm text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
-              <IconChevron size={14} className="transition-transform group-open:rotate-90" /> How every card performed, and manual changes
-            </summary>
-            {showTable && <PerfTable cards={cards} plan={plan} pins={pins} limits={limits} setDelta={setDelta}
-              onLock={(c) => (pins[c.oracleId] !== undefined ? unpinCard(c.oracleId) : pinCard(c.oracleId))} />}
-          </details>
-
-          <div className="flex flex-wrap items-center gap-3 border-t hairline pt-3">
-            <p className={`text-sm tabular-nums ${after === target ? "text-ink" : "text-ember-ink"}`}>Deck after changes: <strong>{after}</strong>/{target}</p>
-            <button type="button" className="btn-primary ml-auto" disabled={planned.length === 0 || running} onClick={apply}>
-              Apply {planned.length} change{planned.length === 1 ? "" : "s"}
-            </button>
-            {after < target && planned.length > 0 && <p className="w-full text-xs text-ink-subtle">After applying you can fill the open slots yourself or let the generator finish the deck.</p>}
-          </div>
+          {panel === "cards" && <PerfTable cards={cards} plan={plan} pins={pins} limits={limits} setDelta={setDelta}
+            onLock={(c) => (pins[c.oracleId] !== undefined ? unpinCard(c.oracleId) : pinCard(c.oracleId))} />}
         </>
       )}
     </section>
