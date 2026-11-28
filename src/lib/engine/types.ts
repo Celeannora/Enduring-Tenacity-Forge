@@ -1,0 +1,143 @@
+/**
+ * engine/types.ts — The SimulationEngine port.
+ *
+ * Optional, local rules engines (Forge, XMage) run behind a loopback HTTP
+ * bridge and are reached through this port. The wire contract is specified in
+ * docs/engine-protocol.md (protocol v1); runtime validation lives in
+ * ./protocol.ts. Nothing in this file has runtime behaviour.
+ *
+ * Honesty rule: a SimulationRun is AI-vs-AI evidence from one engine, AI
+ * profile and seed. It is never ladder/market data and must never be blended
+ * into the live competitive track (see src/lib/meta/liveWinRate.ts).
+ */
+
+export type EngineId = "forge" | "xmage";
+
+/** How the app names a card to an engine. See ./identity.ts. */
+export interface EngineCardRef {
+  /** Canonical identity in this app (Scryfall oracle_id). */
+  oracleId: string;
+  /** Scryfall full name, e.g. "Fire // Ice". */
+  name: string;
+  /** Forge card-db name: split "A // B"; DFC/MDFC/adventure/flip → front face. */
+  forgeName: string;
+  /** Predicted Forge cardsfolder path, e.g. "f/fire_ice.txt". A hint; the bridge is authoritative. */
+  forgeScript: string;
+  /** Forge edition code ("" when unknown). */
+  forgeEdition: string;
+  /** XMage set code ("" when unknown). */
+  xmageSet: string;
+  /** XMage collector number ("" when unknown). */
+  xmageNumber: string;
+}
+
+export interface EngineDeckEntry {
+  quantity: number;
+  card: EngineCardRef;
+}
+
+export interface EngineDeck {
+  name: string;
+  main: EngineDeckEntry[];
+  side: EngineDeckEntry[];
+}
+
+export type AiPlayable = "yes" | "poor" | "unknown";
+
+export interface EngineSupport {
+  oracleId: string;
+  supported: boolean;
+  aiPlayable: AiPlayable;
+  reason?: string;
+}
+
+export interface EngineCapabilities {
+  protocol: 1;
+  engine: EngineId;
+  engineVersion: string;
+  engineCommit: string;
+  bridgeVersion: string;
+  aiProfiles: string[];
+  formats: string[];
+  features: { deckCheck: boolean; matchups: boolean; lineVerify: boolean };
+  limits: { maxGamesPerJob: number; maxConcurrentJobs: number };
+}
+
+export interface MatchupRequest {
+  deck: EngineDeck;
+  opponent: EngineDeck;
+  /** Number of single games to play. */
+  games: number;
+  /** uint32 seed; same seed + same inputs ⇒ same results. */
+  seed: number;
+  aiProfile: string;
+  opponentAiProfile?: string;
+  perGameTimeoutSec?: number;
+  format?: string;
+  /** v1 supports single games only. */
+  bestOf?: 1;
+}
+
+export type GameOutcome = "win" | "loss" | "draw" | "timeout";
+
+export interface GameRecord {
+  game: number;
+  outcome: GameOutcome;
+  turns: number;
+  onPlay: boolean;
+}
+
+/** Raw counts as reported by a bridge (validated, but not yet interpreted). */
+export interface SimulationRunWire {
+  engine: EngineId;
+  engineVersion: string;
+  aiProfile: string;
+  seed: number;
+  games: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  timeouts: number;
+  unsupportedCards: string[];
+  aiPoorCards: string[];
+  durationMs: number;
+  gameRecords?: GameRecord[];
+}
+
+/** A run with every derived number recomputed client-side. */
+export interface SimulationRun extends SimulationRunWire {
+  /** wins / (wins + losses); null when that denominator is zero. */
+  winRate: number | null;
+  /** Wilson 95% interval over the same denominator; null when undefined. */
+  ci95: [number, number] | null;
+}
+
+export interface MatchupProgress {
+  gamesCompleted: number;
+  gamesTotal: number;
+  status: "queued" | "running";
+}
+
+export interface SimulationEngine {
+  readonly id: EngineId;
+  capabilities(signal?: AbortSignal): Promise<EngineCapabilities>;
+  checkDeck(deck: EngineDeck, signal?: AbortSignal): Promise<EngineSupport[]>;
+  runMatchup(
+    req: MatchupRequest,
+    options?: { signal?: AbortSignal; onProgress?: (p: MatchupProgress) => void },
+  ): Promise<SimulationRun>;
+}
+
+export interface EngineSettings {
+  engineId: "none" | EngineId;
+  /** Loopback base URL, e.g. "http://127.0.0.1:17280". */
+  baseUrl: string;
+  /** Per-launch bearer token issued by the bridge. */
+  token: string;
+}
+
+export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
+  engineId: "none",
+  baseUrl: "http://127.0.0.1:17280",
+  token: "",
+};

@@ -9,7 +9,9 @@ import { execPath, env } from 'node:process';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
 const staleRoots = ['.clinerules', 'sonar.md', 'implementation_plan.md',
-  'CHANGELOG.md', 'CONTRIBUTING.md', 'main.py', 'docs',
+  'CHANGELOG.md', 'CONTRIBUTING.md', 'main.py',
+  // docs/ was archived upstream; Enduring-Tenacity-Forge tracks its build plan,
+  // engine protocol and architecture notes there deliberately.
   'scripts/buildFromSeed.ts', 'scripts/calibrate.cjs', 'scripts/fetchBulkPool.ts',
   'scripts/known_decks.json', 'scripts/playtestDeck.ts'];
 function files(dir) {
@@ -37,12 +39,13 @@ test('local agent workspace is ignored and no planning/history remains tracked',
 });
 
 test('only supported maintenance tooling and direct dependencies remain', () => {
-  assert.deepEqual(readdirSync(resolve(root, 'scripts')).sort(), ['DeckBuilderLauncher.psm1', 'Start-DeckBuilder.ps1', 'refreshMetaSnapshot.ts']);
+  assert.deepEqual(readdirSync(resolve(root, 'scripts')).sort(), ['DeckBuilderLauncher.psm1', 'Start-DeckBuilder.ps1', 'buildForgeEditionMap.ts', 'refreshMetaSnapshot.ts']);
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
   for (const name of ['js-yaml', '@types/js-yaml']) {
     assert.equal(Object.hasOwn(pkg.devDependencies, name), false, `Remove unused direct dependency ${name}`);
   }
   assert.equal(pkg.scripts['refresh-meta'], 'tsx scripts/refreshMetaSnapshot.ts');
+  assert.equal(pkg.scripts['engine:forge-editions'], 'tsx scripts/buildForgeEditionMap.ts');
 });
 
 test('payload gate rejects non-hashed debug assets', () => {

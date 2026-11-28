@@ -68,7 +68,7 @@ Each work item has an ID, a deliverable, and acceptance criteria. A phase is
 done only when every item in it meets its criteria and the global quality gate
 in section 5 passes.
 
-### Phase 0: Contracts and pure TypeScript foundations *(in progress)*
+### Phase 0: Contracts and pure TypeScript foundations *(code complete, in review)*
 
 No Java needed. Low risk, fully unit-tested.
 
@@ -83,6 +83,26 @@ No Java needed. Low risk, fully unit-tested.
 | P0-7 | `src/lib/engine/sidecarClient.ts`: `SidecarEngine` (HTTP v1 client) | Refuses non-loopback URLs. Sends the bearer token. Has timeouts and `AbortSignal` cancel (which sends `DELETE` to the job). Polls with backoff. All tests use mocked `fetch`. |
 | P0-8 | `src/lib/engine/factory.ts`: `makeEngine(settings)` | Returns `null` for `"none"` (the default), and an engine instance for `forge` and `xmage`. Mirrors `src/lib/ai/factory.ts`. |
 | P0-9 | `docs/engine-protocol.md`: protocol v1 specification | Endpoints, JSON shapes, limits, error model, and security rules are fully specified, so a bridge can be built without reading TypeScript. |
+
+Status: P0-1 to P0-9 implemented on branch `phase0/engine-foundations` with
+47 unit tests in `src/lib/engine/__tests__/`. Additions beyond the table:
+`src/lib/engine/forgeEditions.ts` plus `npm run engine:forge-editions -- <forge
+checkout>`, which regenerates the Forge edition override table from Forge's
+own edition files.
+
+Findings recorded while building Phase 0:
+
+- Forge (688 editions at `4f2d737`): 9 Scryfall codes need an override
+  (`con→CFX`, `h09→PDS`, `mps→MPS_KLD`, `nem→NMS`, `p02→PO2`, `pdrc→DRC94`,
+  `pvan→VAN`, `ugin→UGF`, `v09→FVE`). `med` is ambiguous (three Mythic
+  Edition sets), and 6 editions have no `ScryfallCode`. When one Forge edition's
+  `Code` equals the Scryfall code it wins (`plst→PLST`, not `MB1`).
+- Forge Alchemy cards live at `cardsfolder/rebalanced/a-<slug>.txt`.
+- XMage set codes matched Scryfall for all 595 sets whose names matched, so no
+  override table is needed.
+- `tests/deployment.test.mjs` (inherited) forbade `docs/` and new scripts. It
+  now allows `docs/` and `scripts/buildForgeEditionMap.ts`; every other check
+  is unchanged.
 
 **Exit:** all Phase 0 code merged. The existing test suite, lint, typecheck,
 and build pass. No UI change and no behavior change for users.
@@ -209,3 +229,4 @@ alone. Item **QA-1** (below) tracks this.
 | Date | Change |
 |---|---|
 | 2026-11-28 | Repository created from Intimidation-Tactics@6a07231. Baseline gate verified (1,024 tests; 2 load-sensitive timeouts pass when run alone). Plan and protocol v1 drafted. Phase 0 started. |
+| 2026-11-28 | Phase 0 implemented: engine port, identity crosswalk (split, adventure, DFC, Alchemy, diacritics, set codes), Forge/XMage `.dck` writers, Wilson stats, evidence gating, protocol v1 validators, loopback `SidecarEngine`, factory, Forge edition-map generator. Gate: typecheck, lint, build and deployment test pass. Full suite 1,071 tests (incl. 47 new); the same 2 load-sensitive timeouts pass alone. |

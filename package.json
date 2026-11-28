@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
-    "refresh-meta": "tsx scripts/refreshMetaSnapshot.ts"
+    "refresh-meta": "tsx scripts/refreshMetaSnapshot.ts",
+    "engine:forge-editions": "tsx scripts/buildForgeEditionMap.ts"
   },
   "dependencies": {
     "dexie": "^4.0.10",
