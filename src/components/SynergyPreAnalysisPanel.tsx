@@ -1,5 +1,5 @@
 /**
- * SynergyPreAnalysisPanel.tsx — Pre-AI synergy recommendations.
+ * SynergyPreAnalysisPanel.tsx — "Find cards that work with yours": synergy recommendations from chosen seed cards.
  *
  * Allows the user to select up to 5 "seed" cards from the current deck (or
  * search the DB for seeds directly), run a local oracle-text analysis, and
@@ -40,9 +40,9 @@ const TYPE_OPTIONS = [
 ];
 
 const LEGALITY_OPTIONS = [
-  { label: "Commander", value: "commander" },
-  { label: "Any format", value: "any" },
   { label: "Standard", value: "standard" },
+  { label: "Any format", value: "any" },
+  { label: "Commander", value: "commander" },
   { label: "Pioneer", value: "pioneer" },
   { label: "Modern", value: "modern" },
   { label: "Legacy", value: "legacy" },
@@ -155,9 +155,10 @@ export function SynergyPreAnalysisPanel({
   // Filter state
   const [maxCmc, setMaxCmc] = useState<number | undefined>(undefined);
   const [typeFilter, setTypeFilter] = useState<string>("");
-  // No shared session-level format exists (the generator's format is local to
-  // GeneratorPanel); default to the app-wide default of "standard" to match it.
-  const [legalityFormat, setLegalityFormat] = useState<string>("standard");
+  // Follow the deck's own format until the user picks another one here.
+  const deckFormat = useDeckStore((s) => s.format);
+  const [formatOverride, setLegalityFormat] = useState<string | null>(null);
+  const legalityFormat = formatOverride ?? (LEGALITY_OPTIONS.some((o) => o.value === deckFormat) ? deckFormat : "any");
 
   // Derive deck cards for seed picker (non-land mainboard)
   const deckNonlands = useMemo(
@@ -251,7 +252,7 @@ export function SynergyPreAnalysisPanel({
       {/* ── Header ── */}
       <div className="rounded-lg border border-line bg-surface-1/40 p-3">
         <div className="mb-1 flex items-center justify-between">
-          <span className="text-xs font-semibold text-ink">Pre-AI Synergy Analysis</span>
+          <span className="text-xs font-semibold text-ink">Find cards that work with yours</span>
           {selectedSeedIds.size > 0 && (
             <button
               onClick={clearSeeds}

@@ -3,7 +3,7 @@
  *
  * Delegates to the unified scoreEngine.ts for V2 directional source→payoff
  * synergy scoring. Uses composite scores from the V2 pipeline with letter grades.
- * Used by ArchetypePanel, SuggestionPanel, and AdvisorPanel.
+ * Used by Deck health (Game plan), SuggestionPanel, and AdvisorPanel.
  */
 
 import type { CardRecord } from "./types";

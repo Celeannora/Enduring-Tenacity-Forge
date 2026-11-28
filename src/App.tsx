@@ -28,13 +28,13 @@ import type { DeckImportResult } from "./lib/deckParser";
 /** Top-level screens. Home is the landing page; Build -> Test is the primary flow. */
 export type AppView = "home" | "build" | "test" | "decks" | "library";
 
-/** Build has two columns: the deck and one tool panel (Add cards / Generate / Deck health). */
+/** Build has two equal columns: the deck and one tool panel, in workflow order (Generate → Add cards → Deck health). */
 type ToolTab = "cards" | "generate" | "health";
 type MobilePanel = "deck" | ToolTab;
-const MOBILE_PANELS: MobilePanel[] = ["deck", "cards", "generate", "health"];
+const MOBILE_PANELS: MobilePanel[] = ["deck", "generate", "cards", "health"];
 const TOOL_TABS: { id: ToolTab; label: string }[] = [
-  { id: "cards", label: "Add cards" },
   { id: "generate", label: "Generate" },
+  { id: "cards", label: "Add cards" },
   { id: "health", label: "Deck health" },
 ];
 
@@ -335,7 +335,7 @@ export default function App() {
             {/* Build: deck | one tool panel. Kept mounted so generator state survives navigation. */}
             <div
               hidden={view !== "build"}
-              className="h-full min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(400px,34vw,640px)]"
+              className="h-full min-h-0 flex-1 lg:grid lg:grid-cols-2"
             >
               <section aria-label="Your deck" className={`${col("deck")} h-full min-h-0 flex-col overflow-hidden border-r hairline`}>
                 <DeckPanel

@@ -73,7 +73,7 @@ export interface ArchetypeDetectionResult {
   /** Human-readable detection signals. */
   signals: string[];
   /**
-   * Per-macro fitness score (0–14 scale, same as internal `score()` function).
+   * Per-macro fitness score (0–18 scale, see {@link MAX_MACRO_FITNESS}).
    * Lets callers see how competitive each archetype is for this deck composition.
    * Useful for building confidence breakdowns in the UI and for seed analysis.
    */
@@ -123,7 +123,24 @@ export function getRoleComposition(entries: DeckEntry[]): RoleComposition {
   return { threats, removal, boardWipes, counterspells, cardDraw, ramp, lands, total };
 }
 
-function score(comp: RoleComposition, archetype: Archetype): number {
+/** Typical average mana value of nonland cards for each macro (60-card Constructed). */
+const ARCHETYPE_CURVE: Partial<Record<Archetype, number>> = {
+  Aggro: 2.0, Tempo: 2.3, Combo: 2.6, Midrange: 2.9, Prison: 3.0, Control: 3.1, Ramp: 3.6,
+};
+
+/** Highest possible {@link score}: threats (4) + six other roles (2 each) + curve (2). */
+export const MAX_MACRO_FITNESS = 18;
+
+/**
+ * How well a deck's role counts and curve match a macro's benchmark.
+ *
+ * Each role scores 2 inside 0.8x to 1.4x of the target, 1 inside 0.6x to 1.8x
+ * and 0 outside, so running far MORE of a role than the archetype wants counts
+ * against it just like running too few (30 threats is not a 10-threat Combo
+ * deck). Threat density is the main structural signal and counts double. The
+ * average mana value adds up to 2 points for being near the macro's typical curve.
+ */
+function score(comp: RoleComposition, archetype: Archetype, avgCmc = 0): number {
   const bench = ARCHETYPE_BENCHMARKS[archetype];
   if (!bench || archetype === "Unknown") return 0;
 
@@ -134,7 +151,13 @@ function score(comp: RoleComposition, archetype: Archetype): number {
     const actual = comp[k] ?? 0;
     if (target === 0) continue;
     const ratio = actual / target;
-    s += ratio >= 0.8 && ratio <= 1.4 ? 2 : ratio >= 0.6 ? 1 : 0;
+    const pts = ratio >= 0.8 && ratio <= 1.4 ? 2 : ratio >= 0.6 && ratio <= 1.8 ? 1 : 0;
+    s += k === "threats" ? pts * 2 : pts;
+  }
+  const curve = ARCHETYPE_CURVE[archetype];
+  if (curve !== undefined && avgCmc > 0) {
+    const d = Math.abs(avgCmc - curve);
+    s += d <= 0.3 ? 2 : d <= 0.6 ? 1 : 0;
   }
   return s;
 }
@@ -261,7 +284,7 @@ export function detectThemes(entries: DeckEntry[]): DetectedTheme[] {
 const SCORED_MACROS: Archetype[] = ["Aggro", "Midrange", "Control", "Tempo", "Combo", "Ramp", "Prison"];
 
 /**
- * Minimum macro-fitness score (out of a 0–14 scale) required to hand back a
+ * Minimum macro-fitness score (out of a 0–18 scale) required to hand back a
  * confident macro classification rather than the `Unknown` hybrid bucket.
  *
  * The ratio-based `score()` awards ~2 "free" points to essentially any deck that
@@ -277,7 +300,7 @@ const SCORED_MACROS: Archetype[] = ["Aggro", "Midrange", "Control", "Tempo", "Co
  * and the deck is left with a structural-only assessment. Genuine archetype
  * decks match several role targets and clear the floor comfortably.
  */
-const MIN_MACRO_FITNESS = 5;
+const MIN_MACRO_FITNESS = 6;
 
 /**
  * Single unified detector. Returns the macro archetype (under both `archetype`
@@ -306,7 +329,7 @@ export function detectArchetype(entries: DeckEntry[]): ArchetypeDetectionResult 
   // Compute per-macro scores upfront (used for archetypeScores in result).
   const archetypeScores: Partial<Record<Archetype, number>> = {};
   for (const arch of SCORED_MACROS) {
-    archetypeScores[arch] = score(comp, arch);
+    archetypeScores[arch] = score(comp, arch, avgCmc);
   }
 
   // Strong macro overrides driven by unambiguous structural signals.
@@ -320,17 +343,20 @@ export function detectArchetype(entries: DeckEntry[]): ArchetypeDetectionResult 
   // Score-based detection across all macros.
   let bestArchetype: Archetype = "Unknown";
   let bestScore = 0;
+  // Prison is defined by lock pieces (the stax override above), not by role
+  // counts, so it is never picked from the benchmark fit alone.
   for (const arch of SCORED_MACROS) {
+    if (arch === "Prison") continue;
     const s = archetypeScores[arch] ?? 0;
     if (s > bestScore) { bestScore = s; bestArchetype = arch; }
   }
 
-  const confidence = Math.min(bestScore / 14, 1);
+  const confidence = Math.min(bestScore / MAX_MACRO_FITNESS, 1);
 
   // Minimum-fitness gate (issue #4 / 13a): hand back the explicit hybrid bucket
   // instead of an over-confident macro when no archetype fits well enough.
   if (bestScore < MIN_MACRO_FITNESS) {
-    signals.push(`Unclassified: best macro fit ${bestScore}/14 below coherence floor (${MIN_MACRO_FITNESS})`);
+    signals.push(`Unclassified: best macro fit ${bestScore}/${MAX_MACRO_FITNESS} below coherence floor (${MIN_MACRO_FITNESS})`);
     return finalize("Unknown", confidence, themes, signals, archetypeScores);
   }
 

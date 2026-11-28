@@ -905,6 +905,29 @@ export function GeneratorPanel() {
     generateSideboard ? "sideboard" : null,
   ].filter(Boolean).join(" · ");
 
+  const groupSummary = {
+    format: [
+      CONSTRUCTED_FORMATS.find((f) => f.id === format)?.label ?? format,
+      playEnvironment === "bo1" ? "Bo1" : playEnvironment === "bo3" ? "Bo3" : "Casual",
+      `${mainboardSize} cards`,
+      generateSideboard ? "with sideboard" : "no sideboard",
+    ].join(" · "),
+    strategy: [
+      speed ? `${speed} speed` : "default speed",
+      spellRatio || "balanced spells",
+      keywordFocus.length + themes.length > 0 ? `${keywordFocus.length + themes.length} focus pick${keywordFocus.length + themes.length === 1 ? "" : "s"}` : "no focus",
+    ].join(" · "),
+    budget: maxCardPrice || totalBudget
+      ? [maxCardPrice ? `≤ $${maxCardPrice} a card` : null, totalBudget ? `about $${totalBudget} total` : null].filter(Boolean).join(" · ")
+      : "No limit",
+    keep: currentDeckMode === "off"
+      ? "Not used when starting over"
+      : seedFuzzSwaps > 0 ? `may relax ${seedFuzzSwaps} weak cop${seedFuzzSwaps === 1 ? "y" : "ies"}` : "keep every card as is",
+    engine: engine === "ai"
+      ? `AI feed · temperature ${temperature.toFixed(2)}`
+      : `Offline · ${variants} variant${variants === 1 ? "" : "s"} · ${iterations} refinement steps`,
+  };
+
   return (
     <div className="space-y-5 text-sm text-ink">
       {/* ── Guided form: colors → play style → current deck → Generate ── */}
@@ -1066,72 +1089,17 @@ export function GeneratorPanel() {
         </div>
       )}
 
-      {/* ── Everything else: one collapsed section with a live summary ── */}
+      {/* ── Everything else: one collapsed section, split into five groups that each summarise themselves ── */}
       <details className="group rounded-xl border border-line bg-abyss-2/50" data-testid="more-options">
         <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm marker:hidden [&::-webkit-details-marker]:hidden">
           <IconChevron size={14} className="shrink-0 text-ink-subtle transition-transform group-open:rotate-90" />
           <span className="font-medium text-ink">More options</span>
           <span className="ml-auto truncate text-xs text-ink-subtle" title={advancedSummary}>{advancedSummary}</span>
         </summary>
-        <div className="space-y-4 border-t border-line p-3">
-        {/* Engine + AI settings */}
-        <div className="rounded-lg border border-line bg-surface-1/40 p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-medium text-ink-muted">Engine</span>
-            <button
-              onClick={() => setDrawerOpen(true)}
-              className="text-xs text-flame hover:text-flame-light"
-            >
-              AI Settings…
-            </button>
-          </div>
-          <div role="radiogroup" className="flex gap-2">
-            {(["offline", "ai"] as GenerationEngine[]).map((e) => (
-              <button
-                key={e}
-                role="radio"
-                aria-checked={engine === e}
-                onClick={() => setEngine(e)}
-                className={`flex-1 rounded-md border px-3 py-1.5 text-xs font-medium ${
-                  engine === e
-                    ? "border-gold bg-gold/20 text-flame-light"
-                    : "border-line-strong bg-surface-1 text-ink-muted hover:bg-surface-2"
-                }`}
-              >
-                {e === "offline" ? "Offline (research-weighted)" : "AI Feed"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-line bg-surface-1/40 p-3 text-xs">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="font-medium text-ink">Analyze current deck</div>
-              <p className="mt-0.5 text-[11px] leading-snug text-ink-subtle">
-                Detects colors, archetype, speed, spell ratio, strategy focuses, and tribal settings. Auto-switches mode to "Use as seeds" if deck has cards.
-              </p>
-            </div>
-            <button
-              onClick={analyzeCurrentDeck}
-              className="shrink-0 rounded-md border border-gold bg-gold/10 px-3 py-1.5 text-xs font-medium text-flame-light hover:bg-gold/20"
-            >
-              Analyze
-            </button>
-          </div>
-          {analysisSummary && <p className="mt-2 text-[11px] text-ink-subtle">{analysisSummary}</p>}
-        </div>
-
-        <InputCardAnalysisPanel entries={mainEntries} pins={pins} format={format} mainboardSize={mainboardSize} colors={colors}
-          maxCardPriceUsd={parsePositiveFloat(maxCardPrice)} totalBudgetUsd={parsePositiveFloat(totalBudget)}
-          onApply={applyBlueprintSettings} onOpenSettings={() => setDrawerOpen(true)} />
-        {Object.keys(blueprintSettings).length > 0 && <div className="text-xs text-flame-light">
-          Blueprint settings are SOFT targets; legality and locks win.
-          <button className="ml-2 underline" onClick={() => setBlueprintSettings({})}>Clear blueprint settings</button>
-        </div>}
-
+        <div className="space-y-2 border-t border-line p-3">
+        <OptionGroup id="format" title="Format and deck" summary={groupSummary.format}>
         {/* Format + environment */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-medium text-ink-muted">Format</label>
             <select
@@ -1162,6 +1130,190 @@ export function GeneratorPanel() {
           </div>
         </div>
 
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Deck size</label>
+            <input
+              type="number" min={60} max={80} step={1}
+              value={mainboardSize}
+              onChange={(e) => {
+                const rules = getFormatRules(format);
+                setMainboardSize(clampInteger(Number(e.target.value), rules.minMainboardSize, rules.maxMainboardSize, rules.defaultMainboardSize));
+              }}
+              disabled={getFormatRules(format).minMainboardSize === getFormatRules(format).maxMainboardSize}
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+            />
+            <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
+              {getFormatRules(format).label} default is {getFormatRules(format).defaultMainboardSize}. Higher is allowed only where the format permits it.
+            </p>
+          </div>
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={generateSideboard}
+              onChange={(e) => setGenSide(e.target.checked)}
+              disabled={getFormatRules(format).sideboardSize == null}
+              className="h-4 w-4 accent-gold"
+            />
+            Sideboard{getFormatRules(format).sideboardSize == null ? " unavailable" : ""}
+          </label>
+        </div>
+        </OptionGroup>
+        <OptionGroup id="strategy" title="Strategy" summary={groupSummary.strategy}>
+        {/* Tuning row */}
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Speed</label>
+            <select
+              value={speed}
+              onChange={(e) => setSpeed(e.target.value as SpeedProfile | "")}
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+            >
+              <option value="">(archetype default)</option>
+              <option value="fast">Fast (T1–T3)</option>
+              <option value="midrange">Midrange (T3–T5)</option>
+              <option value="slow">Slow (T6+)</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Spell ratio</label>
+            <select
+              value={spellRatio}
+              onChange={(e) => setSpellRatio(e.target.value as SpellRatio | "")}
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+            >
+              <option value="">(balanced)</option>
+              <option value="creature-heavy">Creature-heavy</option>
+              <option value="balanced">Balanced</option>
+              <option value="spell-heavy">Spell-heavy</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Strategy direction — keyword focuses + unique themes */}
+        <div>
+          <div className="mb-1 text-xs font-medium text-ink-muted">Strategy direction</div>
+          <div className="space-y-2 rounded-lg border border-line bg-abyss/30 p-2">
+            {/* Per-mechanic keyword focuses */}
+            {ARCHITECTURE_GROUPS.map((group) => (
+              <div key={group.title}>
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">{group.title}</div>
+                <div className="grid gap-1 sm:grid-cols-2">
+                  {group.items.map(({ focus, description }) => {
+                    const on = keywordFocus.includes(focus);
+                    return (
+                      <button
+                        key={focus}
+                        onClick={() => toggleKeyword(focus)}
+                        className={`rounded-md border p-2 text-left text-xs ${
+                          on
+                            ? "border-gold bg-gold/20 text-flame-light"
+                            : "border-line bg-surface-1 text-ink-muted hover:bg-surface-2"
+                        }`}
+                      >
+                        <span className="block font-medium">{focus}</span>
+                        <span className="mt-0.5 block text-[11px] leading-snug text-ink-subtle">{description}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            {/* Additional themes not covered by keyword focuses above */}
+            {UNIQUE_THEMES.length > 0 && (
+              <div>
+                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Additional themes</div>
+                <div className="flex flex-wrap gap-1">
+                  {UNIQUE_THEMES.map((t) => {
+                    const on = themes.includes(t.id);
+                    return (
+                      <button
+                        key={t.id}
+                        onClick={() => toggleTheme(t.id)}
+                        aria-pressed={on}
+                        title={t.description}
+                        className={`rounded-full border px-2 py-0.5 text-xs ${
+                          on
+                            ? "border-rose/40 bg-rose/20 text-rose"
+                            : "border-line-strong bg-surface-1 text-ink-muted hover:bg-surface-2"
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] text-ink-subtle">
+            These are strategy packages, not cosmetic tags: they drive source/payoff axes, card scoring, and per-card explanations.
+          </p>
+          {keywordFocus.includes("Tribal Support") && (
+            <div className="mt-2 rounded-lg border border-rose/70 bg-rose/10 p-3">
+              <div className="mb-2 text-xs font-medium text-rose">Tribal Support settings</div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-[11px] text-ink-subtle">Chosen tribe</label>
+                  <input
+                    list="tribe-options"
+                    value={tribalTribe}
+                    onChange={(e) => setTribalTribe(e.target.value)}
+                    className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+                    placeholder="Human, Vampire, Zombie…"
+                  />
+                  <datalist id="tribe-options">
+                    {liveTribes.map((tribe) => <option key={tribe} value={tribe} />)}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-ink-subtle">Mode</label>
+                  <select
+                    value={tribalMode}
+                    onChange={(e) => setTribalMode(e.target.value as TribalSupportMode)}
+                    className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+                  >
+                    <option value="recommended">Recommended</option>
+                    <option value="exclusive">Exclusive</option>
+                  </select>
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] leading-snug text-ink-subtle">
+                <strong className="text-ink-muted">Recommended</strong> boosts the chosen tribe and tribal payoffs while allowing strong staples. <strong className="text-ink-muted">Exclusive</strong> restricts nonland candidates toward tribe cards/references, but keeps essential interaction and support so the deck remains playable.
+              </p>
+              {tribesFromDB && (
+                <p className="mt-1 text-[10px] text-ink-subtle">Tribe list populated from your card database ({liveTribes.length} types).</p>
+              )}
+            </div>
+          )}
+        </div>
+        </OptionGroup>
+        <OptionGroup id="budget" title="Budget" summary={groupSummary.budget}>
+        {/* Budget */}
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Max $/card</label>
+            <input
+              type="number" min={0} step="0.01"
+              value={maxCardPrice}
+              onChange={(e) => setMaxCardPrice(e.target.value)}
+              placeholder="—"
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Total budget $ (soft target)</label>
+            <input
+              type="number" min={0} step="1"
+              value={totalBudget}
+              onChange={(e) => setTotalBudget(e.target.value)}
+              placeholder="—"
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+            />
+          </div>
+        </div>
+        </OptionGroup>
+        <OptionGroup id="keep" title="Fine-tune kept cards" summary={groupSummary.keep}>
         {/* Current deck handling */}
         <div className="rounded-lg border border-line bg-surface-1/40 p-3 text-xs space-y-2">
           <div className="text-xs font-medium text-ink-muted">Cards already in your deck: {DECK_MODES.find((m) => m.id === currentDeckMode)?.label ?? "Start over"}</div>
@@ -1311,177 +1463,65 @@ export function GeneratorPanel() {
             </div>
           )}
         </div>
-
-        {/* Tuning row */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Speed</label>
-            <select
-              value={speed}
-              onChange={(e) => setSpeed(e.target.value as SpeedProfile | "")}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+        </OptionGroup>
+        <OptionGroup id="engine" title="Engine and AI" summary={groupSummary.engine}>
+        {/* Engine + AI settings */}
+        <div className="rounded-lg border border-line bg-surface-1/40 p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-medium text-ink-muted">Engine</span>
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="text-xs text-flame hover:text-flame-light"
             >
-              <option value="">(archetype default)</option>
-              <option value="fast">Fast (T1–T3)</option>
-              <option value="midrange">Midrange (T3–T5)</option>
-              <option value="slow">Slow (T6+)</option>
-            </select>
+              AI Settings…
+            </button>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Spell ratio</label>
-            <select
-              value={spellRatio}
-              onChange={(e) => setSpellRatio(e.target.value as SpellRatio | "")}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            >
-              <option value="">(balanced)</option>
-              <option value="creature-heavy">Creature-heavy</option>
-              <option value="balanced">Balanced</option>
-              <option value="spell-heavy">Spell-heavy</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Strategy direction — keyword focuses + unique themes */}
-        <div>
-          <div className="mb-1 text-xs font-medium text-ink-muted">Strategy direction</div>
-          <div className="space-y-2 rounded-lg border border-line bg-abyss/30 p-2">
-            {/* Per-mechanic keyword focuses */}
-            {ARCHITECTURE_GROUPS.map((group) => (
-              <div key={group.title}>
-                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">{group.title}</div>
-                <div className="grid gap-1 sm:grid-cols-2">
-                  {group.items.map(({ focus, description }) => {
-                    const on = keywordFocus.includes(focus);
-                    return (
-                      <button
-                        key={focus}
-                        onClick={() => toggleKeyword(focus)}
-                        className={`rounded-md border p-2 text-left text-xs ${
-                          on
-                            ? "border-gold bg-gold/20 text-flame-light"
-                            : "border-line bg-surface-1 text-ink-muted hover:bg-surface-2"
-                        }`}
-                      >
-                        <span className="block font-medium">{focus}</span>
-                        <span className="mt-0.5 block text-[11px] leading-snug text-ink-subtle">{description}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          <div role="radiogroup" className="flex gap-2">
+            {(["offline", "ai"] as GenerationEngine[]).map((e) => (
+              <button
+                key={e}
+                role="radio"
+                aria-checked={engine === e}
+                onClick={() => setEngine(e)}
+                className={`flex-1 rounded-md border px-3 py-1.5 text-xs font-medium ${
+                  engine === e
+                    ? "border-gold bg-gold/20 text-flame-light"
+                    : "border-line-strong bg-surface-1 text-ink-muted hover:bg-surface-2"
+                }`}
+              >
+                {e === "offline" ? "Offline (research-weighted)" : "AI Feed"}
+              </button>
             ))}
-            {/* Additional themes not covered by keyword focuses above */}
-            {UNIQUE_THEMES.length > 0 && (
-              <div>
-                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Additional themes</div>
-                <div className="flex flex-wrap gap-1">
-                  {UNIQUE_THEMES.map((t) => {
-                    const on = themes.includes(t.id);
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => toggleTheme(t.id)}
-                        aria-pressed={on}
-                        title={t.description}
-                        className={`rounded-full border px-2 py-0.5 text-xs ${
-                          on
-                            ? "border-rose/40 bg-rose/20 text-rose"
-                            : "border-line-strong bg-surface-1 text-ink-muted hover:bg-surface-2"
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
-          <p className="mt-1 text-[11px] text-ink-subtle">
-            These are strategy packages, not cosmetic tags: they drive source/payoff axes, card scoring, and per-card explanations.
-          </p>
-          {keywordFocus.includes("Tribal Support") && (
-            <div className="mt-2 rounded-lg border border-rose/70 bg-rose/10 p-3">
-              <div className="mb-2 text-xs font-medium text-rose">Tribal Support settings</div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-[11px] text-ink-subtle">Chosen tribe</label>
-                  <input
-                    list="tribe-options"
-                    value={tribalTribe}
-                    onChange={(e) => setTribalTribe(e.target.value)}
-                    className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-                    placeholder="Human, Vampire, Zombie…"
-                  />
-                  <datalist id="tribe-options">
-                    {liveTribes.map((tribe) => <option key={tribe} value={tribe} />)}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-ink-subtle">Mode</label>
-                  <select
-                    value={tribalMode}
-                    onChange={(e) => setTribalMode(e.target.value as TribalSupportMode)}
-                    className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-                  >
-                    <option value="recommended">Recommended</option>
-                    <option value="exclusive">Exclusive</option>
-                  </select>
-                </div>
-              </div>
-              <p className="mt-2 text-[11px] leading-snug text-ink-subtle">
-                <strong className="text-ink-muted">Recommended</strong> boosts the chosen tribe and tribal payoffs while allowing strong staples. <strong className="text-ink-muted">Exclusive</strong> restricts nonland candidates toward tribe cards/references, but keeps essential interaction and support so the deck remains playable.
+        </div>
+
+        <div className="rounded-lg border border-line bg-surface-1/40 p-3 text-xs">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="font-medium text-ink">Analyze current deck</div>
+              <p className="mt-0.5 text-[11px] leading-snug text-ink-subtle">
+                Detects colors, archetype, speed, spell ratio, strategy focuses, and tribal settings. Auto-switches mode to "Use as seeds" if deck has cards.
               </p>
-              {tribesFromDB && (
-                <p className="mt-1 text-[10px] text-ink-subtle">Tribe list populated from your card database ({liveTribes.length} types).</p>
-              )}
             </div>
-          )}
+            <button
+              onClick={analyzeCurrentDeck}
+              className="shrink-0 rounded-md border border-gold bg-gold/10 px-3 py-1.5 text-xs font-medium text-flame-light hover:bg-gold/20"
+            >
+              Analyze
+            </button>
+          </div>
+          {analysisSummary && <p className="mt-2 text-[11px] text-ink-subtle">{analysisSummary}</p>}
         </div>
 
-        {/* Budget */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Max $/card</label>
-            <input
-              type="number" min={0} step="0.01"
-              value={maxCardPrice}
-              onChange={(e) => setMaxCardPrice(e.target.value)}
-              placeholder="—"
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Total budget $ (soft target)</label>
-            <input
-              type="number" min={0} step="1"
-              value={totalBudget}
-              onChange={(e) => setTotalBudget(e.target.value)}
-              placeholder="—"
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            />
-          </div>
-        </div>
+        <InputCardAnalysisPanel entries={mainEntries} pins={pins} format={format} mainboardSize={mainboardSize} colors={colors}
+          maxCardPriceUsd={parsePositiveFloat(maxCardPrice)} totalBudgetUsd={parsePositiveFloat(totalBudget)}
+          onApply={applyBlueprintSettings} onOpenSettings={() => setDrawerOpen(true)} />
+        {Object.keys(blueprintSettings).length > 0 && <div className="text-xs text-flame-light">
+          Blueprint settings are SOFT targets; legality and locks win.
+          <button className="ml-2 underline" onClick={() => setBlueprintSettings({})}>Clear blueprint settings</button>
+        </div>}
 
-        {/* Optimizer + variants + sideboard */}
-        <div className="grid grid-cols-4 gap-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Deck size</label>
-            <input
-              type="number" min={60} max={80} step={1}
-              value={mainboardSize}
-              onChange={(e) => {
-                const rules = getFormatRules(format);
-                setMainboardSize(clampInteger(Number(e.target.value), rules.minMainboardSize, rules.maxMainboardSize, rules.defaultMainboardSize));
-              }}
-              disabled={getFormatRules(format).minMainboardSize === getFormatRules(format).maxMainboardSize}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            />
-            <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-              {getFormatRules(format).label} default is {getFormatRules(format).defaultMainboardSize}. Higher is allowed only where the format permits it.
-            </p>
-          </div>
+        <div className="space-y-3">
           <div>
             <label className="mb-1 block text-xs font-medium text-ink-muted">Variants</label>
             <select
@@ -1511,18 +1551,7 @@ export function GeneratorPanel() {
               0 = greedy only. 100–300 = quick refinement. 500+ = deeper but slower and can overfit scoring.
             </p>
           </div>
-          <label className="flex items-end gap-2 pb-1.5 text-xs">
-            <input
-              type="checkbox"
-              checked={generateSideboard}
-              onChange={(e) => setGenSide(e.target.checked)}
-              disabled={getFormatRules(format).sideboardSize == null}
-              className="h-4 w-4 accent-gold"
-            />
-            Sideboard{getFormatRules(format).sideboardSize == null ? " unavailable" : ""}
-          </label>
         </div>
-
         {engine === "ai" && (
           <div className="rounded-lg border border-line bg-surface-1/40 p-3 space-y-2">
             <div className="text-xs font-medium text-ink-muted">AI tuning</div>
@@ -1604,6 +1633,7 @@ export function GeneratorPanel() {
             </button>
           </div>
         )}
+        </OptionGroup>
 
         </div>
       </details>
@@ -2500,4 +2530,20 @@ function countRoles(nonlands: ReturnType<typeof useMainboardEntries>) {
     for (const bucket of buckets) counts[bucket] += weight;
   }
   return counts;
+}
+
+/** One collapsible group inside "More options"; the summary line says what's set without opening it. */
+function OptionGroup({ id, title, summary, children }: { id: string; title: string; summary: string; children: React.ReactNode }) {
+  return (
+    <details className="group/opt rounded-lg border border-line bg-surface-1/30" data-testid={`options-${id}`}>
+      <summary className="flex min-h-[40px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm marker:hidden [&::-webkit-details-marker]:hidden">
+        <IconChevron size={12} className="shrink-0 text-ink-subtle transition-transform group-open/opt:rotate-90" />
+        <span className="font-medium text-ink">{title}</span>
+        <span className="ml-auto truncate pl-2 text-xs text-ink-subtle" title={summary}>{summary}</span>
+      </summary>
+      <div className="space-y-4 border-t border-line p-3">
+        {children}
+      </div>
+    </details>
+  );
 }

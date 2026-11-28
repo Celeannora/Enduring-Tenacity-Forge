@@ -64,7 +64,35 @@ export interface LandRecommendation {
   adjustments: string[];
 }
 
-export function recommendLandCount(entries: DeckEntry[]): LandRecommendation {
+/**
+ * Cheap card flow / acceleration in Karsten's sense: mana value 2 or less and
+ * either makes mana (dorks, rocks, land ramp) or is a cheap instant/sorcery
+ * that draws or filters cards. Death or attack triggers that happen to say
+ * "draw a card" do not count; they do not help you hit land drops early.
+ */
+export function isCheapDrawOrRamp(card: Pick<CardRecord, "cmc" | "typeLine" | "oracleText" | "producedManaJson">): boolean {
+  if (card.typeLine.includes("Land") || card.cmc > 2) return false;
+  const text = (card.oracleText ?? "").toLowerCase();
+  const makesMana = !!card.producedManaJson && card.producedManaJson !== "[]";
+  const landRamp = text.includes("search your library for a basic land") || /search your library for (?:a|up to \w+) land/.test(text);
+  if (makesMana || landRamp) return true;
+  const isSpell = /\b(instant|sorcery)\b/i.test(card.typeLine);
+  return isSpell && (/\bdraw (a|two|three) cards?\b/.test(text) || /\b(scry|surveil) \d/.test(text) || text.includes("look at the top"));
+}
+
+/**
+ * Land count for a 60-card deck, from Frank Karsten's 2022 regression
+ * ("How Many Lands Do You Need in Your Deck?", TCGplayer):
+ *
+ *   lands = 19.59 + 1.90 x (average mana value of nonland cards)
+ *                 - 0.28 x (cheap card draw or mana ramp, mana value 2 or less)
+ *
+ * MDFC spell/land cards count as half a land each, so they reduce the count of
+ * dedicated lands. The result is clamped to 18 to 27.
+ */
+export type LandCountInput = ReadonlyArray<{ quantity: number; card: Pick<CardRecord, "cmc" | "typeLine" | "oracleText" | "producedManaJson" | "layout"> }>;
+
+export function recommendLandCount(entries: LandCountInput): LandRecommendation {
   const nonlands = entries.filter(
     e => !e.card.typeLine.includes("Land")
   );
@@ -77,43 +105,13 @@ export function recommendLandCount(entries: DeckEntry[]): LandRecommendation {
   const totalCmc = nonlands.reduce((s, e) => s + e.card.cmc * e.quantity, 0);
   const avgMV = totalCmc / totalNonlandCards;
 
-  // Base formula: 20 + round(AMV * 0.7) * 3, clamped 18-27
-  let base = 20 + Math.round(avgMV * 0.7) * 3;
-  base = Math.max(18, Math.min(27, base));
-
   const adjustments: string[] = [];
+  const raw = 19.59 + 1.9 * avgMV;
+  adjustments.push(`${raw.toFixed(1)} from the average mana value (${avgMV.toFixed(2)})`);
 
-  // Mana dorks / ramp spells reduce land recommendation
-  const rampCount = nonlands
-    .filter(e => {
-      const text = (e.card.oracleText ?? "").toLowerCase();
-      return (
-        text.includes("add {")
-        || text.includes("search your library for a basic land")
-        || (e.card.producedManaJson && e.card.producedManaJson !== "[]")
-      );
-    })
-    .reduce((s, e) => s + e.quantity, 0);
-
-  if (rampCount > 0) {
-    const reduction = Math.round(rampCount * 0.5);
-    base -= reduction;
-    adjustments.push(`-${reduction} for ${rampCount} ramp/mana-dork spell${rampCount > 1 ? "s" : ""}`);
-  }
-
-  // Card draw density: -1 per 4 draw spells
-  const drawCount = nonlands
-    .filter(e => {
-      const text = (e.card.oracleText ?? "").toLowerCase();
-      return text.includes("draw a card") || text.includes("draw two") || text.includes("draw three");
-    })
-    .reduce((s, e) => s + e.quantity, 0);
-
-  if (drawCount >= 4) {
-    const reduction = Math.floor(drawCount / 4);
-    base -= reduction;
-    adjustments.push(`-${reduction} for high draw density (${drawCount} draw spells)`);
-  }
+  const cheap = nonlands.filter(e => isCheapDrawOrRamp(e.card)).reduce((s, e) => s + e.quantity, 0);
+  let exact = raw - 0.28 * cheap;
+  if (cheap > 0) adjustments.push(`-${(0.28 * cheap).toFixed(1)} for ${cheap} cheap card draw or ramp spell${cheap > 1 ? "s" : ""}`);
 
   // Modal DFC lands count as 0.5 land
   const mdfcLands = entries
@@ -127,13 +125,11 @@ export function recommendLandCount(entries: DeckEntry[]): LandRecommendation {
     .reduce((s, e) => s + e.quantity, 0);
 
   if (mdfcLands > 0) {
-    const mdfcCredit = Math.floor(mdfcLands * 0.5);
-    if (mdfcCredit > 0) {
-      base -= mdfcCredit;
-      adjustments.push(`-${mdfcCredit} for ${mdfcLands} modal DFC land${mdfcLands > 1 ? "s" : ""}`);
-    }
+    exact -= mdfcLands * 0.5;
+    adjustments.push(`-${(mdfcLands * 0.5).toFixed(1)} for ${mdfcLands} modal DFC land${mdfcLands > 1 ? "s" : ""}`);
   }
 
+  let base = Math.round(exact);
   base = Math.max(18, Math.min(27, base));
 
   return {
@@ -534,44 +530,7 @@ export function probAtLeastOneByTurn(
   return Math.round(p * 1000) / 1000;
 }
 
-export interface CastabilityWarning {
-  cardName: string;
-  cmc: number;
-  copiesInDeck: number;
-  probByNaturalTurn: number;
-  naturalTurn: number;
-  warning: boolean;
-}
-
-/**
- * For each nonland in the deck, compute probability of having it castable
- * by its "natural turn" (= CMC, assuming one land per turn).
- * Flag cards below 60% probability as a warning.
- */
-export function computeCastabilityWarnings(
-  entries: DeckEntry[],
-  deckSize: number
-): CastabilityWarning[] {
-  const warnings: CastabilityWarning[] = [];
-
-  const nonlands = entries.filter(e => !e.card.typeLine.includes("Land"));
-
-  for (const entry of nonlands) {
-    const cmc = entry.card.cmc;
-    const naturalTurn = Math.max(1, Math.ceil(cmc));
-    const prob = probAtLeastOneByTurn(deckSize, entry.quantity, naturalTurn);
-
-    if (prob < 0.6 && cmc >= 3) {
-      warnings.push({
-        cardName: entry.card.name,
-        cmc,
-        copiesInDeck: entry.quantity,
-        probByNaturalTurn: prob,
-        naturalTurn,
-        warning: true
-      });
-    }
-  }
-
-  return warnings.sort((a, b) => a.probByNaturalTurn - b.probByNaturalTurn);
-}
+// computeCastabilityWarnings was removed: it flagged cards by the chance of
+// *drawing* a copy by turn N, which is a copy-count question, not castability.
+// Castability lives in consistencyReport.ts (mana given you hold the card, plus
+// Karsten color sources).

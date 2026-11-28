@@ -36,6 +36,8 @@ export interface MatchResult {
   result: "win" | "loss" | "draw";
   notes: string;
   playedAt: number;    // Date.now()
+  /** Optional game-by-game detail for best-of-3 matches. */
+  games?: { game: 1 | 2 | 3; result: "win" | "loss" | "draw"; onPlay: boolean }[];
 }
 
 /**

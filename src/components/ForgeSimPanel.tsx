@@ -238,9 +238,11 @@ export function ForgeSimPanel() {
   const secPerGame = measured.games > 0 ? measured.ms / measured.games / 1000 : 25;
   const minutesFor = (n: number) => Math.max(1, Math.round((n * secPerGame) / 60));
   const estimateMin = minutesFor(selected.length * games);
+  const [showOpponents, setShowOpponents] = useState(false);
   const toggle = (id: string) => { setScope("custom"); setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])); };
   const chooseScope = (id: Scope) => {
     setScope(id);
+    setShowOpponents(id === "custom");
     const preset = SCOPES.find((x) => x.id === id)!;
     if (id === "custom") return;
     setSelected(BY_SHARE.slice(0, preset.opponents).map((a) => a.id));
@@ -326,6 +328,15 @@ export function ForgeSimPanel() {
               })}
             </div>
 
+            {scope !== "custom" && !showOpponents ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-1/40 px-3 py-2 text-sm">
+                <p className="min-w-0 text-ink-muted" data-testid="opponent-summary">
+                  <span className="text-ink">{selected.length} opponent{selected.length === 1 ? "" : "s"}:</span>{" "}
+                  {allOpponents.filter((a) => selected.includes(a.id)).map((a) => a.name).join(", ") || "none"}
+                </p>
+                <button type="button" className="btn-secondary shrink-0" disabled={running} onClick={() => setShowOpponents(true)}>Change opponents</button>
+              </div>
+            ) : (
             <fieldset className="space-y-2 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <legend className="text-xs text-ink-subtle">Opponents ({selected.length} chosen). Check or uncheck decks to make your own selection.</legend>
@@ -361,6 +372,7 @@ export function ForgeSimPanel() {
                 <p className="text-xs text-ink-subtle">Your own opponent decks are tested like any other but are left out of the meta-weighted win rate.</p>
               )}
             </fieldset>
+            )}
 
             <details className="group text-sm">
               <summary className="flex min-h-[32px] cursor-pointer list-none items-center gap-2 text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">

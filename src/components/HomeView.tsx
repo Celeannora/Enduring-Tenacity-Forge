@@ -59,6 +59,8 @@ export function HomeView({ onGenerate, onScratch, onImport, onContinue, onTest, 
   }, [entries]);
 
   const recent = savedDecks.filter(d => d.id !== activeDeckId).slice(0, 4);
+  // Same-named decks are told apart by the time they were saved.
+  const repeated = new Set(recent.map(d => d.name).filter((n, i, all) => all.indexOf(n) !== i));
   const hasCurrent = mainCount > 0;
 
   return (
@@ -120,7 +122,9 @@ export function HomeView({ onGenerate, onScratch, onImport, onContinue, onTest, 
                     className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-line bg-surface-1/60 px-4 text-left hover:border-line-strong"
                   >
                     <span className="truncate text-sm font-medium text-ink">{d.name || "Untitled deck"}</span>
-                    <span className="shrink-0 text-xs tabular-nums text-ink-muted">{n}/60 · {new Date(d.updatedAt).toLocaleDateString()}</span>
+                    <span className="shrink-0 text-xs tabular-nums text-ink-muted">{n}/60 · {repeated.has(d.name)
+                      ? new Date(d.updatedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+                      : new Date(d.updatedAt).toLocaleDateString()}</span>
                   </button>
                 </li>
               );

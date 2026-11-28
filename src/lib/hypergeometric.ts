@@ -158,6 +158,13 @@ export interface CastabilityEntry {
   probMana: number;
   /** Combined probability: drawn AND mana available (joint, not independent) */
   probCastable: number;
+  /**
+   * Probability of having enough lands given that you hold the card: the
+   * other cards seen come from the rest of the deck. This is the number that
+   * says whether the mana base can cast the card on curve (Karsten's framing);
+   * {@link probDrawn} only reflects how many copies you run.
+   */
+  probManaIfDrawn: number;
 }
 
 /**
@@ -206,11 +213,17 @@ export function castabilityByTurn(
         ? probDrawn
         : enoughLandDrops ? probSpellAndLands(deckSize, copies, landCount, cardsSeen, 1, requiredLands) : 0;
 
+    const probManaIfDrawn =
+      requiredLands === 0
+        ? 1
+        : enoughLandDrops && deckSize > 1 ? hypergeometricCDF(deckSize - 1, landCount, Math.max(0, cardsSeen - 1), requiredLands) : 0;
+
     result.push({
       turn,
       probDrawn: parseFloat(probDrawn.toFixed(4)),
       probMana: parseFloat(probMana.toFixed(4)),
       probCastable: parseFloat(probCastable.toFixed(4)),
+      probManaIfDrawn: parseFloat(probManaIfDrawn.toFixed(4)),
     });
   }
 
