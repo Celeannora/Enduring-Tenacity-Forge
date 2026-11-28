@@ -90,3 +90,25 @@ On the test deck, after the fixes:
 - The old turn-by-turn castability expansion was removed. The table shows each card's natural turn only.
 - Sideboard swaps are heuristic. Cards are scored by role against the opponent's measured profile, not by simulation. Swaps need a margin of 2 points, so close calls stay in the main deck.
 - "Typical X" opponents use fixed profiles for each archetype when no list is available, or when less than 80% of a list resolves to known cards.
+
+## Follow-up: format-first generator
+
+The Generate tab follows the order a player decides things: format, colors, play style, then cards already in the deck. Settings that depend on a choice now appear inside that choice.
+
+1. **Choose a format.**
+   - Format and Bo1/Bo3/Casual are moved out of More options.
+   - Bo3 builds a sideboard and Bo1 and Casual don't, which replaces the separate checkbox.
+   - Deck size only shows for formats that allow more than one size.
+2. **Choose your colors.** Unchanged.
+3. **Pick a play style.**
+   - "Refine this style" holds speed, spell mix and the strategy packages.
+   - Packages are filtered to the chosen style, with "Show all 35" for the rest. Packages you already picked always show.
+4. **Cards already in your deck.**
+   - "Match my deck" (formerly "Analyze current deck") sits here.
+   - The seed controls are folded into "How strictly to keep them". They only appear when cards are being kept.
+5. **More options** is now just Budget and Engine.
+   - The AI deck plan is its own collapsible inside Engine. It stays available with the Offline engine, because its advice also applies to offline builds.
+   - Variants and iterations show only for the Offline engine.
+6. **Generate Deck** comes last.
+
+Screenshots are in `docs/ui-overhaul/format-first/`.

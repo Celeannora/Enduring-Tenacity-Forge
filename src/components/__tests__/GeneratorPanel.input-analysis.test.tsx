@@ -51,7 +51,7 @@ it("offers independent input analysis without generating a deck, and guides empt
   expect(button("Analyze inputs")?.disabled).toBe(true);
   expect(MockGeneratorWorker.instances).toHaveLength(0);
   expect(useDeckStore.getState()).toBe(before);
-  expect(button("Analyze")).toBeDefined();
+  expect(button("Match my deck")).toBeUndefined(); // step 4 only appears once the deck has cards
   expect(button("Generate Deck")).toBeDefined();
 });
 it("requires AI Settings without an offline fallback or store writes", async () => {
@@ -84,8 +84,7 @@ it.each(["clear", "format", "size"])("clears composition overrides on %s before 
   await click("Analyze inputs"); await click("Apply selected settings");
   if (reason === "clear") await click("Clear blueprint settings");
   else {
-    const label = [...container.querySelectorAll("label")].find(l => l.textContent === (reason === "format" ? "Format" : "Deck size"))!;
-    const control = label.parentElement!.querySelector<HTMLInputElement | HTMLSelectElement>(reason === "format" ? "select" : "input")!;
+    const control = container.querySelector<HTMLInputElement | HTMLSelectElement>(reason === "format" ? '[data-testid="gen-format"]' : 'input[aria-label="Deck size"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(reason === "format" ? HTMLSelectElement.prototype : HTMLInputElement.prototype, "value")!.set!.call(control, reason === "format" ? "modern" : "61");
       control.dispatchEvent(new Event(reason === "format" ? "change" : "input", { bubbles: true }));

@@ -69,6 +69,24 @@ function StepHeading({ n, id, children, aside }: { n: number; id: string; childr
   );
 }
 
+/** How you play: drives the meta profile and whether a sideboard is built. */
+const ENVIRONMENTS: { id: PlayEnvironment; label: string; title: string; blurb: string }[] = [
+  { id: "bo1", label: "Bo1", title: "Best-of-one ladder", blurb: "Best-of-one ladder: cheap, flexible answers and a tight curve." },
+  { id: "bo3", label: "Bo3", title: "Best-of-three", blurb: "Best-of-three: narrower answers can wait in the sideboard." },
+  { id: "casual", label: "Casual", title: "Casual or kitchen table", blurb: "Casual play: no ladder meta assumptions." },
+];
+
+/** Strategy packages suggested first for each play style; the rest sit behind "Show all". */
+const STYLE_FOCUS: Record<Exclude<Archetype, "Unknown">, string[]> = {
+  Aggro: ["Stompy", "Go-Wide Tokens", "+1/+1 Counters", "Prowess", "Flying", "Voltron/Auras", "Evasion Tempo"],
+  Tempo: ["Flying", "Flash/Draw-Go", "Evasion Tempo", "Prowess", "Spellslinger", "Hand Disruption"],
+  Midrange: ["+1/+1 Counters", "ETB/Blink", "Graveyard", "Sacrifice", "Hand Disruption", "Artifacts", "Tribal Support"],
+  Control: ["Draw-Go Control", "Flash/Draw-Go", "Spellslinger", "Lifegain", "Big Mana", "Mill"],
+  Combo: ["Aristocrats", "Sacrifice", "Reanimator", "Spellslinger", "ETB/Blink", "Self-Discard/Looting"],
+  Ramp: ["Ramp", "Big Mana", "Trample", "Lifegain", "Graveyard"],
+  Prison: ["Enchantress", "Artifacts", "Hand Disruption", "Discard", "Mill"],
+};
+
 const ARCHETYPES: Exclude<Archetype, "Unknown">[] = [
   "Aggro", "Midrange", "Control", "Tempo", "Combo", "Ramp", "Prison",
 ];
@@ -339,8 +357,16 @@ export function GeneratorPanel() {
     const rules = getFormatRules(nextFormat);
     setFormat(nextFormat);
     setMainboardSize(rules.defaultMainboardSize);
-    if (rules.sideboardSize == null) setGenSide(false);
+    setGenSide(playEnvironment === "bo3" && rules.sideboardSize != null);
   };
+  /** Bo3 builds a sideboard; Bo1 and casual don't. Replaces the old separate checkbox. */
+  const onEnvironmentChange = (env: PlayEnvironment) => {
+    setPlayEnvironment(env);
+    setGenSide(env === "bo3" && getFormatRules(format).sideboardSize != null);
+  };
+  const [showAllFocus, setShowAllFocus] = useState(false);
+  const formatRules = getFormatRules(format);
+  const styleFocus = STYLE_FOCUS[archetype as Exclude<Archetype, "Unknown">] ?? [];
 
   const analyzeCurrentDeck = () => {
     const mainNonlands = mainEntries.filter((e) => e.board === "main" && !e.card.typeLine.includes("Land"));
@@ -894,35 +920,25 @@ export function GeneratorPanel() {
   }, [currentDeckMode, mainEntries]);
 
   const advancedSummary = [
-    engine === "ai" ? "AI Feed" : "Offline",
-    CONSTRUCTED_FORMATS.find((f) => f.id === format)?.label ?? format,
-    playEnvironment === "bo1" ? "Bo1" : playEnvironment === "bo3" ? "Bo3" : "Casual",
-    `${mainboardSize} cards`,
-    variants > 1 ? `${variants} variants` : null,
-    speed ? `${speed} speed` : null,
-    keywordFocus.length + themes.length > 0 ? `${keywordFocus.length + themes.length} strategy picks` : null,
-    maxCardPrice || totalBudget ? "budget set" : null,
-    generateSideboard ? "sideboard" : null,
+    engine === "ai" ? "AI feed" : "Offline",
+    variants > 1 && engine === "offline" ? `${variants} variants` : null,
+    maxCardPrice || totalBudget ? "budget set" : "no budget",
   ].filter(Boolean).join(" · ");
 
   const groupSummary = {
     format: [
-      CONSTRUCTED_FORMATS.find((f) => f.id === format)?.label ?? format,
-      playEnvironment === "bo1" ? "Bo1" : playEnvironment === "bo3" ? "Bo3" : "Casual",
+      ENVIRONMENTS.find((env) => env.id === playEnvironment)?.label ?? playEnvironment,
       `${mainboardSize} cards`,
-      generateSideboard ? "with sideboard" : "no sideboard",
-    ].join(" · "),
+      generateSideboard ? `+${formatRules.sideboardSize ?? 15} sideboard` : null,
+    ].filter(Boolean).join(" · "),
     strategy: [
-      speed ? `${speed} speed` : "default speed",
-      spellRatio || "balanced spells",
-      keywordFocus.length + themes.length > 0 ? `${keywordFocus.length + themes.length} focus pick${keywordFocus.length + themes.length === 1 ? "" : "s"}` : "no focus",
-    ].join(" · "),
+      speed ? `${speed} speed` : null,
+      spellRatio || null,
+      keywordFocus.length + themes.length > 0 ? `${keywordFocus.length + themes.length} package${keywordFocus.length + themes.length === 1 ? "" : "s"}` : null,
+    ].filter(Boolean).join(" · "),
     budget: maxCardPrice || totalBudget
       ? [maxCardPrice ? `≤ $${maxCardPrice} a card` : null, totalBudget ? `about $${totalBudget} total` : null].filter(Boolean).join(" · ")
       : "No limit",
-    keep: currentDeckMode === "off"
-      ? "Not used when starting over"
-      : seedFuzzSwaps > 0 ? `may relax ${seedFuzzSwaps} weak cop${seedFuzzSwaps === 1 ? "y" : "ies"}` : "keep every card as is",
     engine: engine === "ai"
       ? `AI feed · temperature ${temperature.toFixed(2)}`
       : `Offline · ${variants} variant${variants === 1 ? "" : "s"} · ${iterations} refinement steps`,
@@ -930,9 +946,57 @@ export function GeneratorPanel() {
 
   return (
     <div className="space-y-5 text-sm text-ink">
-      {/* ── Guided form: colors → play style → current deck → Generate ── */}
+      {/* ── Guided form: format → colors → play style → current deck → More options → Generate ── */}
+      <section aria-labelledby="gen-step-format" className="space-y-2">
+        <StepHeading n={1} id="gen-step-format" aside={groupSummary.format}>Choose a format</StepHeading>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <label className="block">
+            <span className="sr-only">Format</span>
+            <select
+              value={format}
+              onChange={(e) => onFormatChange(e.target.value as ConstructedFormat)}
+              className="field w-full min-h-[40px] text-sm"
+              data-testid="gen-format"
+            >
+              {CONSTRUCTED_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+          </label>
+          <div role="radiogroup" aria-label="How you play" className="grid grid-cols-3 gap-1.5">
+            {ENVIRONMENTS.map((env) => {
+              const on = playEnvironment === env.id;
+              return (
+                <button key={env.id} type="button" role="radio" aria-checked={on} title={env.title}
+                  onClick={() => onEnvironmentChange(env.id)}
+                  className={`choice min-h-[40px] px-3 text-sm ${on ? "choice-on" : ""}`}>
+                  {env.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <p className="text-xs text-ink-muted">
+          {ENVIRONMENTS.find((env) => env.id === playEnvironment)?.blurb}{" "}
+          {formatRules.sideboardSize == null
+            ? `${formatRules.label} has no sideboard.`
+            : generateSideboard ? `Builds a ${formatRules.sideboardSize}-card sideboard.` : "No sideboard."}
+        </p>
+        {formatRules.minMainboardSize !== formatRules.maxMainboardSize && (
+          <label className="flex items-center gap-2 text-xs text-ink-muted">
+            Deck size
+            <input
+              type="number" min={formatRules.minMainboardSize} max={formatRules.maxMainboardSize} step={1}
+              aria-label="Deck size"
+              value={mainboardSize}
+              onChange={(e) => setMainboardSize(clampInteger(Number(e.target.value), formatRules.minMainboardSize, formatRules.maxMainboardSize, formatRules.defaultMainboardSize))}
+              className="field w-20 py-1 text-sm"
+            />
+            <span className="text-ink-subtle">({formatRules.label} minimum {formatRules.minMainboardSize})</span>
+          </label>
+        )}
+      </section>
+
       <section aria-labelledby="gen-step-colors" className="space-y-2">
-        <StepHeading n={1} id="gen-step-colors" aside={colorSummary}>Choose your colors</StepHeading>
+        <StepHeading n={2} id="gen-step-colors" aside={colorSummary}>Choose your colors</StepHeading>
         <div role="group" aria-labelledby="gen-step-colors" className="grid grid-cols-3 gap-1.5">
           {COLORS.map((c) => {
             const on = colors.includes(c.code);
@@ -973,7 +1037,7 @@ export function GeneratorPanel() {
       </section>
 
       <section aria-labelledby="gen-step-style" className="space-y-2">
-        <StepHeading n={2} id="gen-step-style">Pick a play style</StepHeading>
+        <StepHeading n={3} id="gen-step-style" aside={groupSummary.strategy}>Pick a play style</StepHeading>
         <div role="radiogroup" aria-labelledby="gen-step-style" className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {ARCHETYPES.map((a, i) => {
             const on = archetype === a;
@@ -1002,100 +1066,13 @@ export function GeneratorPanel() {
             );
           })}
         </div>
-      </section>
-
-      {hasDeckCards && (
-        <section aria-labelledby="gen-step-deck" className="space-y-2">
-          <StepHeading n={3} id="gen-step-deck" aside={currentDeckSummary ? `${currentDeckSummary.allTotal} cards in your deck` : undefined}>Cards already in your deck</StepHeading>
-          <div role="radiogroup" aria-labelledby="gen-step-deck" className="grid grid-cols-1 gap-1.5">
-            {DECK_MODES.map((m) => {
-              const on = currentDeckMode === m.id;
-              return (
-                <button key={m.id} type="button" role="radio" aria-checked={on} onClick={() => setCurrentDeckMode(m.id)}
-                  className={`choice flex min-h-[44px] items-start gap-3 px-3 py-2 ${on ? "choice-on" : ""}`}>
-                  <span className={`mt-1 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${on ? "border-gold bg-gold" : "border-line-strong"}`} aria-hidden="true" />
-                  <span>
-                    <span className={`block text-sm font-semibold ${on ? "text-gold" : "text-ink"}`}>{m.label}</span>
-                    <span className="block text-xs leading-snug text-ink-muted">{m.blurb}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* ── Everything else: one collapsed section, split into five groups that each summarise themselves ── */}
-      <details className="group rounded-xl border border-line bg-abyss-2/50" data-testid="more-options">
-        <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm marker:hidden [&::-webkit-details-marker]:hidden">
-          <IconChevron size={14} className="shrink-0 text-ink-subtle transition-transform group-open:rotate-90" />
-          <span className="font-medium text-ink">More options</span>
-          <span className="ml-auto truncate text-xs text-ink-subtle" title={advancedSummary}>{advancedSummary}</span>
-        </summary>
-        <div className="space-y-2 border-t border-line p-3">
-        <OptionGroup id="format" title="Format and deck" summary={groupSummary.format}>
-        {/* Format + environment */}
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Format</label>
-            <select
-              value={format}
-              onChange={(e) => onFormatChange(e.target.value as ConstructedFormat)}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            >
-              {CONSTRUCTED_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
-            </select>
-            <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-              Filters by Scryfall legality and builder size/copy presets. Command-zone and companion rules are not fully checked.
-            </p>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Environment</label>
-            <select
-              value={playEnvironment}
-              onChange={(e) => setPlayEnvironment(e.target.value as PlayEnvironment)}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            >
-              <option value="bo1">Ladder Bo1</option>
-              <option value="bo3">Ladder Bo3</option>
-              <option value="casual">Casual / kitchen table</option>
-            </select>
-            <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-              Standard Bo1 uses the Untapped Platinum ladder profile: cheap interaction, flexible answers, and tighter curve.
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Deck size</label>
-            <input
-              type="number" min={60} max={80} step={1}
-              value={mainboardSize}
-              onChange={(e) => {
-                const rules = getFormatRules(format);
-                setMainboardSize(clampInteger(Number(e.target.value), rules.minMainboardSize, rules.maxMainboardSize, rules.defaultMainboardSize));
-              }}
-              disabled={getFormatRules(format).minMainboardSize === getFormatRules(format).maxMainboardSize}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            />
-            <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-              {getFormatRules(format).label} default is {getFormatRules(format).defaultMainboardSize}. Higher is allowed only where the format permits it.
-            </p>
-          </div>
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={generateSideboard}
-              onChange={(e) => setGenSide(e.target.checked)}
-              disabled={getFormatRules(format).sideboardSize == null}
-              className="h-4 w-4 accent-gold"
-            />
-            Sideboard{getFormatRules(format).sideboardSize == null ? " unavailable" : ""}
-          </label>
-        </div>
-        </OptionGroup>
-        <OptionGroup id="strategy" title="Strategy" summary={groupSummary.strategy}>
+        <details className="group/refine rounded-lg border border-line bg-surface-1/30" data-testid="refine-style">
+          <summary className="flex min-h-[40px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm marker:hidden [&::-webkit-details-marker]:hidden">
+            <IconChevron size={12} className="shrink-0 text-ink-subtle transition-transform group-open/refine:rotate-90" />
+            <span className="whitespace-nowrap font-medium text-ink">Refine this style</span>
+            <span className="ml-auto truncate text-xs text-ink-subtle">{groupSummary.strategy || "speed, spell mix, packages"}</span>
+          </summary>
+          <div className="space-y-3 border-t border-line p-3">
         {/* Tuning row */}
         <div className="space-y-3">
           <div>
@@ -1128,10 +1105,11 @@ export function GeneratorPanel() {
 
         {/* Strategy direction — keyword focuses + unique themes */}
         <div>
-          <div className="mb-1 text-xs font-medium text-ink-muted">Strategy direction</div>
+          <div className="mb-1 text-xs font-medium text-ink-muted">Strategy packages</div>
           <div className="space-y-2 rounded-lg border border-line bg-abyss/30 p-2">
             {/* Per-mechanic keyword focuses */}
-            {ARCHITECTURE_GROUPS.map((group) => (
+            {ARCHITECTURE_GROUPS.map((group) => ({ ...group, items: group.items.filter(({ focus }) => showAllFocus || styleFocus.includes(focus) || keywordFocus.includes(focus)) }))
+              .filter((group) => group.items.length > 0).map((group) => (
               <div key={group.title}>
                 <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">{group.title}</div>
                 <div className="grid gap-1 sm:grid-cols-2">
@@ -1140,6 +1118,8 @@ export function GeneratorPanel() {
                     return (
                       <button
                         key={focus}
+                        type="button"
+                        aria-pressed={on}
                         onClick={() => toggleKeyword(focus)}
                         className={`rounded-md border p-2 text-left text-xs ${
                           on
@@ -1156,11 +1136,11 @@ export function GeneratorPanel() {
               </div>
             ))}
             {/* Additional themes not covered by keyword focuses above */}
-            {UNIQUE_THEMES.length > 0 && (
+            {UNIQUE_THEMES.length > 0 && (showAllFocus || themes.length > 0) && (
               <div>
                 <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Additional themes</div>
                 <div className="flex flex-wrap gap-1">
-                  {UNIQUE_THEMES.map((t) => {
+                  {UNIQUE_THEMES.filter((t) => showAllFocus || themes.includes(t.id)).map((t) => {
                     const on = themes.includes(t.id);
                     return (
                       <button
@@ -1182,9 +1162,12 @@ export function GeneratorPanel() {
               </div>
             )}
           </div>
-          <p className="mt-1 text-[11px] text-ink-subtle">
-            These are strategy packages, not cosmetic tags: they drive source/payoff axes, card scoring, and per-card explanations.
-          </p>
+          <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-ink-subtle">
+            <span>{showAllFocus ? "All strategy packages." : `Packages that suit ${archetype}. Picks change which cards score highest.`}</span>
+            <button type="button" className="shrink-0 text-flame hover:text-flame-light" onClick={() => setShowAllFocus((v) => !v)} data-testid="focus-show-all">
+              {showAllFocus ? "Show suggested only" : `Show all ${ARCHITECTURE_GROUPS.reduce((n, g) => n + g.items.length, 0) + UNIQUE_THEMES.length}`}
+            </button>
+          </div>
           {keywordFocus.includes("Tribal Support") && (
             <div className="mt-2 rounded-lg border border-rose/70 bg-rose/10 p-3">
               <div className="mb-2 text-xs font-medium text-rose">Tribal Support settings</div>
@@ -1223,57 +1206,54 @@ export function GeneratorPanel() {
             </div>
           )}
         </div>
-        </OptionGroup>
-        <OptionGroup id="budget" title="Budget" summary={groupSummary.budget}>
-        {/* Budget */}
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Max $/card</label>
-            <input
-              type="number" min={0} step="0.01"
-              value={maxCardPrice}
-              onChange={(e) => setMaxCardPrice(e.target.value)}
-              placeholder="—"
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Total budget $ (soft target)</label>
-            <input
-              type="number" min={0} step="1"
-              value={totalBudget}
-              onChange={(e) => setTotalBudget(e.target.value)}
-              placeholder="—"
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
-            />
+        </details>
+      </section>
+
+      {hasDeckCards && (
+        <section aria-labelledby="gen-step-deck" className="space-y-2">
+          <StepHeading n={4} id="gen-step-deck" aside={currentDeckSummary ? `${currentDeckSummary.allTotal} cards in your deck` : undefined}>Cards already in your deck</StepHeading>
+          <div role="radiogroup" aria-labelledby="gen-step-deck" className="grid grid-cols-1 gap-1.5">
+            {DECK_MODES.map((m) => {
+              const on = currentDeckMode === m.id;
+              return (
+                <button key={m.id} type="button" role="radio" aria-checked={on} onClick={() => setCurrentDeckMode(m.id)}
+                  className={`choice flex min-h-[44px] items-start gap-3 px-3 py-2 ${on ? "choice-on" : ""}`}>
+                  <span className={`mt-1 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${on ? "border-gold bg-gold" : "border-line-strong"}`} aria-hidden="true" />
+                  <span>
+                    <span className={`block text-sm font-semibold ${on ? "text-gold" : "text-ink"}`}>{m.label}</span>
+                    <span className="block text-xs leading-snug text-ink-muted">{m.blurb}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        </div>
-        </OptionGroup>
-        <OptionGroup id="keep" title="Fine-tune kept cards" summary={groupSummary.keep}>
-        {/* Current deck handling */}
-        <div className="rounded-lg border border-line bg-surface-1/40 p-3 text-xs space-y-2">
-          <div className="text-xs font-medium text-ink-muted">Cards already in your deck: {DECK_MODES.find((m) => m.id === currentDeckMode)?.label ?? "Start over"}</div>
-          <p className="text-[11px] leading-snug text-ink-subtle">
-            {currentDeckMode === "off" && "Start fresh — generator ignores current deck entirely."}
-            {currentDeckMode === "seeds" && "Use as seeds — keep these nonland cards locked, build a complete deck around them. Lands are always rebuilt."}
-            {currentDeckMode === "keep" && "Keep all, tune — every card and quantity stays. Optimizer only fills gaps and rebuilds lands."}
-            {currentDeckSummary && (
-              <>
-                {" "}<span className="text-ink-muted">({currentDeckMode === "keep" ? `${currentDeckSummary.allUnique} unique / ${currentDeckSummary.allTotal} copies` : `${currentDeckSummary.nonlandUnique} unique / ${currentDeckSummary.nonlandTotal} nonland copies`})</span>
-              </>
-            )}
-            {!currentDeckSummary && currentDeckMode !== "off" && " (deck is empty)"}
-          </p>
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface-1/30 px-3 py-2 text-xs">
+            <p className="leading-snug text-ink-muted">
+              Not sure what to pick above? Read your cards and fill in colors, play style and strategy packages.
+              {analysisSummary && <span className="mt-1 block text-ink-subtle">{analysisSummary}</span>}
+            </p>
+            <button type="button" onClick={analyzeCurrentDeck} className="btn-secondary shrink-0 px-3 py-1.5 text-xs" data-testid="match-my-deck">
+              Match my deck
+            </button>
+          </div>
           {(currentDeckMode === "seeds" || currentDeckMode === "keep") && (
-            <div className="space-y-3 border-t border-line pt-3 mt-1">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">Seed controls</div>
+            <details className="group/seed rounded-lg border border-line bg-surface-1/30 text-xs" data-testid="seed-controls">
+              <summary className="flex min-h-[40px] cursor-pointer list-none items-center gap-2 px-3 py-2 marker:hidden [&::-webkit-details-marker]:hidden">
+                <IconChevron size={12} className="shrink-0 text-ink-subtle transition-transform group-open/seed:rotate-90" />
+                <span className="text-sm font-medium text-ink">How strictly to keep them</span>
+                <span className="ml-auto truncate text-ink-subtle">
+                  {seedFuzzSwaps > 0 ? `may replace the ${seedFuzzSwaps} weakest` : "every card locked"}{seedTopUpEnabled ? " · may add copies" : ""}
+                </span>
+              </summary>
+              <div className="space-y-3 border-t border-line p-3">
 
               {/* ── Fuzz ── */}
               <div>
                 <label className="mb-1 block text-[11px] text-ink-muted">
-                  Fuzz — relax up to{" "}
+                  Allow replacing up to{" "}
                   <span className="font-medium text-ink">{seedFuzzSwaps}</span>
-                  {" "}weak seed cop{seedFuzzSwaps === 1 ? "y" : "ies"}
+                  {" "}of your weakest cop{seedFuzzSwaps === 1 ? "y" : "ies"}
                 </label>
                 <input
                   type="range" min={0} max={20} step={1}
@@ -1282,10 +1262,8 @@ export function GeneratorPanel() {
                   className="w-full accent-gold"
                 />
                 <p className="mt-0.5 text-[11px] leading-snug text-ink-subtle">
-                  Before generation, the engine scores every seed card. At 0 all seeds are strictly locked.
-                  Raising this value demotes the N lowest-scoring seed copies to soft preferences — the optimizer
-                  can replace them with better picks while still being strongly biased toward keeping them.
-                  Works with both Offline and AI engines.
+                  At 0 every card you have stays. Raising it lets the Forge swap your lowest-scoring copies
+                  for better picks, while still preferring to keep them.
                 </p>
               </div>
 
@@ -1396,20 +1374,56 @@ export function GeneratorPanel() {
                   )}
                 </div>
               )}
-            </div>
+              </div>
+            </details>
           )}
+        </section>
+      )}
+
+      {/* ── Rarely needed: budget and engine tuning ── */}
+      <details className="group rounded-xl border border-line bg-abyss-2/50" data-testid="more-options">
+        <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm marker:hidden [&::-webkit-details-marker]:hidden">
+          <IconChevron size={14} className="shrink-0 text-ink-subtle transition-transform group-open:rotate-90" />
+          <span className="font-medium text-ink">More options</span>
+          <span className="ml-auto truncate text-xs text-ink-subtle" title={advancedSummary}>{advancedSummary}</span>
+        </summary>
+        <div className="space-y-2 border-t border-line p-3">
+        <OptionGroup id="budget" title="Budget" summary={groupSummary.budget}>
+        {/* Budget */}
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Max $/card</label>
+            <input
+              type="number" min={0} step="0.01"
+              value={maxCardPrice}
+              onChange={(e) => setMaxCardPrice(e.target.value)}
+              placeholder="—"
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-ink-muted">Total budget $ (soft target)</label>
+            <input
+              type="number" min={0} step="1"
+              value={totalBudget}
+              onChange={(e) => setTotalBudget(e.target.value)}
+              placeholder="—"
+              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
+            />
+          </div>
         </div>
         </OptionGroup>
-        <OptionGroup id="engine" title="Engine and AI" summary={groupSummary.engine}>
+        <OptionGroup id="engine" title="Engine" summary={groupSummary.engine}>
         {/* Engine + AI settings */}
         <div className="rounded-lg border border-line bg-surface-1/40 p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-medium text-ink-muted">Engine</span>
             <button
+              type="button"
               onClick={() => setDrawerOpen(true)}
               className="text-xs text-flame hover:text-flame-light"
             >
-              AI Settings…
+              AI settings…
             </button>
           </div>
           <div role="radiogroup" className="flex gap-2">
@@ -1431,63 +1445,53 @@ export function GeneratorPanel() {
           </div>
         </div>
 
-        <div className="rounded-lg border border-line bg-surface-1/40 p-3 text-xs">
-          <div className="flex items-center justify-between gap-3">
+        {engine === "offline" && (
+          <div className="space-y-3">
             <div>
-              <div className="font-medium text-ink">Analyze current deck</div>
-              <p className="mt-0.5 text-[11px] leading-snug text-ink-subtle">
-                Detects colors, archetype, speed, spell ratio, strategy focuses, and tribal settings. Auto-switches mode to "Use as seeds" if deck has cards.
+              <label className="mb-1 block text-xs font-medium text-ink-muted">Variants</label>
+              <select
+                value={variants}
+                onChange={(e) => setVariants(Number(e.target.value))}
+                className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs disabled:opacity-50"
+              >
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+                <option value={3}>3</option>
+              </select>
+              <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
+                1 = fastest single result. 2–3 = alternate seeded runs with more diversity, but slower.
               </p>
             </div>
-            <button
-              onClick={analyzeCurrentDeck}
-              className="shrink-0 rounded-md border border-gold bg-gold/10 px-3 py-1.5 text-xs font-medium text-flame-light hover:bg-gold/20"
-            >
-              Analyze
-            </button>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-ink-muted">Iterations</label>
+              <input
+                type="number" min={0} max={2000} step={50}
+                value={iterations}
+                onChange={(e) => setIterations(Number(e.target.value))}
+                className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs disabled:opacity-50"
+              />
+              <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
+                0 = greedy only. 100–300 = quick refinement. 500+ = deeper but slower and can overfit scoring.
+              </p>
+            </div>
           </div>
-          {analysisSummary && <p className="mt-2 text-[11px] text-ink-subtle">{analysisSummary}</p>}
-        </div>
-
-        <InputCardAnalysisPanel entries={mainEntries} pins={pins} format={format} mainboardSize={mainboardSize} colors={colors}
-          maxCardPriceUsd={parsePositiveFloat(maxCardPrice)} totalBudgetUsd={parsePositiveFloat(totalBudget)}
-          onApply={applyBlueprintSettings} onOpenSettings={() => setDrawerOpen(true)} />
-        {Object.keys(blueprintSettings).length > 0 && <div className="text-xs text-flame-light">
-          Blueprint settings are SOFT targets; legality and locks win.
-          <button className="ml-2 underline" onClick={() => setBlueprintSettings({})}>Clear blueprint settings</button>
-        </div>}
-
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Variants</label>
-            <select
-              value={variants}
-              onChange={(e) => setVariants(Number(e.target.value))}
-              disabled={engine === "ai"}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs disabled:opacity-50"
-            >
-              <option value={1}>1</option>
-              <option value={2}>2</option>
-              <option value={3}>3</option>
-            </select>
-            <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-              1 = fastest single result. 2–3 = alternate seeded runs with more diversity, but slower.
-            </p>
+        )}
+        <details className="group/bp rounded-lg border border-line bg-surface-1/30" data-testid="ai-plan">
+          <summary className="flex min-h-[40px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs marker:hidden [&::-webkit-details-marker]:hidden">
+            <IconChevron size={12} className="shrink-0 text-ink-subtle transition-transform group-open/bp:rotate-90" />
+            <span className="font-medium text-ink">AI deck plan</span>
+            <span className="ml-auto text-ink-subtle">advice for either engine · needs AI settings</span>
+          </summary>
+          <div className="space-y-2 border-t border-line p-3">
+          <InputCardAnalysisPanel entries={mainEntries} pins={pins} format={format} mainboardSize={mainboardSize} colors={colors}
+            maxCardPriceUsd={parsePositiveFloat(maxCardPrice)} totalBudgetUsd={parsePositiveFloat(totalBudget)}
+            onApply={applyBlueprintSettings} onOpenSettings={() => setDrawerOpen(true)} />
+          {Object.keys(blueprintSettings).length > 0 && <div className="text-xs text-flame-light">
+            Blueprint settings are SOFT targets; legality and locks win.
+            <button className="ml-2 underline" onClick={() => setBlueprintSettings({})}>Clear blueprint settings</button>
+          </div>}
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Iterations</label>
-            <input
-              type="number" min={0} max={2000} step={50}
-              value={iterations}
-              onChange={(e) => setIterations(Number(e.target.value))}
-              disabled={engine === "ai"}
-              className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs disabled:opacity-50"
-            />
-            <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-              0 = greedy only. 100–300 = quick refinement. 500+ = deeper but slower and can overfit scoring.
-            </p>
-          </div>
-        </div>
+        </details>
         {engine === "ai" && (
           <div className="rounded-lg border border-line bg-surface-1/40 p-3 space-y-2">
             <div className="text-xs font-medium text-ink-muted">AI tuning</div>
@@ -1570,7 +1574,6 @@ export function GeneratorPanel() {
           </div>
         )}
         </OptionGroup>
-
         </div>
       </details>
 
