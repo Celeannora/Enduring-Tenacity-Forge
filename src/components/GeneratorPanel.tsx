@@ -1025,70 +1025,6 @@ export function GeneratorPanel() {
         </section>
       )}
 
-      <div className="space-y-2">
-        <button
-          type="button"
-          onClick={onGenerate}
-          disabled={busy}
-          aria-describedby={colorProblem ? "gen-color-message" : undefined}
-          className="btn-primary glimmer min-h-[44px] w-full text-base font-semibold"
-        >
-          {busy ? "Generating…" : "Generate Deck"}
-        </button>
-        {busy && (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="btn-danger w-full"
-          >
-            Cancel generation
-          </button>
-        )}
-      </div>
-
-      {busy && (
-        <div className="rounded-lg border border-line bg-abyss/60 p-2">
-          <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-ink-muted">
-            <span>
-              {engine === "ai"
-                ? `${currentPass && currentPass.total > 1 ? `Pass ${currentPass.pass}/${currentPass.total} · ` : ""}${streamedText ? "Streaming tokens…" : "Waiting for first token…"}`
-                : "Optimizing deck…"}
-            </span>
-            <span className="font-mono text-ink-subtle">
-              {(elapsedMs / 1000).toFixed(1)}s
-              {streamedText
-                ? ` · ${streamedText.length} chars · ${elapsedMs > 0 ? Math.round((streamedText.length / elapsedMs) * 1000) : 0} c/s`
-                : ""}
-            </span>
-          </div>
-          {engine === "ai" && streamedText && (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-ink">
-              {streamedText}
-            </pre>
-          )}
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-lg border border-danger/50 bg-danger/15 p-3 text-xs text-danger-ink">
-          {error}
-          {offlineFallback && (
-            <div className="mt-3 border-t border-danger/70 pt-3">
-              <p className="mb-2 text-danger-ink">
-                The AI operation did not produce a deck. You can retry later or explicitly replace the current deck with an offline heuristic build instead.
-              </p>
-              <button
-                onClick={onUseOfflineFallback}
-                disabled={busy}
-                className="rounded-md border border-ember bg-ember/15 px-3 py-1.5 font-medium text-ember-ink hover:bg-ember/15 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Generate offline instead
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* ── Everything else: one collapsed section, split into five groups that each summarise themselves ── */}
       <details className="group rounded-xl border border-line bg-abyss-2/50" data-testid="more-options">
         <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm marker:hidden [&::-webkit-details-marker]:hidden">
@@ -1637,6 +1573,71 @@ export function GeneratorPanel() {
 
         </div>
       </details>
+
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={onGenerate}
+          disabled={busy}
+          aria-describedby={colorProblem ? "gen-color-message" : undefined}
+          className="btn-primary glimmer min-h-[44px] w-full text-base font-semibold"
+        >
+          {busy ? "Generating…" : "Generate Deck"}
+        </button>
+        {busy && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="btn-danger w-full"
+          >
+            Cancel generation
+          </button>
+        )}
+      </div>
+
+      {busy && (
+        <div className="rounded-lg border border-line bg-abyss/60 p-2">
+          <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-ink-muted">
+            <span>
+              {engine === "ai"
+                ? `${currentPass && currentPass.total > 1 ? `Pass ${currentPass.pass}/${currentPass.total} · ` : ""}${streamedText ? "Streaming tokens…" : "Waiting for first token…"}`
+                : "Optimizing deck…"}
+            </span>
+            <span className="font-mono text-ink-subtle">
+              {(elapsedMs / 1000).toFixed(1)}s
+              {streamedText
+                ? ` · ${streamedText.length} chars · ${elapsedMs > 0 ? Math.round((streamedText.length / elapsedMs) * 1000) : 0} c/s`
+                : ""}
+            </span>
+          </div>
+          {engine === "ai" && streamedText && (
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-ink">
+              {streamedText}
+            </pre>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-lg border border-danger/50 bg-danger/15 p-3 text-xs text-danger-ink">
+          {error}
+          {offlineFallback && (
+            <div className="mt-3 border-t border-danger/70 pt-3">
+              <p className="mb-2 text-danger-ink">
+                The AI operation did not produce a deck. You can retry later or explicitly replace the current deck with an offline heuristic build instead.
+              </p>
+              <button
+                onClick={onUseOfflineFallback}
+                disabled={busy}
+                className="rounded-md border border-ember bg-ember/15 px-3 py-1.5 font-medium text-ember-ink hover:bg-ember/15 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Generate offline instead
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
 
       {deckDelta && (deckDelta.added.length > 0 || deckDelta.removed.length > 0) && (
         <details className="rounded-lg border border-line bg-surface-1/40 p-2 text-xs">
