@@ -16,6 +16,21 @@ try {
     exit 1
 }
 
+# Opened directly (for example from an old shortcut) before setup has run: hand off to the
+# one-shot setup, which installs Node.js, the app packages and the Forge engine, then
+# comes back here with ETF_SETUP_ACTIVE set.
+if (-not $env:ETF_SETUP_ACTIVE) {
+    $preflight=Get-LauncherEnvironment $projectRoot
+    if ($preflight.Kind -in @('Node','Dependencies')) {
+        $setup=Join-Path $PSScriptRoot 'Setup-EnduringTenacity.ps1'
+        Write-Host 'First-time setup is needed. Running it now (this window stays open).' -ForegroundColor Cyan
+        $setupArgs=@{ Port=$Port }
+        if ($NoBrowser) { $setupArgs.NoBrowser=$true }
+        & $setup @setupArgs
+        exit $LASTEXITCODE
+    }
+}
+
 $created=$false
 $mutex=[Threading.Mutex]::new($true,('Local\MTGDeckBuilderLauncher-'+$Port),[ref]$created)
 if (-not $created) {
@@ -145,9 +160,9 @@ function Start-App {
     if (-not $environment.Ready) {
         $script:phase='Error'
         if ($environment.Kind -eq 'Dependencies') {
-            Write-Status 'App packages are missing. Double-click Setup and Play.cmd to install them automatically.' Red
+            Write-Status 'App packages are missing. Press Q, then double-click Setup and Play.cmd to install them automatically.' Red
         } elseif ($environment.Kind -eq 'Node') {
-            Write-Status 'Node.js was not found. Double-click Setup and Play.cmd to install everything automatically.' Red
+            Write-Status 'Node.js was not found. Press Q, then double-click Setup and Play.cmd to install everything automatically.' Red
         } else {
             Write-Status $environment.Message Red
         }
