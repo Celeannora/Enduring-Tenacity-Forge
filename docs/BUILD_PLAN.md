@@ -109,6 +109,16 @@ and build pass. No UI change and no behavior change for users.
 
 ### Phase 1: `forge-bridge` sidecar (highest value)
 
+> **Decision (2026-11-28):** Forge runs locally beside the app as a bundled,
+> pinned release (Forge 2.0.16 on a bundled Temurin 17 JRE). One file,
+> `Setup and Play.cmd`, downloads, verifies (SHA-256), installs and launches
+> everything. The bridge is a small Java program compiled against the released
+> Forge jar, not a Maven build of Forge source. Running Forge inside the browser
+> (CheerpJ/TeaVM) is deferred; see the progress log. The original P1-1 and P1-7
+> criteria below are superseded by this decision: setup now downloads with the
+> user's consent given by running the setup file, and the token is passed through
+> `GET /v1/session` from a loopback-only, Origin-checked endpoint.
+
 Lives in `bridges/forge-bridge/` (Maven, Java 17). It depends on Forge's
 `forge-core`, `forge-game`, and `forge-ai`, pinned to a known Forge commit.
 
@@ -230,3 +240,4 @@ alone. Item **QA-1** (below) tracks this.
 |---|---|
 | 2026-11-28 | Repository created from Intimidation-Tactics@6a07231. Baseline gate verified (1,024 tests; 2 load-sensitive timeouts pass when run alone). Plan and protocol v1 drafted. Phase 0 started. |
 | 2026-11-28 | Phase 0 implemented: engine port, identity crosswalk (split, adventure, DFC, Alchemy, diacritics, set codes), Forge/XMage `.dck` writers, Wilson stats, evidence gating, protocol v1 validators, loopback `SidecarEngine`, factory, Forge edition-map generator. Gate: typecheck, lint, build and deployment test pass. Full suite 1,071 tests (incl. 47 new); the same 2 load-sensitive timeouts pass alone. |
+| 2026-11-28 | Engine decision: bundle Forge locally, defer in-browser engines. Added `bridges/forge-bridge` (HTTP bridge on 127.0.0.1:17280 with Host/Origin checks, token, body limit, job queue, cancel; `GET /v1/session` for token hand-off; tar.bz2 extractor). Added `Setup and Play.cmd` plus `scripts/Setup-EnduringTenacity.ps1` (pinned Node 24, Temurin 17 JRE, Forge 2.0.16; idempotent; engine stops with the app). Added a 15-archetype Standard gauntlet (`npm run refresh-gauntlet`, MTGGoldfish), `gauntlet.ts` (meta-weighted summary) and the Playtest > Simulate panel. Verified end to end on a fresh copy: setup, card load ~12 s, all 250 gauntlet cards supported, generated deck vs. 2 archetypes x 4 games in about 4 minutes (real decks: ~15-40 s per game under Forge's 5 s per-decision AI limit). |

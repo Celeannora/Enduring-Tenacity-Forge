@@ -279,3 +279,27 @@ export function validateMatchupRequest(req: MatchupRequest, maxGames = MAX_GAMES
   if (req.format !== undefined) str(req.format, "format", 1, 64);
   if (req.bestOf !== undefined && req.bestOf !== 1) throw new EngineProtocolError("bestOf", "v1 supports single games only");
 }
+
+// ── session discovery ────────────────────────────────────────────────────────
+
+export const SESSION_STATES = ["loading", "ready", "failed"] as const;
+export type EngineSessionState = (typeof SESSION_STATES)[number];
+
+export interface EngineSession {
+  engine: EngineId;
+  state: EngineSessionState;
+  message: string;
+  token: string;
+}
+
+/** Validate `GET /v1/session` (bundled bridges only; see docs/engine-protocol.md §3). */
+export function parseSession(v: unknown): EngineSession {
+  const o = obj(v, "$");
+  if (o.protocol !== PROTOCOL_VERSION) throw new EngineProtocolError("$.protocol", `unsupported protocol ${String(o.protocol)}`);
+  return {
+    engine: oneOf(o.engine, "$.engine", ENGINE_IDS),
+    state: oneOf(o.state, "$.state", SESSION_STATES),
+    message: o.message === undefined ? "" : str(o.message, "$.message", 0, 500),
+    token: str(o.token, "$.token", 16, 128, /^[A-Za-z0-9_-]+$/),
+  };
+}

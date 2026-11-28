@@ -19,6 +19,8 @@ import {
   parseErrorBody,
   parseJobAccepted,
   parseJobStatus,
+  parseSession,
+  type EngineSession,
   validateDeck,
   validateMatchupRequest,
   type EngineErrorCode,
@@ -277,5 +279,53 @@ export class SidecarEngine implements SimulationEngine {
       }
       throw e;
     }
+  }
+}
+
+/**
+ * Ask a bundled bridge for its per-launch session (state and bearer token).
+ * Only bridges started by the one-shot setup expose this; the bridge answers
+ * only to the app's own origin, so other websites cannot read the token.
+ */
+export async function fetchEngineSession(
+  baseUrl: string,
+  deps: Pick<SidecarDeps, "fetch" | "requestTimeoutMs"> & { signal?: AbortSignal } = {},
+): Promise<EngineSession> {
+  const base = normalizeLoopbackBaseUrl(baseUrl);
+  const fetchImpl = deps.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), deps.requestTimeoutMs ?? 5_000);
+  const linked = linkSignals([deps.signal, timeout.signal]);
+  try {
+    let res: Response;
+    try {
+      res = await fetchImpl(`${base}/v1/session`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: linked.signal,
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+      });
+    } catch (e) {
+      if (deps.signal?.aborted) throw abortError();
+      throw new EngineHttpError(0, "http", `Engine bridge is not reachable at ${base} (${(e as Error).message}).`);
+    }
+    const text = await res.text();
+    if (text.length > 16_384) throw new EngineProtocolError("$", "session response is too large");
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+    if (!res.ok) {
+      const err = parseErrorBody(json);
+      throw new EngineHttpError(res.status, err?.code ?? "http", err?.message || `Engine bridge returned HTTP ${res.status}.`);
+    }
+    return parseSession(json);
+  } finally {
+    clearTimeout(timer);
+    linked.dispose();
   }
 }

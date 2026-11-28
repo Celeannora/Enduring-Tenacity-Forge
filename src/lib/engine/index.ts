@@ -6,3 +6,4 @@ export * from "./evidence";
 export * from "./protocol";
 export * from "./sidecarClient";
 export { makeEngine } from "./factory";
+export * from "./gauntlet";

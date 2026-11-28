@@ -7,6 +7,7 @@
  * conservative when a source changes shape or becomes unavailable.
  *
  * Usage: npm run refresh-meta
+ *        npm run refresh-gauntlet   (playtest opponent lists only)
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -135,6 +136,40 @@ export function parseMtgGoldfishDecklists(html: string): string[][] {
       if (mainboard.length > 0) lists.push(mainboard);
     } catch {
       // An individual malformed list is not a reason to discard a whole source.
+    }
+  }
+  return lists;
+}
+
+export interface GauntletCard { name: string; qty: number }
+export interface GauntletDecklist { main: GauntletCard[]; side: GauntletCard[] }
+
+/** Parse full MTGGoldfish lists (quantities, mainboard and sideboard). */
+export function parseMtgGoldfishFullDecklists(html: string): GauntletDecklist[] {
+  const lists: GauntletDecklist[] = [];
+  const calls = html.matchAll(/initializeDeckComponents\(\s*'[^']*'\s*,\s*'[^']*'\s*,\s*"([^"]*)"/g);
+  for (const call of calls) {
+    try {
+      const list: GauntletDecklist = { main: [], side: [] };
+      let section: GauntletCard[] = list.main;
+      for (const line of decodeURIComponent(call[1]).split(/\r?\n/)) {
+        if (line.trim().toLowerCase() === "sideboard") {
+          section = list.side;
+          continue;
+        }
+        const m = line.match(/^\s*(\d+)\s+(.+?)\s*$/);
+        if (!m) continue;
+        const qty = Number.parseInt(m[1], 10);
+        const name = decodeHtml(m[2]);
+        if (qty < 1 || qty > 99 || !name) continue;
+        const existing = section.find((c) => c.name === name);
+        if (existing) existing.qty += qty;
+        else section.push({ name, qty });
+      }
+      const mainCount = list.main.reduce((n, c) => n + c.qty, 0);
+      if (mainCount >= 40) lists.push(list);
+    } catch {
+      // Skip a malformed list.
     }
   }
   return lists;
@@ -421,6 +456,72 @@ async function enrichGoldfishDecklists(source: ParsedSource, cacheDir: string, d
   }
 }
 
+export interface GauntletArchetype {
+  id: string;
+  name: string;
+  colors: ManaColor[];
+  metaShare: number;
+  sourceUrl: string;
+  main: GauntletCard[];
+  side: GauntletCard[];
+}
+
+export interface GauntletSnapshot {
+  schemaVersion: 1;
+  format: "standard";
+  updatedAt: string;
+  source: string;
+  archetypes: GauntletArchetype[];
+}
+
+/**
+ * Build the playtest gauntlet: one representative full list per archetype.
+ * Writes src/data/meta/standard-gauntlet.json only; the meta snapshots are untouched.
+ */
+export async function refreshGauntlet(): Promise<void> {
+  const cacheDir = process.env.META_REFRESH_CACHE_DIR ?? DEFAULT_CACHE_DIR;
+  let lastRequestAt = 0;
+  const delay = async () => {
+    const wait = REQUEST_DELAY_MS - (Date.now() - lastRequestAt);
+    if (wait > 0) await sleep(wait);
+    lastRequestAt = Date.now();
+  };
+  const url = "https://www.mtggoldfish.com/metagame/standard";
+  if (!await sourceAllowed(url, "goldfish", cacheDir, delay)) throw new Error("robots.txt disallows the MTGGoldfish metagame page");
+  const source = parseMtgGoldfishMeta(await fetchTextCached(url, "goldfish-standard-meta", cacheDir, delay));
+  if (!source) throw new Error("MTGGoldfish metagame page did not parse");
+  const archetypes: GauntletArchetype[] = [];
+  for (const [index, archetype] of source.archetypes.slice(0, DEFAULT_DECK_LIMIT).entries()) {
+    if (!archetype.deckUrl) continue;
+    try {
+      const html = await fetchTextCached(archetype.deckUrl, `goldfish-archetype-${index}-${slugifyArchetype(archetype.name)}`, cacheDir, delay);
+      const list = parseMtgGoldfishFullDecklists(html)[0];
+      if (!list) throw new Error("no full decklist on the archetype page");
+      archetypes.push({
+        id: slugifyArchetype(archetype.name),
+        name: archetype.name,
+        colors: archetype.colors,
+        metaShare: Math.round((archetype.metaShare ?? 0) * 10_000) / 10_000,
+        sourceUrl: archetype.deckUrl,
+        main: list.main,
+        side: list.side,
+      });
+    } catch (error) {
+      console.warn(`[meta-refresh] gauntlet list for ${archetype.name} skipped: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (archetypes.length === 0) throw new Error("No gauntlet decklists parsed; refusing to overwrite.");
+  const snapshot: GauntletSnapshot = {
+    schemaVersion: 1,
+    format: "standard",
+    updatedAt: new Date().toISOString(),
+    source: "MTGGoldfish Standard metagame, one representative list per archetype",
+    archetypes,
+  };
+  writeFileSync(join(ROOT, "src", "data", "meta", "standard-gauntlet.json"), `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
+  console.log(`[meta-refresh] Wrote gauntlet with ${archetypes.length} archetype lists.`);
+}
+
 export async function main(): Promise<void> {
   const cacheDir = process.env.META_REFRESH_CACHE_DIR ?? DEFAULT_CACHE_DIR;
   let lastRequestAt = 0;
@@ -463,7 +564,7 @@ export async function main(): Promise<void> {
 
 const executedPath = process.argv[1] ? resolve(process.argv[1]) : "";
 if (executedPath && executedPath === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
+  (process.argv.includes("--gauntlet-only") ? refreshGauntlet() : main()).catch((error) => {
     console.error(`[meta-refresh] ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
   });

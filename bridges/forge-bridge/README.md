@@ -1,0 +1,45 @@
+# forge-bridge
+
+A small local HTTP bridge that lets the deck builder ask the
+[Forge](https://github.com/Card-Forge/forge) rules engine to check decks and
+play AI-vs-AI matchups. It implements protocol v1 from
+[`docs/engine-protocol.md`](../../docs/engine-protocol.md).
+
+## Running
+
+`Setup and Play.cmd` installs and starts it for you. To run it by hand (Forge
+2.0.16 extracted to `<forge>`, Java 17), start it from inside the Forge folder
+so Forge finds its `res/` data:
+
+```
+cd <forge>
+java -Xmx3g -Djava.awt.headless=true \
+  -cp "forge-gui-desktop-2.0.16-jar-with-dependencies.jar;<repo>/bridges/forge-bridge/dist/forge-bridge.jar" \
+  etf.bridge.Main --port 17280
+```
+
+(Use `:` instead of `;` on Linux/macOS.) Options: `--allow-origin <origin>`
+(repeatable), `--session-file <path>`, `--parent-pid <pid>` (exit when that
+process ends). Set `ETF_ENGINE_TOKEN` to fix the token.
+
+The bridge listens on 127.0.0.1 only, rejects foreign Host and Origin headers,
+requires the bearer token on every endpoint except `GET /v1/session`, limits
+request bodies to 256 KiB and runs one job at a time (queue of 8).
+
+`etf.bridge.Extract <archive.tar.bz2> <dest>` unpacks the Forge release using
+the bundled commons-compress, so setup needs no `tar` or 7-Zip.
+
+## Building
+
+```
+bridges/forge-bridge/build.sh <forge-dir> <commons-compress-1.24.0.jar>
+```
+
+This compiles against the released Forge jar and writes `dist/forge-bridge.jar`
+(committed, so users never need a JDK).
+
+## License
+
+Forge is licensed under GPL-3.0. The bridge runs Forge as a separate local
+process and is distributed under GPL-3.0 as well. commons-compress is
+Apache-2.0.

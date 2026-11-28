@@ -38,3 +38,8 @@ dist-preview/
 
 # Local agent plans, archives, diagnostic reports and temporary outputs
 /.hermes/
+
+# One-shot setup downloads (Node, Java, Forge) and engine logs
+/.runtime/
+# The prebuilt engine bridge is committed so setup needs no JDK
+!/bridges/forge-bridge/dist/

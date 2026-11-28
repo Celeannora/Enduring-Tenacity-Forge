@@ -39,13 +39,25 @@ test('local agent workspace is ignored and no planning/history remains tracked',
 });
 
 test('only supported maintenance tooling and direct dependencies remain', () => {
-  assert.deepEqual(readdirSync(resolve(root, 'scripts')).sort(), ['DeckBuilderLauncher.psm1', 'Start-DeckBuilder.ps1', 'buildForgeEditionMap.ts', 'refreshMetaSnapshot.ts']);
+  assert.deepEqual(readdirSync(resolve(root, 'scripts')).sort(), ['DeckBuilderLauncher.psm1', 'Setup-EnduringTenacity.ps1', 'Start-DeckBuilder.ps1', 'buildForgeEditionMap.ts', 'refreshMetaSnapshot.ts']);
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
   for (const name of ['js-yaml', '@types/js-yaml']) {
     assert.equal(Object.hasOwn(pkg.devDependencies, name), false, `Remove unused direct dependency ${name}`);
   }
   assert.equal(pkg.scripts['refresh-meta'], 'tsx scripts/refreshMetaSnapshot.ts');
   assert.equal(pkg.scripts['engine:forge-editions'], 'tsx scripts/buildForgeEditionMap.ts');
+  assert.equal(pkg.scripts['refresh-gauntlet'], 'tsx scripts/refreshMetaSnapshot.ts --gauntlet-only');
+});
+
+test('one-shot setup pins every download and ships the engine bridge', () => {
+  const cmd = readFileSync(resolve(root, 'Setup and Play.cmd'), 'utf8');
+  assert.match(cmd, /Setup-EnduringTenacity\.ps1/);
+  assert.match(cmd, /\r\n/, 'Setup and Play.cmd must use CRLF line endings');
+  const ps = readFileSync(resolve(root, 'scripts/Setup-EnduringTenacity.ps1'), 'utf8');
+  const shas = ps.match(/\b[0-9a-f]{64}\b/g) ?? [];
+  assert.ok(shas.length >= 4, 'Every runtime download needs a pinned SHA-256');
+  assert.match(ps, /forge-bridge\.jar/);
+  assert.ok(readdirSync(resolve(root, 'bridges/forge-bridge/dist')).includes('forge-bridge.jar'));
 });
 
 test('payload gate rejects non-hashed debug assets', () => {

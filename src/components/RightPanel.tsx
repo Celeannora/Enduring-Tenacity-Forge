@@ -11,12 +11,13 @@ import { DeckExportPanel } from "./DeckExportPanel";
 import { ConsistencyPanel } from "./ConsistencyPanel";
 import { MatchTrackerPanel } from "./MatchTrackerPanel";
 import { GeneratorPanel } from "./GeneratorPanel";
+import { ForgeSimPanel } from "./ForgeSimPanel";
 import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
 
 // Leaf panels. Each maps 1:1 to a mounted panel component.
 type LeafTab =
   | "generate" | "curve" | "mana" | "consistency" | "archetype" | "validate" | "gameplan"
-  | "bo3" | "sideboard" | "matches" | "export";
+  | "forge" | "bo3" | "sideboard" | "matches" | "export";
 
 // Top-level groups shown in the primary tab strip.
 type Group = "generate" | "analysis" | "playtest" | "export";
@@ -38,6 +39,7 @@ const ANALYSIS_SUBS: { id: LeafTab; label: string }[] = [
 ];
 
 const PLAYTEST_SUBS: { id: LeafTab; label: string }[] = [
+  { id: "forge",     label: "Simulate" },
   { id: "bo3",       label: "Bo3" },
   { id: "sideboard", label: "Sideboard" },
   { id: "matches",   label: "Matches" },
@@ -51,7 +53,7 @@ export function RightPanel({ activeDeckId }: Props) {
   const [group, setGroup] = useState<Group>("generate");
   // Remember the last sub-tab per group so switching top tabs is not jarring.
   const [analysisSub, setAnalysisSub] = useState<LeafTab>("curve");
-  const [playtestSub, setPlaytestSub] = useState<LeafTab>("bo3");
+  const [playtestSub, setPlaytestSub] = useState<LeafTab>("forge");
 
   const mainEntries = useMainboardEntries();
   const sideEntries = useSideboardEntries();
@@ -144,6 +146,7 @@ export function RightPanel({ activeDeckId }: Props) {
         <PersistentTabPanel tab="archetype" activeTab={activeLeaf}><ArchetypePanel /></PersistentTabPanel>
         <PersistentTabPanel tab="validate" activeTab={activeLeaf}><ValidationPanel /></PersistentTabPanel>
         <PersistentTabPanel tab="gameplan" activeTab={activeLeaf}><GamePlanSummary /></PersistentTabPanel>
+        <PersistentTabPanel tab="forge" activeTab={activeLeaf}><ForgeSimPanel /></PersistentTabPanel>
         <PersistentTabPanel tab="bo3" activeTab={activeLeaf}><Bo3Panel deckId={activeDeckId} /></PersistentTabPanel>
         <PersistentTabPanel tab="sideboard" activeTab={activeLeaf}><SideboardPlanPanel mainboard={mainCards} sideboard={sideCards} /></PersistentTabPanel>
         <PersistentTabPanel tab="matches" activeTab={activeLeaf}><MatchTrackerPanel /></PersistentTabPanel>
