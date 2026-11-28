@@ -73,6 +73,25 @@ describe("recommendLandCount", () => {
     }
   });
 
+  it("follows Karsten's 2022 regression: 19.59 + 1.90 × avg MV − 0.28 × cheap draw/ramp", () => {
+    // 36 nonlands at MV 3, no cheap draw/ramp → 19.59 + 5.70 = 25.29 → 25
+    expect(recommendLandCount(buildDeck(3)).recommended).toBe(25);
+    // Aggro curve, MV 2 → 23.39 → 23
+    expect(recommendLandCount(buildDeck(2)).recommended).toBe(23);
+  });
+
+  it("counts cheap card draw and mana dorks as partial lands", () => {
+    const deck: DeckEntry[] = [
+      { card: makeCard({ cmc: 2, typeLine: "Creature" }), quantity: 28, board: "main" },
+      // 8 one-mana cantrips: avg MV = (56 + 8) / 36 = 1.78 → 19.59 + 3.38 − 2.24 = 20.73 → 21
+      { card: makeCard({ cmc: 1, typeLine: "Instant", oracleText: "Scry 1, then draw a card." }), quantity: 8, board: "main" },
+    ];
+    const r = recommendLandCount(deck);
+    expect(r.recommended).toBe(21);
+    const noCheap = recommendLandCount([{ ...deck[0] }, { ...deck[1], card: makeCard({ cmc: 1, typeLine: "Instant", oracleText: "Target creature gets +2/+2." }) }]);
+    expect(noCheap.recommended).toBe(23);
+  });
+
   it("returns default for empty deck", () => {
     const result = recommendLandCount([]);
     expect(result.recommended).toBe(24);

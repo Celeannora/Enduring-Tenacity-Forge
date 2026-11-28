@@ -1,78 +1,134 @@
-import { useState } from "react";
-import { generateSideboardPlan } from "../lib/sideboardPlan";
-import type { SideboardPlan } from "../lib/sideboardPlan";
+import { useEffect, useMemo, useState } from "react";
+import gauntletJson from "../data/meta/standard-gauntlet.json";
+import type { GauntletArchetype, GauntletSnapshot } from "../lib/engine/gauntlet";
+import { lookupCards } from "../lib/cardLookup";
+import { detectArchetype } from "../lib/archetype";
+import type { DeckEntry } from "../lib/legality";
 import type { CardRecord } from "../lib/types";
+import { useCustomOpponents } from "../lib/customOpponents";
+import {
+  buildSideboardPlan,
+  OPPONENT_MACROS,
+  profileForMacro,
+  profileFromList,
+  type OpponentProfile,
+  type SideboardPlan,
+} from "../lib/sideboardPlan";
 
-const ARCHETYPES = ["Aggro", "Control", "Midrange", "Combo", "Ramp"];
+const GAUNTLET = (gauntletJson as GauntletSnapshot).archetypes;
 
 interface Props {
-  mainboard: CardRecord[];
-  sideboard: CardRecord[];
+  mainboard: DeckEntry[];
+  sideboard: DeckEntry[];
+}
+
+/** Turn a named list into DeckEntries through the local card database. */
+async function resolveList(a: GauntletArchetype): Promise<DeckEntry[]> {
+  const names = [...new Set(a.main.map((c) => c.name))];
+  const found = await lookupCards(names);
+  const byName = new Map<string, CardRecord>();
+  for (const c of found) {
+    byName.set(c.name, c);
+    const front = c.name.split(" // ")[0];
+    if (!byName.has(front)) byName.set(front, c);
+  }
+  return a.main.flatMap((c) => {
+    const card = byName.get(c.name);
+    return card ? [{ card, quantity: c.qty, board: "main" as const }] : [];
+  });
 }
 
 export function SideboardPlanPanel({ mainboard, sideboard }: Props) {
-  const [archetype, setArchetype] = useState(ARCHETYPES[0]);
-  const [plan, setPlan] = useState<SideboardPlan | null>(null);
+  const custom = useCustomOpponents((s) => s.opponents);
+  const lists = useMemo(() => [...GAUNTLET, ...custom], [custom]);
+  const [choice, setChoice] = useState<string>(GAUNTLET[0] ? `list:${GAUNTLET[0].id}` : "macro:Aggro");
+  const [profile, setProfile] = useState<OpponentProfile | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const generate = () => {
-    setPlan(generateSideboardPlan(archetype, mainboard, sideboard));
-  };
+  useEffect(() => {
+    let alive = true;
+    const [kind, id] = choice.split(/:(.*)/s);
+    if (kind === "macro") { setProfile(profileForMacro(id, `a typical ${id} deck`)); return; }
+    const a = lists.find((l) => l.id === id);
+    if (!a) { setProfile(null); return; }
+    setBusy(true);
+    void resolveList(a).then((entries) => {
+      if (!alive) return;
+      const counted = entries.reduce((s, e) => s + e.quantity, 0);
+      const total = a.main.reduce((s, c) => s + c.qty, 0);
+      // If most of the list isn't in the local database, measured numbers would be wrong.
+      if (counted < total * 0.8) {
+        const macro = detectArchetype(entries).macro;
+        setProfile(profileForMacro(macro === "Unknown" ? "Midrange" : macro, a.name));
+      } else {
+        const macro = detectArchetype(entries).macro;
+        setProfile(profileFromList(a.name, macro === "Unknown" ? "Midrange" : macro, entries));
+      }
+    }).finally(() => { if (alive) setBusy(false); });
+    return () => { alive = false; };
+  }, [choice, lists]);
+
+  const plan: SideboardPlan | null = useMemo(
+    () => (profile ? buildSideboardPlan(profile, mainboard, sideboard) : null),
+    [profile, mainboard, sideboard],
+  );
 
   return (
-    <div className="rounded-xl border border-line bg-abyss p-5 text-ink space-y-4">
-      <h2 className="text-lg font-semibold">Sideboard Plan</h2>
-
-      <div className="flex gap-2 flex-wrap">
-        {ARCHETYPES.map((a) => (
-          <button key={a} onClick={() => setArchetype(a)}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-              archetype === a ? "bg-gold text-on-accent" : "bg-surface-2 text-ink hover:bg-surface-3"
-            }`}>{a}</button>
-        ))}
+    <section className="space-y-4 rounded-xl border border-line bg-surface-1/40 p-4 text-ink" aria-labelledby="sb-guide-h">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3 id="sb-guide-h" className="text-sm font-semibold">Sideboard guide</h3>
+          <p className="text-xs text-ink-subtle">What to bring in and take out, based on what the opponent's list actually plays.</p>
+        </div>
+        <label className="flex flex-col gap-1 text-xs text-ink-muted">
+          Opponent
+          <select className="field min-w-[14rem]" value={choice} onChange={(e) => setChoice(e.target.value)} data-testid="sb-opponent">
+            <optgroup label="Meta decks">
+              {GAUNTLET.map((a) => <option key={a.id} value={`list:${a.id}`}>{a.name}</option>)}
+            </optgroup>
+            {custom.length > 0 && (
+              <optgroup label="Your opponents">
+                {custom.map((a) => <option key={a.id} value={`list:${a.id}`}>{a.name}</option>)}
+              </optgroup>
+            )}
+            <optgroup label="Any deck of this style">
+              {OPPONENT_MACROS.map((m) => <option key={m} value={`macro:${m}`}>Typical {m}</option>)}
+            </optgroup>
+          </select>
+        </label>
       </div>
 
-      <button onClick={generate}
-        className="rounded-lg bg-gold text-on-accent px-4 py-2 text-sm font-medium hover:bg-gold-light">
-        Generate Plan
-      </button>
-
-      {plan && (
-        <div className="space-y-4">
-          <div>
-            <p className="text-xs font-semibold text-flame-light uppercase tracking-wide mb-2">Bring In</p>
-            {plan.bringIn.length === 0
-              ? <p className="text-xs text-ink-subtle">No specific cards identified.</p>
-              : plan.bringIn.map((c) => (
-                <div key={c.oracleId} className="flex items-start gap-2 py-1">
-                  <span className="text-sm font-medium w-4 shrink-0">{c.quantity}</span>
-                  <div>
-                    <p className="text-sm">{c.name}</p>
-                    <p className="text-xs text-ink-subtle">{c.rationale}</p>
-                  </div>
-                </div>
-              ))
-            }
-          </div>
-
-          <div>
-            <p className="text-xs font-semibold text-danger-ink uppercase tracking-wide mb-2">Take Out</p>
-            {plan.takeOut.length === 0
-              ? <p className="text-xs text-ink-subtle">No specific cards identified.</p>
-              : plan.takeOut.map((c) => (
-                <div key={c.oracleId} className="flex items-start gap-2 py-1">
-                  <span className="text-sm font-medium w-4 shrink-0">{c.quantity}</span>
-                  <div>
-                    <p className="text-sm">{c.name}</p>
-                    <p className="text-xs text-ink-subtle">{c.rationale}</p>
-                  </div>
-                </div>
-              ))
-            }
-          </div>
-
-          {plan.notes && <p className="text-xs text-ink-subtle italic">{plan.notes}</p>}
-        </div>
+      {busy && <p className="text-xs text-ink-subtle" role="status">Reading their list…</p>}
+      {plan && !busy && (
+        <>
+          <p className="text-xs text-ink-muted">{plan.notes}</p>
+          {(plan.bringIn.length > 0 || plan.takeOut.length > 0) && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <PlanList title="Bring in" tone="text-flame-light" cards={plan.bringIn} />
+              <PlanList title="Take out" tone="text-danger-ink" cards={plan.takeOut} />
+            </div>
+          )}
+        </>
       )}
+    </section>
+  );
+}
+
+function PlanList({ title, tone, cards }: { title: string; tone: string; cards: SideboardPlan["bringIn"] }) {
+  return (
+    <div>
+      <p className={`mb-2 text-xs font-semibold uppercase tracking-wide ${tone}`}>{title}</p>
+      <ul className="space-y-1.5">
+        {cards.map((c) => (
+          <li key={c.oracleId} className="flex items-start gap-2">
+            <span className="w-5 shrink-0 text-sm font-medium tabular-nums">{c.quantity}</span>
+            <div>
+              <p className="text-sm">{c.name}</p>
+              <p className="text-xs text-ink-subtle">{c.rationale}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

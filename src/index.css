@@ -66,6 +66,9 @@
 [hidden] { display: none !important; }
 
 html { -webkit-font-smoothing: antialiased; scroll-behavior: smooth; }
+/* Large monitors: scale the rem-based UI up so text stays readable at 100% zoom. */
+@media (min-width: 1920px) { html { font-size: 17px; } }
+@media (min-width: 2400px) { html { font-size: 18px; } }
 
 body {
   min-height: 100dvh;

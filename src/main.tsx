@@ -5,6 +5,12 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { registerServiceWorker } from "./pwa";
 import { requestPersistentStorage } from "./lib/persistence";
+import { appLog, captureGlobalErrors } from "./lib/appLog";
+import { startServerHeartbeat } from "./lib/serverLifecycle";
+
+captureGlobalErrors();
+appLog.info("app", "App opened.");
+startServerHeartbeat();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -29,6 +29,21 @@ request bodies to 256 KiB and runs one job at a time (queue of 8).
 `etf.bridge.Extract <archive.tar.bz2> <dest>` unpacks the Forge release using
 the bundled commons-compress, so setup needs no `tar` or 7-Zip.
 
+## Match reviews
+
+Each matchup job records a turn-by-turn review of the first `reviewGames`
+games (default 10, at most 20). A `GameLog` observer copies Forge's own log
+entries (land drops, spells cast, combat, damage, life changes, cards moving
+zones) and takes a snapshot of both boards at the start of every turn. Player
+names become `You` and `Opponent`, phase and mana noise is skipped, and each
+game is capped at 600 events. Your side's snapshot also lists the cards in your
+hand (`handCards`, up to 30), which the app's deck feedback uses; the
+opponent's hand is never sent. The app shows these under Test, then "Review
+games". See `docs/engine-protocol.md` for the schema.
+
+The bridge exits on its own when the process that started it (the launcher)
+goes away, so closing the launcher also stops Java.
+
 ## Building
 
 ```

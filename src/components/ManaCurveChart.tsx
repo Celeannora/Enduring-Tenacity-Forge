@@ -74,7 +74,7 @@ export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile
         </span>
       </div>
 
-      <div className="flex items-end gap-1 h-28">
+      <div className="flex items-end gap-1">
         {curve.map((slot) => {
           const ideal = idealCurve[slot.mv] ?? 0;
           const idealHeight = Math.round(ideal * totalNonlands);

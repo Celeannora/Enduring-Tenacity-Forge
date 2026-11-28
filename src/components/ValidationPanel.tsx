@@ -1,4 +1,5 @@
 import { useDeckStore } from "../store/deckStore";
+import { getFormatRules } from "../lib/formats";
 
 /**
  * Full violation list rendered in the right panel's Validate tab.
@@ -6,6 +7,9 @@ import { useDeckStore } from "../store/deckStore";
  */
 export function ValidationPanel() {
   const { legal, mainCount, sideCount, violations } = useDeckStore(s => s.validation);
+  const rules = getFormatRules(useDeckStore(s => s.format));
+  const minMain = rules.minMainboardSize;
+  const sideMax = rules.sideboardSize ?? 0;
 
   return (
     <div className="space-y-3 text-sm">
@@ -13,23 +17,23 @@ export function ValidationPanel() {
       <div className="flex items-center gap-4 text-ink-muted">
         <span>
           Mainboard{" "}
-          <strong className={mainCount < 60 ? "text-danger-ink" : mainCount > 60 ? "text-ember-ink" : "text-flame-light"}>
+          <strong className={mainCount < minMain ? "text-danger-ink" : mainCount > rules.maxMainboardSize ? "text-ember-ink" : "text-flame-light"}>
             {mainCount}
           </strong>
-          {" "}/ 60
+          {" "}/ {minMain}
         </span>
         <span>
           Sideboard{" "}
           <strong
             className={
-              sideCount === 0 || sideCount === 15
+              sideCount <= sideMax
                 ? "text-flame-light"
                 : "text-danger-ink"
             }
           >
             {sideCount}
           </strong>
-          {" "}/ 15
+          {" "}/ {sideMax}
         </span>
       </div>
 

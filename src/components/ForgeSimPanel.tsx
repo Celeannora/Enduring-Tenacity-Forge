@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import gauntletJson from "../data/meta/standard-gauntlet.json";
+import { lookupCards } from "../lib/cardLookup";
 import { db } from "../lib/db";
-import type { CardRecord } from "../lib/types";
 import {
   DEFAULT_ENGINE_SETTINGS,
   SidecarEngine,
@@ -14,30 +14,26 @@ import {
   type EngineCapabilities,
   type EngineSession,
   type EngineSupport,
-  type GauntletProgress,
+  type GauntletArchetype,
   type GauntletSnapshot,
   type MatchupOutcome,
 } from "../lib/engine";
 import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
-import { IconAlert, IconCheck, IconChevron } from "./ui/icons";
+import { IconAlert, IconCheck, IconChevron, IconClose, IconPlus } from "./ui/icons";
+import { appLog } from "../lib/appLog";
+import { MatchReview } from "./MatchReview";
+import { DeckTuner } from "./DeckTuner";
+import { AddOpponentDialog, OpponentDeckDialog } from "./OpponentDecks";
+import { useCustomOpponents, isCustomOpponent } from "../lib/customOpponents";
+import { deckSignature, useTestStore, type Scope, type RunSummary } from "../store/testStore";
 
 const GAUNTLET = gauntletJson as GauntletSnapshot;
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
 const GAMES_CHOICES = [4, 10, 20, 50, 100];
 
-/** Card lookup for gauntlet lists: exact names, then "Front // Back" for front-face names. */
-async function lookupCards(names: string[]): Promise<CardRecord[]> {
-  const exact = await db.cards.where("name").anyOf(names).toArray();
-  const have = new Set(exact.map((c) => c.name));
-  const missing = names.filter((n) => !have.has(n));
-  const faces = await Promise.all(missing.map((n) => db.cards.where("name").startsWith(`${n} // `).limit(4).toArray()));
-  return [...exact, ...faces.flat()].filter((c) => c.lang === "en" || !c.lang);
-}
-
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? "n/a" : `${(n * 100).toFixed(0)}%`);
 const range = (ci: [number, number] | null) => (ci ? `${pct(ci[0])} to ${pct(ci[1])}` : "");
 
-type Scope = "quick" | "top5" | "full" | "custom";
 const BY_SHARE = [...GAUNTLET.archetypes].sort((a, b) => b.metaShare - a.metaShare);
 const SCOPES: { id: Scope; label: string; blurb: string; opponents: number; games: number }[] = [
   { id: "quick", label: "Quick check", blurb: "Top 3 decks, 4 games each. An early signal, not a ranking.", opponents: 3, games: 4 },
@@ -61,10 +57,6 @@ const VERDICT_CLASS: Record<Verdict, string> = {
   close: "border-line-strong bg-surface-2 text-ink-muted",
   none: "border-danger/50 bg-danger/10 text-danger-ink",
 };
-
-function deckSignature(entries: { quantity: number; card: { oracleId: string } }[]): string {
-  return entries.map((e) => `${e.card.oracleId}:${e.quantity}`).sort().join("|");
-}
 
 /** Forest-plot style range bar: dashed 50% line, whiskers = 95% range, dot = observed rate. */
 function RangeBar({ rate, ci, verdict }: { rate: number | null; ci: [number, number] | null; verdict: Verdict }) {
@@ -91,17 +83,47 @@ export function ForgeSimPanel() {
   const deckName = useDeckStore((s) => s.deckName);
 
   const [engineState, setEngineState] = useState<EngineState>({ kind: "offline", message: "Looking for the local Forge engine..." });
-  const [scope, setScope] = useState<Scope>("quick");
-  const [selected, setSelected] = useState<string[]>(() => defaultOpponents(GAUNTLET.archetypes, 3));
-  const [games, setGames] = useState(4);
-  const [tested, setTested] = useState<{ signature: string; at: Date; scope: string; games: number; opponents: number } | null>(null);
-  const [aiProfile, setAiProfile] = useState("Default");
+  const scope = useTestStore((s) => s.scope), setScope = useTestStore((s) => s.setScope);
+  const selected = useTestStore((s) => s.selected), setSelected = useTestStore((s) => s.setSelected);
+  const games = useTestStore((s) => s.games), setGames = useTestStore((s) => s.setGames);
+  const tested = useTestStore((s) => s.tested), setTested = useTestStore((s) => s.setTested);
+  const aiProfile = useTestStore((s) => s.aiProfile), setAiProfile = useTestStore((s) => s.setAiProfile);
+  const running = useTestStore((s) => s.running), setRunning = useTestStore((s) => s.setRunning);
+  const progress = useTestStore((s) => s.progress), setProgress = useTestStore((s) => s.setProgress);
+  const results = useTestStore((s) => s.results), setResults = useTestStore((s) => s.setResults);
+  const error = useTestStore((s) => s.error), setError = useTestStore((s) => s.setError);
+  const abortCtrl = useTestStore((s) => s.abort), setAbort = useTestStore((s) => s.setAbort);
+  const recordRun = useTestStore((s) => s.recordRun);
+  const history = useTestStore((s) => s.history);
+  const activeDeckId = useDeckStore((s) => s.activeDeckId);
+  const customOpponents = useCustomOpponents((s) => s.opponents);
+  const removeCustom = useCustomOpponents((s) => s.remove);
+  const allOpponents = useMemo(() => [...GAUNTLET.archetypes, ...customOpponents], [customOpponents]);
   const [support, setSupport] = useState<EngineSupport[] | null>(null);
-  const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState<GauntletProgress | null>(null);
-  const [results, setResults] = useState<MatchupOutcome[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [viewing, setViewing] = useState<GauntletArchetype | null>(null);
+  const [adding, setAdding] = useState(false);
+  // First visit: the Quick check preset.
+  useEffect(() => {
+    if (useTestStore.getState().selected.length === 0 && !useTestStore.getState().tested) setSelected(defaultOpponents(GAUNTLET.archetypes, 3));
+  }, [setSelected]);
+  // Forget custom opponents that were deleted.
+  useEffect(() => {
+    setSelected((s) => s.filter((id) => allOpponents.some((a) => a.id === id)));
+  }, [allOpponents, setSelected]);
+  const [reviewing, setReviewing] = useState<MatchupOutcome | null>(null);
+
+  // Log engine status changes once each (the poll repeats the same state every few seconds).
+  const lastEngineKind = useRef<string | null>(null);
+  useEffect(() => {
+    const key = engineState.kind === "ready" ? `ready:${engineState.caps.engineVersion}` : `${engineState.kind}:${engineState.message}`;
+    if (lastEngineKind.current === key) return;
+    const first = lastEngineKind.current === null;
+    lastEngineKind.current = key;
+    if (engineState.kind === "ready") appLog.success("engine", `Forge ${engineState.caps.engineVersion} is ready.`, `${engineState.caps.aiProfiles.length} AI profiles`);
+    else if (engineState.kind === "loading") appLog.info("engine", engineState.message);
+    else if (engineState.kind === "failed") appLog.error("engine", "Forge failed to start.", engineState.message);
+    else if (!first) appLog.warn("engine", "Lost contact with the Forge engine.", engineState.message);
+  }, [engineState]);
 
   // Poll the bundled bridge until it is ready; keep polling slowly while offline.
   useEffect(() => {
@@ -165,11 +187,16 @@ export function ForgeSimPanel() {
     setError(null);
     setResults([]);
     setRunning(true);
-    setTested({ signature: deckSignature(mainEntries), at: new Date(), scope: SCOPES.find((x) => x.id === scope)?.label ?? "Custom", games, opponents: selected.length });
+    const signature = deckSignature(mainEntries);
+    const deckId = activeDeckId;
+    const scopeLabel = SCOPES.find((x) => x.id === scope)?.label ?? "Custom";
+    setTested({ signature, at: new Date(), scope: scopeLabel, games, opponents: selected.length, deckId });
     const ctrl = new AbortController();
-    abortRef.current = ctrl;
+    setAbort(ctrl);
+    const startedAt = performance.now();
+    appLog.info("test", `Testing "${deckName || "Untitled deck"}" against ${selected.length} deck${selected.length === 1 ? "" : "s"}, ${games} games each.`, `AI profile: ${aiProfile}`);
     try {
-      const chosen = GAUNTLET.archetypes.filter((a) => selected.includes(a.id));
+      const chosen = allOpponents.filter((a) => selected.includes(a.id));
       const decks = await resolveGauntletDecks(chosen, lookupCards);
       await runGauntlet(engine, myDeck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
         games,
@@ -177,14 +204,31 @@ export function ForgeSimPanel() {
         aiProfile,
         signal: ctrl.signal,
         onProgress: setProgress,
-        onMatchup: (o) => setResults((r) => [...r, o]),
+        onMatchup: (o) => {
+          setResults((r) => [...r, o]);
+          const lvl = o.run.timeouts > 0 ? "warn" : "info";
+          appLog[lvl]("test", `vs ${o.name}: ${o.run.wins} won, ${o.run.losses} lost${o.run.draws ? `, ${o.run.draws} drawn` : ""}.`,
+            [o.run.timeouts ? `${o.run.timeouts} game${o.run.timeouts === 1 ? "" : "s"} timed out` : "", `${(o.run.durationMs / 1000).toFixed(0)}s`].filter(Boolean).join("; "));
+        },
       });
+      if (!ctrl.signal.aborted) appLog.success("test", `Test finished in ${Math.max(1, Math.round((performance.now() - startedAt) / 60000))} min.`);
     } catch (e) {
-      if ((e as Error).name !== "AbortError") setError((e as Error).message);
+      if ((e as Error).name !== "AbortError") { setError((e as Error).message); appLog.error("test", "The test run stopped with an error.", e); }
+      else appLog.info("test", "Test stopped.");
     } finally {
       setRunning(false);
       setProgress(null);
-      abortRef.current = null;
+      setAbort(null);
+      const done = useTestStore.getState().results;
+      if (done.length > 0) {
+        const sum = summarizeGauntlet(done);
+        recordRun(deckId, {
+          at: Date.now(), signature, scope: scopeLabel,
+          wins: done.reduce((n, o) => n + o.run.wins, 0), losses: done.reduce((n, o) => n + o.run.losses, 0),
+          weightedWinRate: sum.weightedWinRate,
+          matchups: done.map((o) => ({ id: o.archetypeId, name: o.name, wins: o.run.wins, losses: o.run.losses })),
+        });
+      }
     }
   };
 
@@ -194,9 +238,11 @@ export function ForgeSimPanel() {
   const secPerGame = measured.games > 0 ? measured.ms / measured.games / 1000 : 25;
   const minutesFor = (n: number) => Math.max(1, Math.round((n * secPerGame) / 60));
   const estimateMin = minutesFor(selected.length * games);
+  const [showOpponents, setShowOpponents] = useState(false);
   const toggle = (id: string) => { setScope("custom"); setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])); };
   const chooseScope = (id: Scope) => {
     setScope(id);
+    setShowOpponents(id === "custom");
     const preset = SCOPES.find((x) => x.id === id)!;
     if (id === "custom") return;
     setSelected(BY_SHARE.slice(0, preset.opponents).map((a) => a.id));
@@ -213,6 +259,29 @@ export function ForgeSimPanel() {
   const allClose = verdicts.length > 0 && verdicts.every(({ v }) => v === "close" || v === "none");
   const weakest = verdicts.filter(({ v }) => v !== "none").sort((a, b) => (a.o.run.winRate ?? 1) - (b.o.run.winRate ?? 1))[0];
   const ready = engineState.kind === "ready";
+  const hasGameDetails = results.some((o) => o.run.gameRecords?.some((g) => g.review));
+  // This deck's last two runs, when the latest is the one on screen.
+  const runs = tested ? history[tested.deckId] ?? [] : [];
+  const latest = runs.at(-1) && tested && runs.at(-1)!.signature === tested.signature ? runs.at(-1)! : null;
+  const previous = latest && runs.length >= 2 ? runs.at(-2)! : null;
+  // The changes behind the latest run can be undone while the deck is still that version.
+  const canUndo = !!latest?.changeSet?.length && !running && latest.signature === deckSignature(mainEntries);
+  const undoLatest = async () => {
+    if (!latest?.changeSet) return;
+    for (const c of latest.changeSet) {
+      const st = useDeckStore.getState();
+      const e = st.entries.find((x) => x.board === "main" && x.card.oracleId === c.oracleId);
+      const target = (e?.quantity ?? 0) - c.delta;
+      if (target <= 0) { if (e) st.setQuantity(c.oracleId, "main", 0); continue; }
+      if (!e) {
+        const card = await db.cards.where("oracleId").equals(c.oracleId).first();
+        if (!card) continue;
+        st.addCard(card, "main");
+      }
+      useDeckStore.getState().setQuantity(c.oracleId, "main", target);
+    }
+    appLog.info("deck", "Went back to the previous version of the deck.", latest.changes?.join(", "));
+  };
 
   return (
     <div className="space-y-5 text-ink">
@@ -259,28 +328,50 @@ export function ForgeSimPanel() {
               })}
             </div>
 
-            {scope === "custom" && (
-              <div className="space-y-3 rounded-lg border border-line bg-abyss-2/60 p-3 text-sm">
-                <div className="flex flex-wrap items-center gap-4">
+            {scope !== "custom" && !showOpponents ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-1/40 px-3 py-2 text-sm">
+                <p className="min-w-0 text-ink-muted" data-testid="opponent-summary">
+                  <span className="text-ink">{selected.length} opponent{selected.length === 1 ? "" : "s"}:</span>{" "}
+                  {allOpponents.filter((a) => selected.includes(a.id)).map((a) => a.name).join(", ") || "none"}
+                </p>
+                <button type="button" className="btn-secondary shrink-0" disabled={running} onClick={() => setShowOpponents(true)}>Change opponents</button>
+              </div>
+            ) : (
+            <fieldset className="space-y-2 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <legend className="text-xs text-ink-subtle">Opponents ({selected.length} chosen). Check or uncheck decks to make your own selection.</legend>
+                {scope === "custom" && (
                   <label className="flex items-center gap-2">Games per matchup
                     <select className="field w-auto" value={games} disabled={running} onChange={(e) => setGames(Number(e.target.value))}>
                       {GAMES_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
                     </select>
                   </label>
-                </div>
-                <fieldset>
-                  <legend className="mb-2 text-xs text-ink-subtle">Opponents</legend>
-                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-3">
-                    {GAUNTLET.archetypes.map((a) => (
-                      <label key={a.id} className="flex min-h-[32px] items-center gap-2 rounded-md px-2 hover:bg-surface-2">
-                        <input type="checkbox" className="h-4 w-4 accent-gold" checked={selected.includes(a.id)} disabled={running} onChange={() => toggle(a.id)} />
-                        <span className="truncate">{a.name}</span>
-                        <span className="ml-auto tabular-nums text-xs text-ink-subtle">{pct(a.metaShare)}</span>
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
+                )}
               </div>
+              <ul className="grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3" aria-label="Opponent decks">
+                {allOpponents.map((a) => {
+                  const custom = isCustomOpponent(a);
+                  return (
+                    <li key={a.id} className="flex min-h-[36px] items-center gap-1 rounded-md pl-2 hover:bg-surface-2">
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                        <input type="checkbox" className="h-4 w-4 shrink-0 accent-gold" checked={selected.includes(a.id)} disabled={running} onChange={() => toggle(a.id)} />
+                        <span className="truncate" title={a.name}>{a.name}</span>
+                        <span className={`ml-auto shrink-0 text-xs tabular-nums ${custom ? "text-ember-ink" : "text-ink-subtle"}`}>{custom ? "Custom" : pct(a.metaShare)}</span>
+                      </label>
+                      <button type="button" className="btn-ghost h-8 shrink-0 px-2 text-xs" onClick={() => setViewing(a)} aria-label={`Decklist for ${a.name}`}>List</button>
+                      {custom && (
+                        <button type="button" className="btn-ghost h-8 w-8 shrink-0 px-0 text-ink-subtle" disabled={running} aria-label={`Remove ${a.name}`} title="Remove this opponent deck"
+                          onClick={() => { removeCustom(a.id); appLog.info("test", `Removed opponent deck "${a.name}".`); }}><IconClose size={14} /></button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              <button type="button" className="btn-secondary" disabled={running} onClick={() => setAdding(true)}><IconPlus size={14} /> Add an opponent deck</button>
+              {selected.some((id) => id.startsWith("custom-")) && (
+                <p className="text-xs text-ink-subtle">Your own opponent decks are tested like any other but are left out of the meta-weighted win rate.</p>
+              )}
+            </fieldset>
             )}
 
             <details className="group text-sm">
@@ -314,7 +405,7 @@ export function ForgeSimPanel() {
                 Run {selected.length} matchup{selected.length === 1 ? "" : "s"}
               </button>
               {running && (
-                <button type="button" className="btn-secondary min-h-[44px]" onClick={() => abortRef.current?.abort()}>
+                <button type="button" className="btn-secondary min-h-[44px]" onClick={() => abortCtrl?.abort()}>
                   Cancel
                 </button>
               )}
@@ -330,7 +421,7 @@ export function ForgeSimPanel() {
                 </div>
                 <p className="text-xs text-ink-muted">
                   {doneGames} of {totalGames} games
-                  {progress && <> · now playing {GAUNTLET.archetypes.find((a) => a.id === progress.archetypeId)?.name} (matchup {progress.matchupIndex + 1} of {progress.matchupCount})</>}
+                  {progress && <> · now playing {allOpponents.find((a) => a.id === progress.archetypeId)?.name} (matchup {progress.matchupIndex + 1} of {progress.matchupCount})</>}
                   {" "}· about {remainingMin} min left
                 </p>
               </div>
@@ -357,7 +448,12 @@ export function ForgeSimPanel() {
                 {verdicts.map(({ o, v }) => (
                   <li key={o.archetypeId} className={`flex min-h-[44px] items-center justify-between gap-3 rounded-lg border px-3 py-2 ${VERDICT_CLASS[v]}`}>
                     <span className="text-sm"><strong className="font-semibold">{VERDICT_TEXT[v]}</strong> vs {o.name}</span>
-                    <span className="shrink-0 text-xs tabular-nums opacity-90">{o.run.wins}-{o.run.losses}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="text-xs tabular-nums opacity-90">{o.run.wins}-{o.run.losses}</span>
+                      {(o.run.gameRecords?.length ?? 0) > 0 && (
+                        <button type="button" className="rounded-md border border-current/30 px-2 py-1 text-xs font-medium hover:bg-surface-1/40" onClick={() => setReviewing(o)} aria-label={`Review games vs ${o.name}`}>Review</button>
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -372,12 +468,12 @@ export function ForgeSimPanel() {
                 <table className="w-full min-w-[560px] text-left text-sm">
                   <caption className="mb-2 text-left text-xs text-ink-subtle">The dashed line marks a 50% win rate. Bars show the 95% range.</caption>
                   <thead className="whitespace-nowrap text-xs uppercase tracking-wide text-ink-subtle">
-                    <tr><th className="py-2 font-medium">Opponent</th><th className="font-medium">Record</th><th className="font-medium">Win rate</th><th className="w-[34%] font-medium">95% range</th><th className="font-medium">Evidence</th></tr>
+                    <tr><th className="py-2 font-medium">Opponent</th><th className="font-medium">Record</th><th className="font-medium">Win rate</th><th className="w-[34%] font-medium">95% range</th><th className="font-medium">Evidence</th><th className="font-medium"><span className="sr-only">Games</span></th></tr>
                   </thead>
                   <tbody>
                     {verdicts.map(({ o, v }) => (
                       <tr key={o.archetypeId} className="border-t border-line align-middle">
-                        <td className="py-2 pr-2">{o.name}<span className="ml-1 text-xs text-ink-subtle">{pct(o.metaShare)}</span></td>
+                        <td className="py-2 pr-2">{o.name}<span className="ml-1 text-xs text-ink-subtle">{o.archetypeId.startsWith("custom-") ? "custom" : pct(o.metaShare)}</span></td>
                         <td className="tabular-nums">{o.run.wins}-{o.run.losses}{o.run.draws + o.run.timeouts > 0 ? `-${o.run.draws + o.run.timeouts}` : ""}</td>
                         <td className="tabular-nums">{pct(o.run.winRate)}</td>
                         <td className="pr-3"><div className="flex items-center gap-2"><RangeBar rate={o.run.winRate} ci={o.run.ci95} verdict={v} /><span className="shrink-0 text-xs tabular-nums text-ink-subtle">{range(o.run.ci95)}</span></div></td>
@@ -385,6 +481,11 @@ export function ForgeSimPanel() {
                           {o.assessment.status === "ok" ? <span className="text-flame-light">Good</span>
                             : o.assessment.status === "low_confidence" ? <span className="text-ember-ink">Low</span>
                             : <span className="text-danger-ink">Withheld</span>}
+                        </td>
+                        <td className="pl-2 text-right">
+                          {(o.run.gameRecords?.length ?? 0) > 0 && (
+                            <button type="button" className="btn-ghost whitespace-nowrap text-xs" onClick={() => setReviewing(o)}>Review games</button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -414,10 +515,50 @@ export function ForgeSimPanel() {
                   ) : <p className="mt-1 text-sm text-ink-muted">No usable matchups yet.</p>}
                 </div>
               </div>
+
+              {previous && latest && <VersionCompare previous={previous} latest={latest} onUndo={canUndo ? () => void undoLatest() : undefined} />}
+
+              {!running && hasGameDetails && <DeckTuner results={results} mainEntries={mainEntries} running={running} onRetest={() => void start()} />}
+              {!running && !hasGameDetails && (
+                <p className="panel p-3 text-sm text-ink-muted">Deck suggestions need turn-by-turn game details. Run &quot;Setup and Play&quot; again to update the engine.</p>
+              )}
             </section>
           )}
         </>
       )}
+      {reviewing && <MatchReview outcome={reviewing} onClose={() => setReviewing(null)} />}
+      {viewing && <OpponentDeckDialog deck={viewing} onClose={() => setViewing(null)} />}
+      {adding && <AddOpponentDialog onClose={() => setAdding(false)} onAdded={(a) => { setAdding(false); setScope("custom"); setSelected((s) => [...s, a.id]); }} />}
     </div>
+  );
+}
+
+/** The latest run next to the previous version of the same deck. */
+function VersionCompare({ previous, latest, onUndo }: { previous: RunSummary; latest: RunSummary; onUndo?: () => void }) {
+  const rate = (r: RunSummary) => (r.wins + r.losses > 0 ? r.wins / (r.wins + r.losses) : null);
+  const a = rate(previous), b = rate(latest);
+  const diff = a !== null && b !== null ? Math.round((b - a) * 100) : null;
+  const shared = latest.matchups.filter((m) => previous.matchups.some((p) => p.id === m.id));
+  const same = previous.signature === latest.signature;
+  return (
+    <section aria-labelledby="sim-compare" className="panel space-y-2 p-4 text-sm">
+      <h3 id="sim-compare" className="text-sm font-semibold text-parchment">Compared with the previous run</h3>
+      {latest.changes?.length ? <p className="text-ink-muted">Changes since then: {latest.changes.join(", ")}.</p>
+        : same ? <p className="text-ink-muted">Same decklist; this run adds more games.</p>
+        : <p className="text-ink-muted">The decklist changed since then.</p>}
+      <p className="text-ink">
+        Games won: {previous.wins}-{previous.losses} ({pct(a)}) then {latest.wins}-{latest.losses} ({pct(b)})
+        {diff !== null && <span className={diff > 0 ? "text-flame-light" : diff < 0 ? "text-ember-ink" : "text-ink-muted"}> · {diff > 0 ? "+" : ""}{diff} points</span>}
+      </p>
+      {shared.length > 0 && (
+        <ul className="grid grid-cols-1 gap-x-4 text-xs text-ink-muted sm:grid-cols-2 lg:grid-cols-3">
+          {shared.map((m) => { const p = previous.matchups.find((x) => x.id === m.id)!; return <li key={m.id}>vs {m.name}: {p.wins}-{p.losses} then <span className="text-ink">{m.wins}-{m.losses}</span></li>; })}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="flex-1 text-xs text-ink-subtle">With a few games per matchup, swings of 10 to 20 points are common by chance alone.</p>
+        {onUndo && <button type="button" className="btn-secondary" onClick={onUndo}>Undo these changes</button>}
+      </div>
+    </section>
   );
 }

@@ -84,7 +84,12 @@ function Start-LauncherServer {
     $name = [Guid]::NewGuid().ToString('N')
     $stdout = Join-Path $logs ($name+'.out.log'); $stderr = Join-Path $logs ($name+'.err.log')
     $args = '"'+$env.VitePath+'" "'+$env.ProjectRoot+'" --host localhost --port '+$Port+' --strictPort'
+    # The server stops itself when every app tab is closed, or when this launcher process goes away.
+    $env:ETF_AUTO_EXIT = '1'
+    $env:ETF_PARENT_PID = [string]$PID
     $p = Start-Process -FilePath $env.NodePath -ArgumentList $args -WorkingDirectory $env.ProjectRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    # Touch the handle now so ExitCode stays readable after the process exits.
+    $null = $p.Handle
     [pscustomobject]@{Process=$p;LogPath=$stderr;OutputPath=$stdout}
 }
 function Test-LauncherReady {

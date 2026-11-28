@@ -290,7 +290,9 @@ try {
     Write-Step 'Setup complete'
     if ($SetupOnly) { Write-Ok 'Setup-only mode: not starting the app.'; return }
     if (-not $onWindows) {
-        Write-Note ('Open http://localhost:' + $Port + ' once the server below is ready. Press Ctrl+C to stop.')
+        Write-Note ('Open http://localhost:' + $Port + ' once the server below is ready. Closing every app tab or pressing Ctrl+C stops it.')
+        $env:ETF_AUTO_EXIT = '1'
+        $env:ETF_PARENT_PID = [string]$PID
         & (Get-NodeExe) (Join-Path $projectRoot 'node_modules/vite/bin/vite.js') $projectRoot --host localhost --port $Port --strictPort
         return
     }

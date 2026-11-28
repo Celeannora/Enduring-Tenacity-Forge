@@ -1,25 +1,20 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { ForgeSimPanel } from "./ForgeSimPanel";
-import { Bo3Panel } from "./Bo3Panel";
+import { RealMatchesPanel } from "./RealMatchesPanel";
 import { SideboardPlanPanel } from "./SideboardPlanPanel";
-import { MatchTrackerPanel } from "./MatchTrackerPanel";
 import { Tabs, TabPanel } from "./ui/Tabs";
 import { useMainboardEntries, useSideboardEntries } from "../store/deckStore";
 
-type TestTab = "simulate" | "bo3" | "sideboard" | "matches";
+type TestTab = "simulate" | "matches";
 const TABS: { id: TestTab; label: string }[] = [
   { id: "simulate", label: "Simulate vs. the meta" },
-  { id: "bo3", label: "Best-of-3 tracker" },
-  { id: "sideboard", label: "Sideboard plan" },
-  { id: "matches", label: "Match log" },
+  { id: "matches", label: "Real matches" },
 ];
 
-export function TestView({ activeDeckId, onBack, onExport }: { activeDeckId: string; onBack: () => void; onExport: () => void }) {
+export function TestView({ onBack, onExport }: { activeDeckId?: string; onBack: () => void; onExport: () => void }) {
   const [tab, setTab] = useState<TestTab>("simulate");
   const main = useMainboardEntries();
   const side = useSideboardEntries();
-  const mainCards = useMemo(() => main.map((e) => e.card), [main]);
-  const sideCards = useMemo(() => side.map((e) => e.card), [side]);
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-2">
@@ -31,9 +26,12 @@ export function TestView({ activeDeckId, onBack, onExport }: { activeDeckId: str
       </div>
       {/* Panels stay mounted so a running simulation survives tab changes. */}
       <TabPanel idPrefix="test" id="simulate" active={tab === "simulate"}><ForgeSimPanel /></TabPanel>
-      <TabPanel idPrefix="test" id="bo3" active={tab === "bo3"}><Bo3Panel deckId={activeDeckId} /></TabPanel>
-      <TabPanel idPrefix="test" id="sideboard" active={tab === "sideboard"}><SideboardPlanPanel mainboard={mainCards} sideboard={sideCards} /></TabPanel>
-      <TabPanel idPrefix="test" id="matches" active={tab === "matches"}><MatchTrackerPanel /></TabPanel>
+      <TabPanel idPrefix="test" id="matches" active={tab === "matches"}>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <RealMatchesPanel />
+          <SideboardPlanPanel mainboard={main} sideboard={side} />
+        </div>
+      </TabPanel>
     </div>
   );
 }

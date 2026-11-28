@@ -1,19 +1,19 @@
-import { useState } from "react";
 import { DeckListPanel } from "./DeckListPanel";
 import { DeckImportPanel } from "./DeckImportPanel";
 import { DeckComparePanel } from "./DeckComparePanel";
 import { Tabs, TabPanel } from "./ui/Tabs";
 import type { DeckImportResult } from "../lib/deckParser";
 
-type DecksTab = "saved" | "import" | "compare";
+export type DecksTab = "saved" | "import" | "compare";
 const TABS: { id: DecksTab; label: string }[] = [
   { id: "saved", label: "Saved decks" },
   { id: "import", label: "Import a decklist" },
   { id: "compare", label: "Compare two decks" },
 ];
 
-export function MyDecksView({ onOpenDeck, onImported }: { onOpenDeck: () => void; onImported: (r: DeckImportResult) => void }) {
-  const [tab, setTab] = useState<DecksTab>("saved");
+export function MyDecksView({ tab, onTabChange: setTab, onOpenDeck, onImported }: {
+  tab: DecksTab; onTabChange: (t: DecksTab) => void; onOpenDeck: () => void; onImported: (r: DeckImportResult) => void;
+}) {
   return (
     <div className="mx-auto flex h-full w-full max-w-6xl flex-col gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-3">

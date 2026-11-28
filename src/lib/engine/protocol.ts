@@ -14,7 +14,12 @@ import type {
   EngineSupport,
   GameOutcome,
   GameRecord,
+  GameReview,
   MatchupRequest,
+  ReviewBoard,
+  ReviewEvent,
+  ReviewEventType,
+  ReviewSide,
   SimulationRunWire,
 } from "./types";
 
@@ -154,15 +159,81 @@ export function parseJobAccepted(v: unknown): { jobId: string } {
   return { jobId: str(o.jobId, "$.jobId", 1, 64, JOB_ID) };
 }
 
+// ── match reviews (optional, bounded) ─────────────────────────────────────────
+
+export const MAX_REVIEW_TURNS = 1000;
+export const MAX_REVIEW_EVENTS = 600;
+export const MAX_REVIEW_TEXT = 400;
+export const MAX_HAND_CARDS = 30;
+const REVIEW_EVENT_TYPES: readonly ReviewEventType[] = [
+  "game_outcome", "turn", "mulligan", "zone_change", "player_control", "damage", "life",
+  "land", "discard", "combat", "information", "stack_resolve", "stack_add", "effect_replaced", "other",
+];
+
+function parseSide(v: unknown, path: string): ReviewSide {
+  const o = obj(v, path);
+  const n = (k: string, min = 0, max = 10_000) => int(o[k], `${path}.${k}`, min, max);
+  const side: ReviewSide = { life: n("life", -1_000_000, 1_000_000), hand: n("hand"), library: n("library"), lands: n("lands"), creatures: n("creatures"), graveyard: n("graveyard") };
+  if (o.handCards !== undefined) side.handCards = arr(o.handCards, `${path}.handCards`, MAX_HAND_CARDS, (x, p) => str(x, p, 1, 200));
+  return side;
+}
+
+function parseBoard(v: unknown, path: string): ReviewBoard {
+  const o = obj(v, path);
+  const b: ReviewBoard = {};
+  if (o.you !== undefined) b.you = parseSide(o.you, `${path}.you`);
+  if (o.opponent !== undefined) b.opponent = parseSide(o.opponent, `${path}.opponent`);
+  return b;
+}
+
+function parseEvent(v: unknown, path: string): ReviewEvent {
+  const o = obj(v, path);
+  const raw = str(o.type, `${path}.type`, 1, 32);
+  const type = (REVIEW_EVENT_TYPES as readonly string[]).includes(raw) ? (raw as ReviewEventType) : "other";
+  const e: ReviewEvent = { type, text: str(o.text, `${path}.text`, 1, MAX_REVIEW_TEXT) };
+  if (o.card !== undefined) e.card = str(o.card, `${path}.card`, 1, 200);
+  return e;
+}
+
+export function parseGameReview(v: unknown, path = "$.review"): GameReview {
+  const o = obj(v, path);
+  let count = 0;
+  const events = (x: unknown, p: string) => {
+    const list = arr(x, p, MAX_REVIEW_EVENTS, parseEvent);
+    count += list.length;
+    if (count > MAX_REVIEW_EVENTS) throw new EngineProtocolError(p, `more than ${MAX_REVIEW_EVENTS} events in one game`);
+    return list;
+  };
+  const pregame = events(o.pregame, `${path}.pregame`);
+  const turns = arr(o.turns, `${path}.turns`, MAX_REVIEW_TURNS, (t, p) => {
+    const to = obj(t, p);
+    return {
+      turn: int(to.turn, `${p}.turn`, 1, MAX_REVIEW_TURNS),
+      active: oneOf(to.active, `${p}.active`, ["you", "opponent"] as const),
+      title: str(to.title, `${p}.title`, 0, MAX_REVIEW_TEXT),
+      ...(to.start !== undefined ? { start: parseBoard(to.start, `${p}.start`) } : {}),
+      events: events(to.events, `${p}.events`),
+    };
+  });
+  const review: GameReview = { pregame, turns, truncated: o.truncated === true };
+  if (o.end !== undefined) review.end = parseBoard(o.end, `${path}.end`);
+  return review;
+}
+
 function parseGameRecord(games: number) {
   return (v: unknown, path: string): GameRecord => {
     const o = obj(v, path);
-    return {
+    const rec: GameRecord = {
       game: int(o.game, `${path}.game`, 1, games),
       outcome: oneOf(o.outcome, `${path}.outcome`, OUTCOMES),
       turns: int(o.turns, `${path}.turns`, 0, 1000),
       onPlay: bool(o.onPlay, `${path}.onPlay`),
     };
+    // A malformed review never costs the result: drop the review, keep the counts.
+    if (o.review !== undefined) {
+      try { rec.review = parseGameReview(o.review, `${path}.review`); } catch { /* ignore bad review */ }
+    }
+    return rec;
   };
 }
 

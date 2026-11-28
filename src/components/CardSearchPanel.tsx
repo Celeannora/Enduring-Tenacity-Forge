@@ -97,45 +97,39 @@ export function CardRow({
   }, [synergyOpen, card, synergyFormat]);
 
   return (
-    <div className="flex flex-col gap-1 rounded-lg border border-line bg-surface-1 px-3 py-2 hover:border-line-strong">
-      <div className="flex items-center gap-2">
+    <div className="flex flex-col gap-1 rounded-lg border border-line bg-surface-1 p-2 hover:border-line-strong">
+      <div className="flex items-center gap-3">
         <button
           onClick={() => {
             if (onCardClick) onCardClick(card);
             else setExpanded((v) => !v);
           }}
-          className="flex-1 text-left"
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
           aria-expanded={onCardClick ? undefined : expanded}
           aria-controls={onCardClick ? undefined : panelId}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-ink">{card.name}</span>
-            <div className="flex items-center gap-2">
+          {card.imageNormal ? (
+            <img src={card.imageNormal} alt="" loading="lazy" className="h-11 w-14 shrink-0 rounded object-cover object-[50%_22%]" />
+          ) : <span className="h-11 w-14 shrink-0 rounded bg-surface-2" aria-hidden="true" />}
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <span className="truncate text-[15px] font-medium text-ink">{card.name}</span>
               <ColorBadge colors={colors} />
-              {card.cmc > 0 && (
-                <span className="whitespace-nowrap text-xs text-ink-muted">MV {card.cmc}</span>
-              )}
-              {synergy !== null && synergy > 0 && (
-                <span
-                  className={`text-xs ${
-                    synergy >= 20
-                      ? "text-ember-ink"
-                      : synergy >= 10
-                      ? "text-flame"
-                      : "text-ink-subtle"
-                  }`}
-                  aria-label={`Synergy score: ${synergy} out of 30`}
-                >
-                  {synergy}
-                </span>
-              )}
-            </div>
-          </div>
-          <p className="text-xs text-ink-subtle truncate">{card.typeLine}</p>
+            </span>
+            <span className="mt-0.5 block truncate text-xs text-ink-muted">
+              {card.typeLine}{card.cmc > 0 && <> · MV {card.cmc}</>}
+            </span>
+            {synergy !== null && synergy > 0 && (
+              <span className={`mt-0.5 block text-xs ${synergy >= 20 ? "text-ember-ink" : synergy >= 10 ? "text-flame-light" : "text-ink-subtle"}`}
+                aria-label={`Synergy with your deck: ${synergy} out of 30`}>
+                {synergy >= 20 ? "Strong" : synergy >= 10 ? "Good" : "Some"} synergy with your deck ({synergy}/30)
+              </span>
+            )}
+          </span>
         </button>
         <button
           onClick={() => setSynergyOpen((v) => !v)}
-          className={`shrink-0 rounded px-2 py-1 text-xs font-medium transition-colors ${
+          className={`shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
             synergyOpen
               ? "bg-flame-deep/40 text-flame-light"
               : "bg-surface-2 text-ink-muted hover:bg-surface-3 hover:text-ink"
@@ -145,14 +139,14 @@ export function CardRow({
           aria-label={`${synergyOpen ? "Hide" : "Show"} synergy details for ${card.name}`}
           title="Check card synergy"
         >
-          <span aria-hidden="true">≈</span>
+          Why
         </button>
         <button
           onClick={() => onAdd(card)}
-          className="shrink-0 rounded bg-gold px-2.5 py-1 text-xs font-medium text-on-accent hover:bg-gold-light"
+          className="shrink-0 rounded-md bg-gold px-3 py-1.5 text-sm font-semibold text-on-accent hover:bg-gold-light"
           aria-label={`Add ${card.name} to deck`}
         >
-          <span aria-hidden="true">+</span>
+          <span aria-hidden="true">+ Add</span>
         </button>
       </div>
 
@@ -407,7 +401,7 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search cards…"
-          className="w-full rounded-lg border border-line-strong bg-surface-1 px-3 py-2 text-sm text-ink placeholder-ink-subtle focus:border-gold focus:outline-none"
+          className="w-full rounded-lg border border-line-strong bg-surface-1 px-3 py-2.5 text-[15px] text-ink placeholder-ink-subtle focus:border-gold focus:outline-none"
         />
       </div>
 
@@ -436,7 +430,7 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
             key={r}
             onClick={() => toggleRarity(r)}
             aria-pressed={rarities.includes(r)}
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize transition-colors ${
+            className={`inline-flex min-h-[32px] items-center rounded-full px-3 text-xs font-medium capitalize transition-colors ${
               rarities.includes(r)
                 ? "bg-gold text-on-accent"
                 : "bg-surface-2 text-ink-muted hover:bg-surface-3"
@@ -448,7 +442,8 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
       </div>
 
       {/* CMC + sort */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+        <span>Mana value</span>
         <label htmlFor="cmc-min" className="sr-only">Minimum mana value</label>
         <input
           id="cmc-min"
@@ -456,9 +451,9 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           min={0}
           value={cmcMin}
           onChange={(e) => setCmcMin(e.target.value)}
-          placeholder="Min MV"
+          placeholder="min"
           aria-label="Minimum converted mana cost"
-          className="w-20 rounded border border-line-strong bg-surface-1 px-2 py-1 text-xs text-ink placeholder-ink-subtle"
+          className="h-8 w-16 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink placeholder-ink-subtle"
         />
         <label htmlFor="cmc-max" className="sr-only">Maximum mana value</label>
         <input
@@ -467,16 +462,17 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           min={0}
           value={cmcMax}
           onChange={(e) => setCmcMax(e.target.value)}
-          placeholder="Max MV"
+          placeholder="max"
           aria-label="Maximum converted mana cost"
-          className="w-20 rounded border border-line-strong bg-surface-1 px-2 py-1 text-xs text-ink placeholder-ink-subtle"
+          className="h-8 w-16 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink placeholder-ink-subtle"
         />
-        <label htmlFor="sort-by" className="sr-only">Sort by</label>
+        <span className="ml-auto flex items-center gap-2">
+        <label htmlFor="sort-by">Sort by</label>
         <select
           id="sort-by"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SortField)}
-          className="rounded border border-line-strong bg-surface-1 px-2 py-1 text-xs text-ink"
+          className="h-8 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink"
         >
           <option value="name">Name</option>
           <option value="cmc">Mana value</option>
@@ -484,6 +480,7 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           <option value="priceUsd">Price</option>
           <option value="edhrecRank">Popularity</option>
         </select>
+        </span>
       </div>
 
       {/* Live region for result count */}

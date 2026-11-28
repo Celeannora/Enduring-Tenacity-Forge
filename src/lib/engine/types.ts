@@ -85,6 +85,54 @@ export interface GameRecord {
   outcome: GameOutcome;
   turns: number;
   onPlay: boolean;
+  /** Turn-by-turn record of the game, when the bridge supplies one. */
+  review?: GameReview;
+}
+
+/** One side's public board state at a moment in the game. */
+export interface ReviewSide {
+  life: number;
+  hand: number;
+  library: number;
+  lands: number;
+  creatures: number;
+  graveyard: number;
+  /** Card names in hand; only sent for the tested deck ("you"). */
+  handCards?: string[];
+}
+
+export interface ReviewBoard {
+  you?: ReviewSide;
+  opponent?: ReviewSide;
+}
+
+export type ReviewEventType =
+  | "game_outcome" | "turn" | "mulligan" | "zone_change" | "player_control" | "damage" | "life"
+  | "land" | "discard" | "combat" | "information" | "stack_resolve" | "stack_add" | "effect_replaced" | "other";
+
+export interface ReviewEvent {
+  type: ReviewEventType;
+  /** Engine log text with player names replaced by "You" / "Opponent". */
+  text: string;
+  card?: string;
+}
+
+export interface ReviewTurn {
+  /** 1-based game turn (both players' turns count). */
+  turn: number;
+  active: "you" | "opponent";
+  title: string;
+  /** Board at the start of the turn. */
+  start?: ReviewBoard;
+  events: ReviewEvent[];
+}
+
+export interface GameReview {
+  pregame: ReviewEvent[];
+  turns: ReviewTurn[];
+  end?: ReviewBoard;
+  /** True when the bridge dropped events past its per-game cap. */
+  truncated: boolean;
 }
 
 /** Raw counts as reported by a bridge (validated, but not yet interpreted). */
