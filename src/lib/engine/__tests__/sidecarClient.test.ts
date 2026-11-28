@@ -154,10 +154,10 @@ describe("SidecarEngine", () => {
   });
 
   it("refuses oversized and non-JSON responses", async () => {
-    const big = fakeBridge(() => ({ raw: "x".repeat(2 * 1024 * 1024 + 1) }));
-    await expect(new SidecarEngine("forge", settings, big.deps).capabilities()).rejects.toThrow(/2 MiB/);
-    const declared = fakeBridge(() => ({ raw: "{}", headers: { "content-length": String(10 * 1024 * 1024) } }));
-    await expect(new SidecarEngine("forge", settings, declared.deps).capabilities()).rejects.toThrow(/2 MiB/);
+    const big = fakeBridge(() => ({ raw: "x".repeat(16 * 1024 * 1024 + 1) }));
+    await expect(new SidecarEngine("forge", settings, big.deps).capabilities()).rejects.toThrow(/16 MiB/);
+    const declared = fakeBridge(() => ({ raw: "{}", headers: { "content-length": String(20 * 1024 * 1024) } }));
+    await expect(new SidecarEngine("forge", settings, declared.deps).capabilities()).rejects.toThrow(/16 MiB/);
     const notJson = fakeBridge(() => ({ raw: "hello" }));
     await expect(new SidecarEngine("forge", settings, notJson.deps).capabilities()).rejects.toThrow(EngineProtocolError);
   });

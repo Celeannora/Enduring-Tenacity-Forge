@@ -178,18 +178,17 @@ export function exportArena(deck: ExportDeck): string {
     lines.push("");
   }
   lines.push("Deck");
+  // Name-only lines: the stored printing is often a paper-only product
+  // (Commander decks, promos, The List) that Arena rejects. Arena resolves
+  // a bare name to a printing the player can use.
   for (const { quantity, card } of deck.mainboard) {
-    const set = card.setCode.toUpperCase();
-    const num = card.collectorNumber ?? "1";
-    lines.push(`${quantity} ${displayName(card)} (${set}) ${num}`);
+    lines.push(`${quantity} ${displayName(card)}`);
   }
   if (deck.sideboard.length) {
     lines.push("");
     lines.push("Sideboard");
     for (const { quantity, card } of deck.sideboard) {
-      const set = card.setCode.toUpperCase();
-      const num = card.collectorNumber ?? "1";
-      lines.push(`${quantity} ${displayName(card)} (${set}) ${num}`);
+      lines.push(`${quantity} ${displayName(card)}`);
     }
   }
   return lines.join("\n");

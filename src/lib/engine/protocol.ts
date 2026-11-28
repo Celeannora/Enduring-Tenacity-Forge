@@ -25,7 +25,8 @@ import type {
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_REQUEST_BYTES = 256 * 1024;
-export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+// Turn-by-turn reviews of up to 100 games per matchup run to several MiB; the bridge is on loopback.
+export const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 export const MAX_DECK_SECTION_ENTRIES = 250;
 export const MAX_ENTRY_QUANTITY = 99;
 export const MAX_GAMES_PER_JOB = 100_000;

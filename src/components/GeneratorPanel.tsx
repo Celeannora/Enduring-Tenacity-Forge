@@ -737,7 +737,7 @@ export function GeneratorPanel() {
         const seedIds = seedsForDelta.filter((e) => e.board !== "side" && !e.card.typeLine.includes("Land")).map((e) => e.card.oracleId);
         if (seedIds.length > 0 && seedIds.length <= 20) rememberSeeds(useDeckStore.getState().activeDeckId, seedIds);
       }
-      requestAnimationFrame(() => resultAnchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
+      requestAnimationFrame(() => resultAnchorRef.current?.scrollIntoView?.({ behavior: "smooth", block: "center" }));
     } catch (e) {
       const cancelled = isAbortError(e) || abortController.signal.aborted;
       if (abortRef.current === abortController) {
