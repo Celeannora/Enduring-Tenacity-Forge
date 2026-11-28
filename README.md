@@ -11,7 +11,26 @@ evidence (Forge and XMage) on top of the existing heuristic analysis. See
 [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md) and the architecture study in
 [`docs/architecture/xmage-forge-comparison.md`](docs/architecture/xmage-forge-comparison.md).
 
-## Launch on Windows
+## Setup and play (Windows, one step)
+
+Double-click **`Setup and Play.cmd`**. No administrator rights and no existing
+Node.js or Java are needed.
+
+- The first run downloads about 650 MB (Node.js, a Java 17 runtime and the Forge
+  rules engine) into the ignored `.runtime/` folder, checks each file against a
+  pinned SHA-256, then starts the app and the engine and opens your browser.
+  Later runs start in seconds. Needs Windows x64 and about 2 GB of free disk.
+- In the app, press **Download from Scryfall** once to load the card database.
+- Generate or import a deck, then open **Playtest > Simulate**. Choose opponents
+  from the current Standard meta, the number of games and the AI profile, then
+  press **Run**. Forge plays the games AI vs. AI and the panel shows each
+  matchup's record, win rate, 95% range and a meta-weighted overall rate.
+  Real decks take roughly 15-40 seconds per game.
+- Closing the terminal stops the app and the engine. Logs are in `.runtime/logs/`.
+- Forge is GPL-3.0 and runs as a separate local program; see
+  [`bridges/forge-bridge/README.md`](bridges/forge-bridge/README.md).
+
+## Launch on Windows (existing Node.js install)
 
 Double-click **`Start MTG Deck Builder.cmd`** in this folder. It opens a visible
 terminal, starts the current checkout, and opens your browser when the app is

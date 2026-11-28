@@ -145,9 +145,9 @@ function Start-App {
     if (-not $environment.Ready) {
         $script:phase='Error'
         if ($environment.Kind -eq 'Dependencies') {
-            Write-Status 'Dependencies are missing. To install, run npm ci --ignore-scripts in this folder after confirming the download.' Red
+            Write-Status 'App packages are missing. Double-click Setup and Play.cmd to install them automatically.' Red
         } elseif ($environment.Kind -eq 'Node') {
-            Write-Status 'Node.js was not found. Install Node.js LTS with npm, then relaunch. No installation was started.' Red
+            Write-Status 'Node.js was not found. Double-click Setup and Play.cmd to install everything automatically.' Red
         } else {
             Write-Status $environment.Message Red
         }

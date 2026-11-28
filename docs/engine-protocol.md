@@ -44,6 +44,30 @@ and this document is wrong.
 
 ## 3. Endpoints
 
+### `GET /v1/session` (bundled bridges)
+
+The bundled `forge-bridge` started by `Setup and Play.cmd` exposes this one
+unauthenticated endpoint so the app can pick up the per-launch token without
+the user copying it. It is safe because of the rules in section 1: the bridge
+answers only on loopback, rejects any `Host` other than
+`127.0.0.1:<port>` / `localhost:<port>` (which blocks DNS rebinding), and
+rejects any `Origin` that is not allowlisted. A web page on another origin
+therefore cannot read the token. Local processes could already read it from
+the session file.
+
+```jsonc
+200 {
+  "protocol": 1,
+  "engine": "forge" | "xmage",
+  "state": "loading" | "ready" | "failed",   // card database still loading → "loading"
+  "message": "string (0..500)",
+  "token": "string (16..128, [A-Za-z0-9_-])"
+}
+```
+
+While `state` is `"loading"`, every authenticated endpoint returns `503 busy`
+with `Retry-After`.
+
 ### `GET /v1/capabilities`
 
 ```jsonc

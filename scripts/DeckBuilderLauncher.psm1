@@ -3,12 +3,14 @@ Set-StrictMode -Version Latest
 function Get-LauncherEnvironment {
     param([Parameter(Mandatory)][string]$ProjectRoot)
     $root = [IO.Path]::GetFullPath($ProjectRoot)
-    $node = Get-Command node.exe -ErrorAction SilentlyContinue
+    # Prefer the portable Node.js installed by Setup and Play.cmd; fall back to a system install.
+    $bundled = Join-Path $root '.runtime\node\node.exe'
+    $node = if (Test-Path -LiteralPath $bundled -PathType Leaf) { [pscustomobject]@{ Source = $bundled } } else { Get-Command node.exe -ErrorAction SilentlyContinue }
     $vite = Join-Path $root 'node_modules\vite\bin\vite.js'
     $npm = if ($node) { Join-Path (Split-Path $node.Source) 'node_modules\npm\bin\npm-cli.js' } else { '' }
     $kind = 'Ready'; $message = 'Ready to start.'
     if (-not (Test-Path (Join-Path $root 'package.json') -PathType Leaf)) { $kind='Folder'; $message='The application folder is missing. Keep the launcher with the app files.' }
-    elseif (-not $node) { $kind='Node'; $message='Node.js is not installed. Install Node.js LTS, then reopen this launcher.' }
+    elseif (-not $node) { $kind='Node'; $message='Node.js was not found. Double-click Setup and Play.cmd to install everything automatically.' }
     elseif (-not (Test-Path $vite -PathType Leaf)) { $kind='Dependencies'; $message='First-time setup needed. Click Install required files (internet connection needed).' }
     [pscustomobject]@{ Ready=($kind -eq 'Ready'); Kind=$kind; Message=$message; ProjectRoot=$root; NodePath=$(if($node){$node.Source}else{''}); VitePath=$vite; NpmPath=$npm }
 }
