@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { validateDeck, maxCopiesForCard } from "../lib/legality";
 import { checkCompanionRestriction } from "../lib/companion";
 import { db } from "../lib/db";
+import { appLog } from "../lib/appLog";
 import type { CardRecord } from "../lib/types";
 import type { DeckEntry, ValidationResult } from "../lib/legality";
 import type { CompanionCheckResult } from "../lib/companion";
@@ -145,6 +146,7 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
       record.draws  = existing.draws;
     }
     await db.savedDecks.put(record);
+    appLog.info("deck", `Saved "${deckName || "Untitled deck"}".`);
     const decks = await db.savedDecks.orderBy("updatedAt").reverse().toArray();
     set({ savedDecks: decks });
   },
@@ -186,10 +188,14 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
       format,
       ...revalidate(entries, format),
     });
+    const missing = Object.keys(saved.mainboard).length + Object.keys(saved.sideboard).length - entries.length;
+    if (missing > 0) appLog.warn("deck", `Opened "${saved.name}", but ${missing} card${missing === 1 ? " is" : "s are"} missing from your card data.`);
+    else appLog.info("deck", `Opened "${saved.name}".`);
   },
 
   async deleteSavedDeck(id: string) {
     await db.savedDecks.delete(id);
+    appLog.info("deck", "Deleted a saved deck.");
     const decks = await db.savedDecks.orderBy("updatedAt").reverse().toArray();
     set({ savedDecks: decks });
   },

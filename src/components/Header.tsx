@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { AppView } from "../App";
 import { BrandMark } from "./ui/brand";
-import { IconFolder, IconHelp } from "./ui/icons";
+import { useAppLog, unseenProblems } from "../lib/appLog";
+import { IconFolder, IconHelp, IconLog } from "./ui/icons";
 
 interface Props {
   view: AppView;
@@ -11,6 +12,7 @@ interface Props {
   /** Card-data status pill (rendered by the app so it can open the library). */
   status?: ReactNode;
   onHelp: () => void;
+  onLog: () => void;
   /** Hide step navigation until card data exists. */
   showNav: boolean;
 }
@@ -20,12 +22,22 @@ const STEPS: { id: AppView; num: string; label: string }[] = [
   { id: "test", num: "2", label: "Test" },
 ];
 
-export function Header({ view, onViewChange, mainCount, status, onHelp, showNav }: Props) {
+export function Header({ view, onViewChange, mainCount, status, onHelp, onLog, showNav }: Props) {
+  const problems = unseenProblems(useAppLog());
   return (
     <header className="relative flex h-14 shrink-0 items-center gap-3 border-b hairline bg-abyss-2/90 px-3 sm:px-4">
       <div className="flex min-w-0 items-center gap-2.5">
-        <BrandMark size={30} />
-        <span className="font-display-caps sr-only truncate text-base text-parchment sm:not-sr-only">Enduring Tenacity</span>
+        <button
+          type="button"
+          onClick={() => onViewChange("home")}
+          aria-current={view === "home" ? "page" : undefined}
+          className="flex min-h-[32px] min-w-0 items-center gap-2.5 rounded-lg pr-1 hover:opacity-90"
+          title="Home (H)"
+        >
+          <BrandMark size={30} />
+          <span className="font-display-caps sr-only truncate text-base text-parchment sm:not-sr-only">Enduring Tenacity</span>
+          <span className="sr-only">Home</span>
+        </button>
         <span className="hidden rounded-full border border-line-strong px-2 py-0.5 text-[11px] text-ink-muted xl:inline">Standard</span>
       </div>
 
@@ -65,6 +77,11 @@ export function Header({ view, onViewChange, mainCount, status, onHelp, showNav 
             <IconFolder size={16} /><span className="hidden sm:inline">My decks</span><span className="sr-only sm:hidden">My decks</span>
           </button>
         )}
+        <button type="button" onClick={onLog} className="btn-ghost relative h-8 w-8 px-0"
+          aria-label={problems ? `Activity log, ${problems} new problem${problems === 1 ? "" : "s"}` : "Activity log"} title="Activity log (L)">
+          <IconLog size={18} />
+          {problems > 0 && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-bold leading-none text-white">{problems > 9 ? "9+" : problems}</span>}
+        </button>
         <button type="button" onClick={onHelp} className="btn-ghost h-8 w-8 px-0" aria-label="Keyboard shortcuts and help" title="Keyboard shortcuts (?)">
           <IconHelp size={18} />
         </button>

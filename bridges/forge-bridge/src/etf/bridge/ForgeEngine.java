@@ -26,12 +26,16 @@ import forge.deck.Deck;
 import forge.deck.io.DeckSerializer;
 import forge.game.Game;
 import forge.game.GameEndReason;
+import forge.game.GameLog;
+import forge.game.GameLogEntry;
+import forge.game.GameLogEntryType;
 import forge.game.GameOutcome;
 import forge.game.GameRules;
 import forge.game.GameType;
 import forge.game.Match;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
+import forge.game.zone.ZoneType;
 import forge.gui.GuiBase;
 import forge.item.PaperCard;
 import forge.model.FModel;
@@ -44,6 +48,14 @@ import forge.view.TimeLimitedCodeBlock;
 final class ForgeEngine {
     static final int MAX_GAMES_PER_JOB = 1000;
     static final int MAX_SECTION_ENTRIES = 250;
+    /** Match reviews: at most this many reviewed games per job, events per game, chars per event. */
+    static final int MAX_REVIEW_GAMES = 20;
+    static final int DEFAULT_REVIEW_GAMES = 10;
+    static final int MAX_REVIEW_EVENTS = 600;
+    static final int MAX_EVENT_CHARS = 240;
+    private static final Set<GameLogEntryType> REVIEW_SKIP = EnumSet.of(
+        GameLogEntryType.PHASE, GameLogEntryType.MANA, GameLogEntryType.MATCH_RESULTS,
+        GameLogEntryType.ANTE, GameLogEntryType.DRAFT, GameLogEntryType.SIDEBOARD);
 
     private volatile String version = "unknown";
     private volatile List<String> aiProfiles = List.of();
@@ -200,6 +212,7 @@ final class ForgeEngine {
         String profile = Json.str(req, "aiProfile", 1, 64);
         String oppProfile = Json.optStr(req, "opponentAiProfile", 64, profile);
         int timeout = (int) Json.optInteger(req, "perGameTimeoutSec", 10, 3600, 120);
+        int reviewGames = (int) Json.optInteger(req, "reviewGames", 0, MAX_REVIEW_GAMES, DEFAULT_REVIEW_GAMES);
         if (!hasProfile(profile) || !hasProfile(oppProfile)) {
             throw new Json.BadRequest("unknown AI profile; available: " + String.join(", ", aiProfiles));
         }
@@ -229,6 +242,7 @@ final class ForgeEngine {
             final Game g = match.createGame();
             g.setNoGUIUser();
             progress.currentGame(g);
+            Recorder rec0 = i < reviewGames ? new Recorder(g, p1) : null;
             boolean timedOut = false;
             boolean crashed = false;
             try {
@@ -263,7 +277,7 @@ final class ForgeEngine {
             boolean onPlay = false;
             try {
                 Player starter = g.getStartingPlayer();
-                onPlay = starter != null && starter.getRegisteredPlayer() == p1;
+                onPlay = starter != null && isSeat(starter, p1);
             } catch (RuntimeException ignored) {
                 // starting player is informational only
             }
@@ -272,6 +286,13 @@ final class ForgeEngine {
             rec.put("outcome", result);
             rec.put("turns", turns);
             rec.put("onPlay", onPlay);
+            if (rec0 != null) {
+                try {
+                    rec.put("review", rec0.finish());
+                } catch (RuntimeException ex) {
+                    System.err.println("[forge-bridge] review for game " + (i + 1) + " failed: " + ex);
+                }
+            }
             records.add(rec);
             progress.gameFinished(i + 1);
         }
@@ -291,5 +312,133 @@ final class ForgeEngine {
         r.put("durationMs", (System.nanoTime() - started) / 1_000_000L);
         r.put("gameRecords", records);
         return r;
+    }
+
+    // ── match review ───────────────────────────────────────────────────────
+
+    /** Forge copies RegisteredPlayer per game, so match seats by lobby player instead. */
+    static boolean isSeat(Player p, RegisteredPlayer seat) {
+        if (p.getRegisteredPlayer() == seat) return true;
+        forge.LobbyPlayer lp = seat.getPlayer();
+        return lp != null && (p.getOriginalLobbyPlayer() == lp || p.getLobbyPlayer() == lp
+            || lp.getName().equals(p.getName()));
+    }
+
+    /**
+     * Records Forge's own game log plus a board snapshot at the start of every
+     * turn. Player names in the text are replaced with "You" and "Opponent".
+     */
+    @SuppressWarnings("deprecation")
+    static final class Recorder implements java.util.Observer {
+        private final Game game;
+        private final RegisteredPlayer me;
+        private final GameLog log;
+        private int seen;
+        /** log index of each TURN entry -> snapshot taken when it was added. */
+        private final Map<Integer, Map<String, Object>> snapshots = new LinkedHashMap<>();
+
+        Recorder(Game game, RegisteredPlayer me) {
+            this.game = game;
+            this.me = me;
+            this.log = game.getGameLog();
+            this.log.addObserver(this);
+        }
+
+        @Override
+        public void update(java.util.Observable o, Object arg) {
+            try {
+                int n = log.size();
+                if (n <= seen) return;
+                List<GameLogEntry> all = log.getAllEntries();
+                for (int k = seen; k < n && k < all.size(); k++) {
+                    if (all.get(k).type() == GameLogEntryType.TURN) snapshots.put(k, board());
+                }
+                seen = n;
+            } catch (RuntimeException ignored) {
+                // a review must never break a game
+            }
+        }
+
+        private boolean isMe(Player p) { return isSeat(p, me); }
+
+        private Map<String, Object> side(Player p) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("life", p.getLife());
+            m.put("hand", p.getCardsIn(ZoneType.Hand).size());
+            m.put("library", p.getCardsIn(ZoneType.Library).size());
+            m.put("lands", p.getLandsInPlay().size());
+            m.put("creatures", p.getCreaturesInPlay().size());
+            m.put("graveyard", p.getCardsIn(ZoneType.Graveyard).size());
+            return m;
+        }
+
+        private Map<String, Object> board() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            for (Player p : game.getRegisteredPlayers()) m.put(isMe(p) ? "you" : "opponent", side(p));
+            return m;
+        }
+
+        private String text(String raw, List<String[]> names) {
+            String t = raw == null ? "" : raw;
+            for (String[] nm : names) t = t.replace(nm[0], nm[1]);
+            // Forge appends internal card ids, e.g. "Forest (57)"; they mean nothing to a reader.
+            t = t.replaceAll(" \\(\\d+\\)", "").replaceAll("\\[(You|Opponent)\\]", "$1");
+            t = t.replaceAll("\\s+", " ").trim();
+            return t.length() > MAX_EVENT_CHARS ? t.substring(0, MAX_EVENT_CHARS - 1) + "\u2026" : t;
+        }
+
+        Map<String, Object> finish() {
+            log.deleteObserver(this);
+            update(log, null);
+            List<String[]> names = new ArrayList<>();
+            for (Player p : game.getRegisteredPlayers()) {
+                String label = isMe(p) ? "You" : "Opponent";
+                names.add(new String[] { p.getName(), label });
+                if (p.getLobbyPlayer() != null) names.add(new String[] { p.getLobbyPlayer().getName(), label });
+            }
+            names.sort((a, b) -> b[0].length() - a[0].length());
+
+            List<GameLogEntry> all = log.getAllEntries();
+            List<Map<String, Object>> pregame = new ArrayList<>();
+            List<Map<String, Object>> turns = new ArrayList<>();
+            Map<String, Object> cur = null;
+            List<Map<String, Object>> events = pregame;
+            int kept = 0;
+            boolean truncated = false;
+            for (int k = 0; k < all.size(); k++) {
+                GameLogEntry e = all.get(k);
+                if (e.type() == GameLogEntryType.TURN) {
+                    cur = new LinkedHashMap<>();
+                    String msg = text(e.message(), names);
+                    cur.put("turn", turns.size() + 1);
+                    cur.put("active", msg.contains("(You)") || msg.endsWith("You") ? "you" : "opponent");
+                    cur.put("title", msg);
+                    Map<String, Object> snap = snapshots.get(k);
+                    if (snap != null) cur.put("start", snap);
+                    events = new ArrayList<>();
+                    cur.put("events", events);
+                    turns.add(cur);
+                    continue;
+                }
+                if (REVIEW_SKIP.contains(e.type())) continue;
+                if (kept >= MAX_REVIEW_EVENTS) { truncated = true; continue; }
+                String t = text(e.message(), names);
+                if (t.isEmpty()) continue;
+                Map<String, Object> ev = new LinkedHashMap<>();
+                ev.put("type", e.type().name().toLowerCase(java.util.Locale.ROOT));
+                ev.put("text", t);
+                if (e.sourceCard() != null) {
+                    try { ev.put("card", e.sourceCard().getName()); } catch (RuntimeException ignored) { /* optional */ }
+                }
+                events.add(ev);
+                kept++;
+            }
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("pregame", pregame);
+            r.put("turns", turns);
+            r.put("end", board());
+            r.put("truncated", truncated);
+            return r;
+        }
     }
 }

@@ -20,6 +20,8 @@ import {
 } from "../lib/engine";
 import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
 import { IconAlert, IconCheck, IconChevron } from "./ui/icons";
+import { appLog } from "../lib/appLog";
+import { MatchReview } from "./MatchReview";
 
 const GAUNTLET = gauntletJson as GauntletSnapshot;
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
@@ -102,6 +104,20 @@ export function ForgeSimPanel() {
   const [results, setResults] = useState<MatchupOutcome[]>([]);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [reviewing, setReviewing] = useState<MatchupOutcome | null>(null);
+
+  // Log engine status changes once each (the poll repeats the same state every few seconds).
+  const lastEngineKind = useRef<string | null>(null);
+  useEffect(() => {
+    const key = engineState.kind === "ready" ? `ready:${engineState.caps.engineVersion}` : `${engineState.kind}:${engineState.message}`;
+    if (lastEngineKind.current === key) return;
+    const first = lastEngineKind.current === null;
+    lastEngineKind.current = key;
+    if (engineState.kind === "ready") appLog.success("engine", `Forge ${engineState.caps.engineVersion} is ready.`, `${engineState.caps.aiProfiles.length} AI profiles`);
+    else if (engineState.kind === "loading") appLog.info("engine", engineState.message);
+    else if (engineState.kind === "failed") appLog.error("engine", "Forge failed to start.", engineState.message);
+    else if (!first) appLog.warn("engine", "Lost contact with the Forge engine.", engineState.message);
+  }, [engineState]);
 
   // Poll the bundled bridge until it is ready; keep polling slowly while offline.
   useEffect(() => {
@@ -168,6 +184,8 @@ export function ForgeSimPanel() {
     setTested({ signature: deckSignature(mainEntries), at: new Date(), scope: SCOPES.find((x) => x.id === scope)?.label ?? "Custom", games, opponents: selected.length });
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    const startedAt = performance.now();
+    appLog.info("test", `Testing "${deckName || "Untitled deck"}" against ${selected.length} deck${selected.length === 1 ? "" : "s"}, ${games} games each.`, `AI profile: ${aiProfile}`);
     try {
       const chosen = GAUNTLET.archetypes.filter((a) => selected.includes(a.id));
       const decks = await resolveGauntletDecks(chosen, lookupCards);
@@ -177,10 +195,17 @@ export function ForgeSimPanel() {
         aiProfile,
         signal: ctrl.signal,
         onProgress: setProgress,
-        onMatchup: (o) => setResults((r) => [...r, o]),
+        onMatchup: (o) => {
+          setResults((r) => [...r, o]);
+          const lvl = o.run.timeouts > 0 ? "warn" : "info";
+          appLog[lvl]("test", `vs ${o.name}: ${o.run.wins} won, ${o.run.losses} lost${o.run.draws ? `, ${o.run.draws} drawn` : ""}.`,
+            [o.run.timeouts ? `${o.run.timeouts} game${o.run.timeouts === 1 ? "" : "s"} timed out` : "", `${(o.run.durationMs / 1000).toFixed(0)}s`].filter(Boolean).join("; "));
+        },
       });
+      if (!ctrl.signal.aborted) appLog.success("test", `Test finished in ${Math.max(1, Math.round((performance.now() - startedAt) / 60000))} min.`);
     } catch (e) {
-      if ((e as Error).name !== "AbortError") setError((e as Error).message);
+      if ((e as Error).name !== "AbortError") { setError((e as Error).message); appLog.error("test", "The test run stopped with an error.", e); }
+      else appLog.info("test", "Test stopped.");
     } finally {
       setRunning(false);
       setProgress(null);
@@ -357,7 +382,12 @@ export function ForgeSimPanel() {
                 {verdicts.map(({ o, v }) => (
                   <li key={o.archetypeId} className={`flex min-h-[44px] items-center justify-between gap-3 rounded-lg border px-3 py-2 ${VERDICT_CLASS[v]}`}>
                     <span className="text-sm"><strong className="font-semibold">{VERDICT_TEXT[v]}</strong> vs {o.name}</span>
-                    <span className="shrink-0 text-xs tabular-nums opacity-90">{o.run.wins}-{o.run.losses}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="text-xs tabular-nums opacity-90">{o.run.wins}-{o.run.losses}</span>
+                      {(o.run.gameRecords?.length ?? 0) > 0 && (
+                        <button type="button" className="rounded-md border border-current/30 px-2 py-1 text-xs font-medium hover:bg-surface-1/40" onClick={() => setReviewing(o)} aria-label={`Review games vs ${o.name}`}>Review</button>
+                      )}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -372,7 +402,7 @@ export function ForgeSimPanel() {
                 <table className="w-full min-w-[560px] text-left text-sm">
                   <caption className="mb-2 text-left text-xs text-ink-subtle">The dashed line marks a 50% win rate. Bars show the 95% range.</caption>
                   <thead className="whitespace-nowrap text-xs uppercase tracking-wide text-ink-subtle">
-                    <tr><th className="py-2 font-medium">Opponent</th><th className="font-medium">Record</th><th className="font-medium">Win rate</th><th className="w-[34%] font-medium">95% range</th><th className="font-medium">Evidence</th></tr>
+                    <tr><th className="py-2 font-medium">Opponent</th><th className="font-medium">Record</th><th className="font-medium">Win rate</th><th className="w-[34%] font-medium">95% range</th><th className="font-medium">Evidence</th><th className="font-medium"><span className="sr-only">Games</span></th></tr>
                   </thead>
                   <tbody>
                     {verdicts.map(({ o, v }) => (
@@ -385,6 +415,11 @@ export function ForgeSimPanel() {
                           {o.assessment.status === "ok" ? <span className="text-flame-light">Good</span>
                             : o.assessment.status === "low_confidence" ? <span className="text-ember-ink">Low</span>
                             : <span className="text-danger-ink">Withheld</span>}
+                        </td>
+                        <td className="pl-2 text-right">
+                          {(o.run.gameRecords?.length ?? 0) > 0 && (
+                            <button type="button" className="btn-ghost whitespace-nowrap text-xs" onClick={() => setReviewing(o)}>Review games</button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -418,6 +453,7 @@ export function ForgeSimPanel() {
           )}
         </>
       )}
+      {reviewing && <MatchReview outcome={reviewing} onClose={() => setReviewing(null)} />}
     </div>
   );
 }

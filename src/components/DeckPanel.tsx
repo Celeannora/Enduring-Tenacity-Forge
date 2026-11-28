@@ -170,12 +170,14 @@ interface DeckPanelProps {
   onCardClick?: (card: DeckEntry["card"]) => void;
   /** Flow callbacks; all optional so the panel still works on its own (tests). */
   onGoGenerate?: () => void;
+  /** Which Build tool is open beside the deck, so the empty state can point at it. */
+  toolTab?: "cards" | "generate" | "health";
   onGoSearch?: () => void;
   onGoTest?: () => void;
   onOpenExport?: () => void;
 }
 
-export function DeckPanel({ onCardClick, onGoGenerate, onGoSearch, onGoTest, onOpenExport }: DeckPanelProps) {
+export function DeckPanel({ onCardClick, onGoGenerate, onGoSearch, onGoTest, onOpenExport, toolTab }: DeckPanelProps) {
   const { deckName, setDeckName, entries, validation, removeCard, setQuantity, moveCard, clearDeck, importEntries } =
     useDeckStore();
   const pins = useDeckStore((s) => s.pins);
@@ -461,16 +463,25 @@ export function DeckPanel({ onCardClick, onGoGenerate, onGoSearch, onGoTest, onO
       <div role="tabpanel" id={`board-panel-${activeBoard}`} aria-labelledby={`board-tab-${activeBoard}`} className="flex-1 overflow-y-auto space-y-4 pr-1">
         {boardEntries.length === 0 && (activeBoard === "main" ? (
           <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
-            <p className="text-base font-medium text-ink">Your deck is empty</p>
-            <p className="text-sm text-ink-muted">Let the generator build a full 60-card deck from a few choices, or search for cards you already want.</p>
+            <p className="text-base font-medium text-ink">Your deck will appear here</p>
+            <p className="text-sm text-ink-muted">
+              <span className="hidden lg:inline">
+                {toolTab === "generate"
+                  ? "Pick your colors and a play style on the right, then press Generate Deck. It takes about a minute."
+                  : toolTab === "cards"
+                  ? "Search on the right and press + to add a card. A deck needs 60 cards."
+                  : "Let the generator build all 60 cards from a few choices, or search for cards you already want."}
+              </span>
+              <span className="lg:hidden">Let the generator build all 60 cards from a few choices, or search for cards you already want.</span>
+            </p>
             <div className="flex flex-wrap justify-center gap-2 pt-1">
               {onGoGenerate && (
-                <button type="button" className="btn-secondary" onClick={onGoGenerate}>
+                <button type="button" className={`btn-secondary ${toolTab === "generate" ? "lg:hidden" : ""}`} onClick={onGoGenerate}>
                   <IconSparkle size={16} /> Generate a deck
                 </button>
               )}
               {onGoSearch && (
-                <button type="button" className="btn-secondary" onClick={onGoSearch}>
+                <button type="button" className={`btn-secondary ${toolTab === "cards" ? "lg:hidden" : ""}`} onClick={onGoSearch}>
                   <IconSearch size={16} /> Search for cards
                 </button>
               )}

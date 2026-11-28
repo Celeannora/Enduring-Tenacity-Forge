@@ -36,7 +36,7 @@ describe("mounted import controls", () => {
     await act(async () => root.render(<DeckImportPanel onImported={onImported} />));
     await click("JSON");
     await input('{"mainboard":[{"name":"Island","quantity":1e999}]}');
-    await click("Import");
+    await click("Import deck");
     expect(onImported).not.toHaveBeenCalled();
     expect(host.textContent).toContain("quantities must");
   });
@@ -47,7 +47,7 @@ describe("mounted import controls", () => {
     await act(async () => root.render(<DeckImportPanel onImported={result => useDeckStore.getState().importEntries(result.resolved, true)} />));
     await click("JSON");
     await input(value);
-    await click("Import");
+    await click("Import deck");
     expect(useDeckStore.getState()).toBe(before);
     expect(host.textContent).toContain("Invalid");
   });

@@ -8,6 +8,7 @@ $script:borrowedProcessId=0
 $script:ready=$false
 $script:phase='Idle'
 $script:sessionLost=$false
+$script:appClosed=$false
 
 try {
     Import-Module (Join-Path $PSScriptRoot 'DeckBuilderLauncher.psm1') -Force
@@ -85,9 +86,29 @@ function Handle-SessionIdentityLoss {
     $script:borrowedProcessId=0
 }
 
+# The owned server exits with code 0 by itself once every app tab has been closed.
+function Test-AppClosed {
+    if (-not $script:server) { return $false }
+    try {
+        $script:server.Process.Refresh()
+        if ($script:server.Process.HasExited -and $script:server.Process.ExitCode -eq 0) {
+            $script:server=$null
+            $script:ready=$false
+            $script:phase='Idle'
+            $script:appClosed=$true
+            $script:sessionLost=$true
+            Write-Host ''
+            Write-Status 'The app was closed in the browser. Shutting down the server and the Forge engine.' Green
+            return $true
+        }
+    } catch { }
+    return $false
+}
+
 function Read-LauncherCommand {
     if ([Console]::IsInputRedirected) {
         $line=Read-Host 'Command'
+        if (Test-AppClosed) { return $null }
         if (-not (Test-ActiveSessionIdentity)) {
             Handle-SessionIdentityLoss
             return $null
@@ -96,6 +117,7 @@ function Read-LauncherCommand {
     }
     Write-Host 'Command (press O/S/R/L/Q): ' -NoNewline
     while ($true) {
+        if (Test-AppClosed) { return $null }
         if (-not (Test-ActiveSessionIdentity)) {
             Handle-SessionIdentityLoss
             return $null
@@ -269,7 +291,7 @@ function Restart-App {
 Write-Host 'MTG Deck Builder - terminal launcher' -ForegroundColor Cyan
 Write-Host ('Application: '+$projectRoot)
 Write-Host ('Address:     '+$url+' (same browser origin and IndexedDB)')
-Write-Host 'Keep this terminal open while using the app. Quit or close stops only a server this launcher started.'
+Write-Host 'Keep this terminal open while using the app. Closing every app tab, or this window, stops the server and the Forge engine.'
 
 try {
     try { [void](Start-App) } catch { $script:phase='Error';Write-Status $_.Exception.Message Red }

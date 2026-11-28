@@ -1,4 +1,5 @@
 import type React from "react";
+import { appLog } from "../lib/appLog";
 import { useMemo, useRef, useState } from "react";
 import type { ImportProgress, ImportResult } from "../lib/types";
 import { fetchOracleCardsManifestEntry, downloadScryfallBulkFile } from "../lib/scryfallBulk";
@@ -29,9 +30,10 @@ export function BulkImporter({ onImportDone, variant = "library" }: BulkImporter
       if (type === "done") {
         const r = payload as ImportResult;
         setResult(r);
+        appLog.success("cards", `Card data ready: ${r.imported.toLocaleString()} cards.`);
         onImportDone?.(r);
       }
-      if (type === "error") setError(String(payload));
+      if (type === "error") { setError(String(payload)); appLog.error("cards", "Card data import failed.", String(payload)); }
     };
   };
 
@@ -43,6 +45,7 @@ export function BulkImporter({ onImportDone, variant = "library" }: BulkImporter
 
     setError(null);
     setResult(null);
+    appLog.info("cards", `Importing card data from ${file.name}.`);
     attachWorkerHandlers();
     worker.postMessage(file);
   };
@@ -60,6 +63,7 @@ export function BulkImporter({ onImportDone, variant = "library" }: BulkImporter
         message: "Fetching Scryfall bulk-data manifest..."
       });
 
+      appLog.info("cards", "Downloading card data from Scryfall.");
       const entry = await fetchOracleCardsManifestEntry();
       const file = await downloadScryfallBulkFile(entry, setProgress);
 
@@ -67,6 +71,7 @@ export function BulkImporter({ onImportDone, variant = "library" }: BulkImporter
       worker.postMessage(file);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      appLog.error("cards", "Card data download failed.", e);
       setProgress(null);
     } finally {
       setDownloading(false);

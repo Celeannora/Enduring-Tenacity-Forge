@@ -37,6 +37,7 @@ import { getCommanderSpellbookCombos } from "../lib/generator/comboLookup";
 import { ManaPip } from "./ui/brand";
 import { COLOR_NAMES } from "../lib/colorNames";
 import { IconAlert, IconChevron } from "./ui/icons";
+import { appLog } from "../lib/appLog";
 
 /** One plain-English line per play style, shown in the guided form. */
 const ARCHETYPE_BLURBS: Record<Exclude<Archetype, "Unknown">, string> = {
@@ -533,10 +534,13 @@ export function GeneratorPanel() {
 
   const onGenerate = async () => {
     if (colorProblem) {
+      appLog.warn("generator", "Pick at least one color (or choose colorless on purpose) before generating.");
       setColorAttempted(true);
       return;
     }
     setColorAttempted(false);
+    appLog.info("generator", `Generating ${/^[AEIOU]/.test(archetype) ? "an" : "a"} ${archetype} ${getFormatRules(format).label} deck (${colorSummary ?? "any colors"}) with the ${engine === "ai" ? "AI" : "offline"} engine.`);
+    const startedAt = performance.now();
     abortRef.current?.abort();
     const abortController = new AbortController();
     abortRef.current = abortController;
@@ -688,6 +692,7 @@ export function GeneratorPanel() {
       setResults(produced);
       setActiveIdx(0);
       setUsedOfflineFallback(false);
+      appLog.success("generator", `Built ${produced.length === 1 ? "a deck" : `${produced.length} deck options`} in ${((performance.now() - startedAt) / 1000).toFixed(1)}s and put the first one in your deck.`);
       const seedsForDelta = opts.seedEntries ?? [];
       if (seedsForDelta.length > 0) {
         setDeckDelta(computeDeckDelta(seedsForDelta, produced[0].entries));
@@ -697,6 +702,7 @@ export function GeneratorPanel() {
       if (abortRef.current === abortController) {
         setError(cancelled ? "Generation cancelled." : e instanceof Error ? e.message : String(e));
         setOfflineFallback(cancelled ? null : fallbackInput);
+        if (!cancelled) appLog.error("generator", "Deck generation failed.", e);
       }
     } finally {
       if (abortRef.current === abortController) {
@@ -732,8 +738,10 @@ export function GeneratorPanel() {
       setDeckDelta(null);
       setOfflineFallback(null);
       setUsedOfflineFallback(true);
+      appLog.success("generator", "Built the deck with the offline engine instead.");
     } catch (e) {
       if (abortRef.current === abortController) setError(e instanceof Error ? e.message : String(e));
+      appLog.error("generator", "Offline fallback failed.", e);
     } finally {
       if (abortRef.current === abortController) {
         abortRef.current = null;
@@ -801,6 +809,7 @@ export function GeneratorPanel() {
       const cancelled = isAbortError(e) || abortController.signal.aborted;
       if (abortRef.current === abortController) {
         setError(cancelled ? "AI refinement cancelled." : e instanceof Error ? e.message : String(e));
+        if (!cancelled) appLog.error("generator", "AI refinement failed.", e);
         setOfflineFallback(
           cancelled || !fallbackCards || !lastOptionsRef.current
             ? null
@@ -821,6 +830,7 @@ export function GeneratorPanel() {
     setBusy(false);
     setOfflineFallback(null);
     setError("Generation cancelled.");
+    appLog.info("generator", "Generation cancelled.");
   };
 
   const applyToDeck = (result: GenerateResult) => {

@@ -8,6 +8,7 @@
  *   • The Scryfall dataset's own updated_at timestamp so users know
  *     whether a refresh is actually needed.
  */
+import { appLog } from "../lib/appLog";
 
 import { useEffect, useRef, useState } from "react";
 import { ScryfallUpdateController, canRefreshNow } from "../lib/scryfallUpdate";
@@ -66,10 +67,11 @@ export function UpdateDatabaseButton() {
     controller.onProgress = (p) => setProgress(p);
     controller.onDone = (r) => {
       setResult(r);
+      appLog.success("cards", `Card data updated: ${r.imported.toLocaleString()} cards.`);
       // Dispatch the same event BulkImporter uses so the rest of the app refreshes
       window.dispatchEvent(new CustomEvent("db-refreshed"));
     };
-    controller.onError = (msg) => setError(msg);
+    controller.onError = (msg) => { setError(msg); appLog.error("cards", "Card data update failed.", msg); };
 
     await controller.start();
     controllerRef.current = null;

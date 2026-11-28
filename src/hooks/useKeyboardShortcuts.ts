@@ -22,6 +22,7 @@ import type { AppView } from "../App";
 
 export interface ShortcutHandlers {
   onToggleCheatsheet: () => void;
+  onToggleLog?: () => void;
   onViewChange: (v: AppView) => void;
   onNewDeck: () => void;
   onSaveDeck: () => void;
@@ -76,6 +77,18 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
         case "N":
           e.preventDefault();
           handlers.onNewDeck();
+          break;
+
+        case "h":
+        case "H":
+          e.preventDefault();
+          handlers.onViewChange("home");
+          break;
+
+        case "l":
+        case "L":
+          e.preventDefault();
+          handlers.onToggleLog?.();
           break;
 
         case "b":

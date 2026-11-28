@@ -9,11 +9,13 @@ import { TestView } from "./components/TestView";
 import { MyDecksView } from "./components/MyDecksView";
 import { ExportDialog } from "./components/ExportDialog";
 import { FirstRun } from "./components/FirstRun";
+import { HomeView } from "./components/HomeView";
 import { CardDetailDrawer } from "./components/CardDetailDrawer";
 import { Header } from "./components/Header";
+import { ActivityLog } from "./components/ActivityLog";
 import { DatabaseStatusBar } from "./components/DatabaseStatusBar";
 import { Tabs, TabPanel } from "./components/ui/Tabs";
-import { IconDeck, IconFlask, IconPulse, IconSearch, IconSparkle } from "./components/ui/icons";
+import { IconDeck, IconFlask, IconHome, IconSearch, IconSparkle } from "./components/ui/icons";
 import { useDBStatus } from "./hooks/useDBStatus";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { usePWAInstall } from "./hooks/usePWAInstall";
@@ -22,12 +24,18 @@ import { decodeShareableLink } from "./lib/deckExporter";
 import type { CardRecord } from "./lib/types";
 import type { DeckImportResult } from "./lib/deckParser";
 
-/** Top-level screens. Build -> Test is the primary flow; My decks and the card library are secondary. */
-export type AppView = "build" | "test" | "decks" | "library";
+/** Top-level screens. Home is the landing page; Build -> Test is the primary flow. */
+export type AppView = "home" | "build" | "test" | "decks" | "library";
 
-type MobilePanel = "cards" | "deck" | "generate" | "health";
-const MOBILE_PANELS: MobilePanel[] = ["cards", "deck", "generate", "health"];
-type RightTab = "generate" | "health";
+/** Build has two columns: the deck and one tool panel (Add cards / Generate / Deck health). */
+type ToolTab = "cards" | "generate" | "health";
+type MobilePanel = "deck" | ToolTab;
+const MOBILE_PANELS: MobilePanel[] = ["deck", "cards", "generate", "health"];
+const TOOL_TABS: { id: ToolTab; label: string }[] = [
+  { id: "cards", label: "Add cards" },
+  { id: "generate", label: "Generate" },
+  { id: "health", label: "Deck health" },
+];
 
 // ── Keyboard cheatsheet modal ──────────────────────────────────────────────────
 
@@ -36,6 +44,8 @@ const SHORTCUTS = [
   { key: "S",       desc: "Focus card search" },
   { key: "N",       desc: "New deck" },
   { key: "Ctrl+S",  desc: "Save current deck" },
+  { key: "H",       desc: "Home" },
+  { key: "L",       desc: "Activity log" },
   { key: "B",       desc: "Step 1: Build" },
   { key: "T",       desc: "Step 2: Test" },
   { key: "M",       desc: "My decks" },
@@ -141,12 +151,14 @@ function InstallBanner({
 // ── App ───────────────────────────────────────────────────────────────────────
 
 export default function App() {
-  const [view, setView]               = useState<AppView>("build");
+  const [view, setView]               = useState<AppView>("home");
   const [detailCard, setDetailCard]   = useState<CardRecord | null>(null);
   const [swUpdateReady, setSwUpdateReady] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>("deck");
-  const [rightTab, setRightTab]       = useState<RightTab>("generate");
+  const [rightTab, setRightTab]       = useState<ToolTab>("generate");
+  const [decksTab, setDecksTab]       = useState<"saved" | "import" | "compare">("saved");
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const [exportOpen, setExportOpen]   = useState(false);
   const [leftTab, setLeftTab]         = useState<"search" | "synergy">("search");
 
@@ -157,15 +169,16 @@ export default function App() {
   const newDeck              = useDeckStore(s => s.newDeck);
   const saveCurrentDeck      = useDeckStore(s => s.saveCurrentDeck);
   const mainCount            = useDeckStore(s => s.validation.mainCount);
+  const loadSavedDeck        = useDeckStore(s => s.loadSavedDeck);
 
   const { isInstallable, isIOS, installPrompt, dismiss: dismissInstall } = usePWAInstall();
-  // Hold the install prompt until card data exists so first run has a single call to action.
-  const showInstallBanner = (isInstallable || isIOS) && isReady;
+  // Offer install only on Home, after card data exists, so working screens stay quiet.
+  const showInstallBanner = (isInstallable || isIOS) && isReady && view === "home";
 
   const goMobile = useCallback((p: MobilePanel) => {
     setView("build");
     setMobilePanel(p);
-    if (p === "generate" || p === "health") setRightTab(p);
+    if (p !== "deck") setRightTab(p);
   }, []);
   const goGenerate = useCallback(() => goMobile("generate"), [goMobile]);
   const goSearch = useCallback(() => {
@@ -174,8 +187,23 @@ export default function App() {
     window.setTimeout(() => document.getElementById("card-search-input")?.focus(), 0);
   }, [goMobile]);
 
+  // On small screens the deck is hidden behind Generate; show it as soon as a full deck lands.
+  const prevCount = useRef(mainCount);
+  useEffect(() => {
+    if (prevCount.current < 60 && mainCount >= 60) setMobilePanel(p => (p === "generate" ? "deck" : p));
+    prevCount.current = mainCount;
+  }, [mainCount]);
+
+  /** Starting something new from Home never throws away the deck in progress. */
+  const freshDeck = useCallback(async () => {
+    if (useDeckStore.getState().validation.mainCount > 0) await saveCurrentDeck();
+    newDeck();
+  }, [newDeck, saveCurrentDeck]);
+  const openDecks = useCallback((tab: "saved" | "import" | "compare") => { setDecksTab(tab); setView("decks"); }, []);
+
   const handlersRef = useRef({
     onToggleCheatsheet: () => setCheatsheetOpen(o => !o),
+    onToggleLog: () => setLogOpen(o => !o),
     onViewChange: (v: AppView) => setView(v),
     onNewDeck: () => newDeck(),
     onSaveDeck: () => saveCurrentDeck(),
@@ -187,11 +215,12 @@ export default function App() {
 
   useEffect(() => {
     handlersRef.current.onEscape = () => {
+      if (logOpen)        { setLogOpen(false); return; }
       if (cheatsheetOpen) { setCheatsheetOpen(false); return; }
       if (exportOpen)     { setExportOpen(false); return; }
       if (detailCard)     { setDetailCard(null); return; }
     };
-  }, [cheatsheetOpen, detailCard, exportOpen]);
+  }, [cheatsheetOpen, detailCard, exportOpen, logOpen]);
 
   const stableHandlers = useCallback(() => handlersRef.current, [])();
   useKeyboardShortcuts(stableHandlers);
@@ -207,21 +236,23 @@ export default function App() {
     return () => window.removeEventListener("sw-update-ready", handler);
   }, []);
 
-  const handleDeckImported = (result: DeckImportResult) => {
+  // An import starts a new deck; the deck you were working on is saved first.
+  const handleDeckImported = async (result: DeckImportResult) => {
+    await freshDeck();
     importEntries(result.resolved, true);
     setView("build");
     setMobilePanel("deck");
   };
 
-  // On small screens only one Build column is visible at a time; on lg+ all three are.
+  // On small screens only one Build column is visible at a time; on lg+ both are.
   const col = (p: MobilePanel | MobilePanel[]) =>
     ([] as MobilePanel[]).concat(p).includes(mobilePanel) ? "flex" : "hidden lg:flex";
 
-  const bottomItems: { id: MobilePanel | "test"; label: string; icon: ReactNode }[] = [
-    { id: "cards", label: "Cards", icon: <IconSearch size={20} /> },
+  const bottomItems: { id: MobilePanel | "test" | "home"; label: string; icon: ReactNode }[] = [
+    { id: "home", label: "Home", icon: <IconHome size={20} /> },
     { id: "deck", label: "Deck", icon: <IconDeck size={20} /> },
+    { id: "cards", label: "Cards", icon: <IconSearch size={20} /> },
     { id: "generate", label: "Generate", icon: <IconSparkle size={20} /> },
-    { id: "health", label: "Health", icon: <IconPulse size={20} /> },
     { id: "test", label: "Test", icon: <IconFlask size={20} /> },
   ];
 
@@ -241,6 +272,7 @@ export default function App() {
         mainCount={mainCount}
         showNav={isReady && !isChecking}
         onHelp={() => setCheatsheetOpen(o => !o)}
+        onLog={() => setLogOpen(o => !o)}
         status={<DatabaseStatusBar onRequestImport={() => setView("library")} />}
       />
 
@@ -270,35 +302,34 @@ export default function App() {
         </main>
       ) : !isReady ? (
         <main id="main-content" className="flex-1 overflow-y-auto">
-          <FirstRun onDone={() => { refresh(); setView("build"); }} />
+          <FirstRun onDone={() => { refresh(); setView("home"); }} />
         </main>
       ) : (
         <>
           <main id="main-content" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-            {/* Build: search | deck | generate + health. Kept mounted so generator state survives navigation. */}
+            {view === "home" && (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <HomeView
+                  onGenerate={async () => { await freshDeck(); goMobile("generate"); }}
+                  onScratch={async () => { await freshDeck(); goSearch(); }}
+                  onImport={() => openDecks("import")}
+                  onContinue={() => { setView("build"); setMobilePanel("deck"); setRightTab(mainCount >= 60 ? "health" : "cards"); }}
+                  onTest={() => setView("test")}
+                  onOpenSaved={async (id) => {
+                    if (useDeckStore.getState().validation.mainCount > 0) await saveCurrentDeck();
+                    await loadSavedDeck(id);
+                    setView("build"); setMobilePanel("deck"); setRightTab("health");
+                  }}
+                  onAllDecks={() => openDecks("saved")}
+                />
+              </div>
+            )}
+
+            {/* Build: deck | one tool panel. Kept mounted so generator state survives navigation. */}
             <div
               hidden={view !== "build"}
-              className="h-full min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(300px,340px)_minmax(0,1fr)_minmax(380px,440px)]"
+              className="h-full min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(400px,460px)]"
             >
-              <section aria-label="Find cards" className={`${col("cards")} h-full min-h-0 flex-col overflow-hidden border-r hairline`}>
-                <div className="shrink-0 border-b hairline px-3 pt-2">
-                  <Tabs
-                    items={[{ id: "search", label: "Search" }, { id: "synergy", label: "Synergy ideas" }]}
-                    value={leftTab}
-                    onChange={setLeftTab}
-                    label="Find cards"
-                    idPrefix="left"
-                    className="border-b-0"
-                  />
-                </div>
-                <TabPanel idPrefix="left" id="search" active={leftTab === "search"} className="flex min-h-0 flex-1 flex-col">
-                  <CardSearchPanel onCardClick={setDetailCard} />
-                </TabPanel>
-                <TabPanel idPrefix="left" id="synergy" active={leftTab === "synergy"} className="min-h-0 flex-1 overflow-y-auto p-3">
-                  <SynergyPreAnalysisPanel onCardClick={setDetailCard} />
-                </TabPanel>
-              </section>
-
               <section aria-label="Your deck" className={`${col("deck")} h-full min-h-0 flex-col overflow-hidden border-r hairline`}>
                 <DeckPanel
                   onCardClick={setDetailCard}
@@ -306,13 +337,14 @@ export default function App() {
                   onGoSearch={goSearch}
                   onGoTest={() => setView("test")}
                   onOpenExport={() => setExportOpen(true)}
+                  toolTab={rightTab}
                 />
               </section>
 
-              <section aria-label="Generate and deck health" className={`${col(["generate", "health"])} h-full min-h-0 flex-col overflow-hidden bg-abyss-2/40`}>
-                <div className="hidden shrink-0 border-b hairline px-3 pt-2 lg:block">
+              <section aria-label="Build tools" className={`${col(["cards", "generate", "health"])} h-full min-h-0 flex-col overflow-hidden bg-abyss-2/40`}>
+                <div className="shrink-0 border-b hairline px-3 pt-2">
                   <Tabs
-                    items={[{ id: "generate", label: "Generate" }, { id: "health", label: "Deck health" }]}
+                    items={TOOL_TABS}
                     value={rightTab}
                     onChange={(t) => { setRightTab(t); setMobilePanel(t); }}
                     label="Build tools"
@@ -320,6 +352,24 @@ export default function App() {
                     className="border-b-0"
                   />
                 </div>
+                <TabPanel idPrefix="right" id="cards" active={rightTab === "cards"} className="flex min-h-0 flex-1 flex-col">
+                  <div className="shrink-0 px-3 pt-3">
+                    <Tabs
+                      items={[{ id: "search", label: "Search" }, { id: "synergy", label: "Synergy ideas" }]}
+                      value={leftTab}
+                      onChange={setLeftTab}
+                      label="Find cards"
+                      idPrefix="left"
+                      variant="segmented"
+                    />
+                  </div>
+                  <TabPanel idPrefix="left" id="search" active={leftTab === "search"} className="flex min-h-0 flex-1 flex-col">
+                    <CardSearchPanel onCardClick={setDetailCard} />
+                  </TabPanel>
+                  <TabPanel idPrefix="left" id="synergy" active={leftTab === "synergy"} className="min-h-0 flex-1 overflow-y-auto p-3">
+                    <SynergyPreAnalysisPanel onCardClick={setDetailCard} />
+                  </TabPanel>
+                </TabPanel>
                 <TabPanel idPrefix="right" id="generate" active={rightTab === "generate"} className="min-h-0 flex-1 overflow-y-auto p-4">
                   <GeneratorPanel />
                 </TabPanel>
@@ -335,14 +385,14 @@ export default function App() {
 
             {view === "decks" && (
               <div className="min-h-0 flex-1 overflow-y-auto">
-                <MyDecksView onOpenDeck={() => { setView("build"); setMobilePanel("deck"); }} onImported={handleDeckImported} />
+                <MyDecksView tab={decksTab} onTabChange={setDecksTab} onOpenDeck={() => { setView("build"); setMobilePanel("deck"); }} onImported={handleDeckImported} />
               </div>
             )}
 
             {view === "library" && (
               <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-8">
                 <div className="mx-auto w-full max-w-2xl space-y-4">
-                  <button type="button" className="btn-ghost" onClick={() => setView("build")}>Back to Build</button>
+                  <button type="button" className="btn-ghost" onClick={() => setView("home")}>Back to Home</button>
                   <BulkImporter onImportDone={() => { refresh(); }} />
                 </div>
               </div>
@@ -353,12 +403,14 @@ export default function App() {
           <nav aria-label="Sections" className="shrink-0 border-t hairline bg-abyss-2/95 pb-[env(safe-area-inset-bottom)] lg:hidden">
             <ul className="grid grid-cols-5">
               {bottomItems.map((it) => {
-                const on = it.id === "test" ? view === "test" : view === "build" && mobilePanel === it.id;
+                const on = it.id === "test" || it.id === "home"
+                  ? view === it.id
+                  : view === "build" && (mobilePanel === it.id || (it.id === "generate" && mobilePanel === "health"));
                 return (
                   <li key={it.id}>
                     <button
                       type="button"
-                      onClick={() => (it.id === "test" ? setView("test") : goMobile(it.id))}
+                      onClick={() => (it.id === "test" || it.id === "home" ? setView(it.id) : goMobile(it.id))}
                       aria-current={on ? "page" : undefined}
                       className={`flex min-h-[56px] w-full flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${on ? "text-gold" : "text-ink-subtle hover:text-ink"}`}
                     >
@@ -378,6 +430,8 @@ export default function App() {
       {detailCard && (
         <CardDetailDrawer card={detailCard} onClose={() => setDetailCard(null)} />
       )}
+
+      {logOpen && <ActivityLog onClose={() => setLogOpen(false)} />}
 
       {cheatsheetOpen && (
         <ShortcutModal onClose={() => setCheatsheetOpen(false)} />

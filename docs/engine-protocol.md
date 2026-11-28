@@ -115,6 +115,7 @@ Request:
   "opponentAiProfile": "string (1..64)",      // optional
   "perGameTimeoutSec": 10..3600,              // optional, default 120
   "format": "string (1..64)",                 // optional, e.g. "Standard"
+  "reviewGames": 0..20,                       // optional, default 10: games that carry a turn-by-turn review
   "bestOf": 1                                 // v1 supports single games only
 }
 ```
@@ -147,10 +148,39 @@ Response: `202 { "jobId": "string (1..64, [A-Za-z0-9_-])" }`
   "aiPoorCards": ["oracleId"],          // 0..500
   "durationMs": int >= 0,
   "gameRecords": [                      // optional, 0..games entries
-    { "game": 1..games, "outcome": "win"|"loss"|"draw"|"timeout", "turns": 0..1000, "onPlay": bool }
+    { "game": 1..games, "outcome": "win"|"loss"|"draw"|"timeout", "turns": 0..1000, "onPlay": bool,
+      "review": GameReview }            // optional, see below
   ]
 }
 ```
+
+`GameReview` is an optional, bounded record of one game, written from the
+deck's point of view. Player names are replaced with `You` (the tested deck)
+and `Opponent`; engine card ids are removed.
+
+```jsonc
+{
+  "pregame": [ReviewEvent],              // mulligan decisions
+  "turns": [{                            // 0..1000
+    "turn": 1..1000,                     // game turn; both players' turns count
+    "active": "you" | "opponent",
+    "title": "string (0..400)",
+    "start": ReviewBoard,                // optional: public board at the start of the turn
+    "events": [ReviewEvent]
+  }],
+  "end": ReviewBoard,                    // optional: board when the game ended
+  "truncated": bool                      // true when the bridge hit its event cap
+}
+ReviewEvent = { "type": string (1..32), "text": "string (1..400)", "card": "string (1..200)" /* optional */ }
+ReviewBoard = { "you": ReviewSide, "opponent": ReviewSide }   // both optional
+ReviewSide  = { "life": int, "hand": int, "library": int, "lands": int, "creatures": int, "graveyard": int }
+```
+
+Known event types are `game_outcome`, `turn`, `mulligan`, `zone_change`,
+`player_control`, `damage`, `life`, `land`, `discard`, `combat`,
+`information`, `stack_resolve`, `stack_add` and `effect_replaced`; the client
+maps anything else to `other`. A game has at most 600 events in total. A review
+that fails validation is dropped on its own: the game's counts are still used.
 
 The client **recomputes** every derived number (win rate, interval) from the
 raw counts. It never trusts a bridge-supplied rate.
