@@ -97,7 +97,7 @@ function Stats({ side, label }: { side?: ReviewSide; label: string }) {
   );
 }
 
-function TurnCell({ turn, who, showAll, first }: { turn?: ReviewTurn; who: "you" | "opponent"; showAll: boolean; first?: boolean }) {
+function TurnCell({ turn, who, showAll, first, round }: { turn?: ReviewTurn; who: "you" | "opponent"; showAll: boolean; first?: boolean; round: number }) {
   if (!turn) return <div className="hidden rounded-lg border border-dashed border-line p-3 md:block" aria-hidden="true" />;
   const events = showAll ? turn.events : turn.events.filter(isKeyEvent);
   const side = turn.start?.[who];
@@ -105,7 +105,7 @@ function TurnCell({ turn, who, showAll, first }: { turn?: ReviewTurn; who: "you"
     <section className={`min-w-0 rounded-lg border p-3 ${first ? "order-first md:order-none" : ""} ${who === "you" ? "border-gold/25 bg-gold/[0.04]" : "border-flame/25 bg-flame/[0.04]"}`}
       aria-label={`Turn ${turn.turn}, ${who === "you" ? "your turn" : "opponent's turn"}`}>
       <header className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2">
-        <h4 className="text-sm font-semibold text-ink">{who === "you" ? "Your turn" : "Opponent's turn"} <span className="font-normal text-ink-subtle">(turn {turn.turn})</span></h4>
+        <h4 className="text-sm font-semibold text-ink">{who === "you" ? "Your turn" : "Opponent's turn"} {round} <span className="font-normal text-ink-subtle">(game turn {turn.turn})</span></h4>
         <Stats side={side} label={who === "you" ? "You" : "Opponent"} />
       </header>
       {events.length === 0
@@ -152,9 +152,9 @@ function GameDetail({ game, showAll }: { game: GameRecord; showAll: boolean }) {
             <span className="order-first text-xs font-semibold text-ink-subtle md:order-none md:pt-3 md:text-center">
               <span className="md:hidden">Round </span>{r.n}
             </span>
-            <TurnCell turn={r.you} who="you" showAll={showAll} />
+            <TurnCell turn={r.you} who="you" showAll={showAll} round={r.n} />
             {/* On one column (mobile) whoever went first in the round is listed first. */}
-            <TurnCell turn={r.opponent} who="opponent" showAll={showAll} first={!!r.opponent && (!r.you || r.opponent.turn < r.you.turn)} />
+            <TurnCell turn={r.opponent} who="opponent" showAll={showAll} round={r.n} first={!!r.opponent && (!r.you || r.opponent.turn < r.you.turn)} />
           </li>
         ))}
       </ol>

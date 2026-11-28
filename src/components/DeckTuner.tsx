@@ -6,14 +6,18 @@ import type { CardRecord } from "../lib/types";
 import {
   DEFAULT_TUNER_SETTINGS,
   analyzeGames,
+  reportFromRuns,
   suggestChanges,
+  type EvidenceRun,
   type CardPerf,
   type Strength,
   type Suggestion,
   type TunerSettings,
 } from "../lib/feedback/deckFeedback";
 import { useDeckStore } from "../store/deckStore";
-import { deckSignature, useTestStore } from "../store/testStore";
+import { deckSignature, useTestStore, type TrialChange } from "../store/testStore";
+import { failedAdds, useEvidence } from "../lib/feedback/evidenceLedger";
+import { findReplacements, type Replacement } from "../lib/feedback/replacements";
 import { requestFillWithGenerator } from "../lib/uiIntent";
 import { appLog } from "../lib/appLog";
 import { IconChevron, IconLock, IconMinus, IconPlus } from "./ui/icons";
@@ -60,11 +64,17 @@ interface UndoSnapshot { label: string; rows: { card: CardRecord; qty: number }[
  * which earned more copies, and whether the land count looks off. Every
  * suggestion is editable; nothing changes until "Apply".
  */
-export function DeckTuner({ results, mainEntries, running, onRetest }: {
+export function DeckTuner({ results, runs, protectedIds, mainEntries, running, onRetest, onTrial }: {
   results: readonly MatchupOutcome[];
+  /** Stored evidence for this deck; pooled when present. */
+  runs?: readonly EvidenceRun[];
+  /** Seeds: never suggested as cuts. */
+  protectedIds?: readonly string[];
   mainEntries: readonly DeckEntry[];
   running: boolean;
   onRetest: () => void;
+  /** Test the planned changes head-to-head before applying them. */
+  onTrial?: (changes: TrialChange[]) => void;
 }) {
   const format = useDeckStore((s) => s.format);
   const pins = useDeckStore((s) => s.pins);
@@ -86,10 +96,33 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
   }, [focusId, results]);
 
   const matchups = useMemo(() => results.map((o) => ({ archetypeId: o.archetypeId, name: o.name, metaShare: o.metaShare, games: o.run.gameRecords ?? [] })), [results]);
-  const report = useMemo(() => analyzeGames(matchups, mainEntries, settings.weighting), [matchups, mainEntries, settings.weighting]);
+  const report = useMemo(
+    () => (runs && runs.length > 0 ? reportFromRuns(runs, mainEntries, settings.weighting) : analyzeGames(matchups, mainEntries, settings.weighting)),
+    [runs, matchups, mainEntries, settings.weighting],
+  );
+  const protect = useMemo(() => new Set(protectedIds ?? []), [protectedIds]);
   const byId = useMemo(() => new Map(mainEntries.map((e) => [e.card.oracleId, e])), [mainEntries]);
   const maxCopies = useMemo(() => (id: string) => { const e = byId.get(id); return e ? maxCopiesForCard(e.card, format) : 4; }, [byId, format]);
-  const set = useMemo(() => suggestChanges(report, settings, maxCopies, pins), [report, settings, maxCopies, pins]);
+  const set = useMemo(() => suggestChanges(report, settings, maxCopies, pins, protect), [report, settings, maxCopies, pins, protect]);
+
+  // New cards to try in place of each cut, from the local card database.
+  const ev = useEvidence((s) => s.decks[activeDeckId]);
+  const cutKey = set.suggestions.filter((x) => x.delta < 0 && x.kind !== "cutLand").map((x) => x.oracleId).join("|");
+  const [replacements, setReplacements] = useState<Map<string, Replacement[]>>(new Map());
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const cutCards = cutKey ? cutKey.split("|").map((id) => byId.get(id)?.card).filter((c): c is CardRecord => !!c) : [];
+    if (cutCards.length === 0) { setReplacements(new Map()); return; }
+    let alive = true;
+    void findReplacements(cutCards, mainEntries, { format, exclude: failedAdds(ev) })
+      .then((m) => {
+        if (!alive) return;
+        setReplacements(m);
+        setPicks(Object.fromEntries([...m].map(([id, list]) => [id, list[0]?.card.oracleId ?? ""])));
+      })
+      .catch((e) => appLog.warn("deck", "Could not look up replacement cards.", e));
+    return () => { alive = false; };
+  }, [cutKey, format]);
 
   // The plan: oracleId -> planned change. Reset to the suggestions whenever they change.
   const [plan, setPlan] = useState<Record<string, number>>({});
@@ -103,8 +136,28 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
 
   const mainCount = mainEntries.reduce((n, e) => n + e.quantity, 0);
   const planned = Object.entries(plan).filter(([, d]) => d !== 0);
-  const after = mainCount + planned.reduce((n, [, d]) => n + d, 0);
+  const afterPlan = mainCount + planned.reduce((n, [, d]) => n + d, 0);
   const target = mainCount >= 60 ? Math.max(60, mainCount) : 60;
+  // Each cut's chosen replacement fills its slots, while slots are open.
+  const newCards: { cutId: string; rep: Replacement; qty: number }[] = [];
+  {
+    let open = target - afterPlan;
+    for (const sug of set.suggestions) {
+      if (sug.delta >= 0 || open <= 0) continue;
+      const pick = picks[sug.oracleId];
+      const rep = replacements.get(sug.oracleId)?.find((r) => r.card.oracleId === pick);
+      if (!rep) continue;
+      const qty = Math.min(-(plan[sug.oracleId] ?? 0), open, maxCopiesForCard(rep.card, format));
+      if (qty <= 0) continue;
+      newCards.push({ cutId: sug.oracleId, rep, qty });
+      open -= qty;
+    }
+  }
+  const after = afterPlan + newCards.reduce((n, x) => n + x.qty, 0);
+  const changeList = (): TrialChange[] => [
+    ...planned.map(([id, d]) => ({ oracleId: id, name: byId.get(id)?.card.name ?? id, delta: d })),
+    ...newCards.map((x) => ({ oracleId: x.rep.card.oracleId, name: x.rep.card.name, delta: x.qty, card: x.rep.card })),
+  ];
   const limits = (id: string) => {
     const have = byId.get(id)?.quantity ?? 0;
     return { min: -(have - (pins[id] ?? 0)), max: maxCopies(id) - have };
@@ -115,7 +168,7 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
   };
 
   const apply = () => {
-    if (planned.length === 0) return;
+    if (planned.length === 0 && newCards.length === 0) return;
     const store = useDeckStore.getState();
     const snap: UndoSnapshot = { label: "", rows: [] };
     const changes: string[] = [];
@@ -127,6 +180,13 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
       store.setQuantity(id, "main", e.quantity + d);
       changes.push(`${signed(d)} ${e.card.name}`);
       changeSet.push({ oracleId: id, name: e.card.name, delta: d });
+    }
+    for (const x of newCards) {
+      store.addCard(x.rep.card, "main");
+      useDeckStore.getState().setQuantity(x.rep.card.oracleId, "main", x.qty);
+      snap.rows.push({ card: x.rep.card, qty: 0 });
+      changes.push(`+${x.qty} ${x.rep.card.name}`);
+      changeSet.push({ oracleId: x.rep.card.oracleId, name: x.rep.card.name, delta: x.qty });
     }
     snap.label = changes.join(", ");
     setUndo(snap);
@@ -189,7 +249,10 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
           <h3 id="tuner-title" className="text-sm font-semibold text-parchment">3. Suggested changes</h3>
-          <p className="text-xs text-ink-muted">From {report.gamesRaw} game{report.gamesRaw === 1 ? "" : "s"}{report.gamesRaw < 30 ? ". Leads to try, then test again" : ""}.</p>
+          <p className="text-xs text-ink-muted">
+            From {report.gamesRaw} game{report.gamesRaw === 1 ? "" : "s"}{report.runs > 1 ? ` across ${report.runs} test runs of this deck` : ""}. Each card only counts games it was in the deck for.
+            {protect.size > 0 && " Seed cards are never suggested as cuts."}
+          </p>
         </div>
         {!undo && (
           <div role="radiogroup" aria-label="How much to change" className="inline-flex rounded-lg border border-line p-0.5">
@@ -223,15 +286,51 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
                   : <p className="py-2 text-xs text-ink-subtle">Nothing.</p>}
               </div>
               <div className="mt-3 md:mt-0">
-                <p className="eyebrow border-b hairline pb-1">Put in {inN > 0 && `(${inN})`}</p>
-                {ins.length ? <ul className="divide-y divide-line">{ins.map(row)}</ul>
-                  : <p className="py-2 text-xs text-ink-subtle">{set.openSlots > 0 ? `${set.openSlots} open slot${set.openSlots === 1 ? "" : "s"}: add cards yourself or let the generator fill them after applying.` : "Nothing."}</p>}
+                <p className="eyebrow border-b hairline pb-1">Put in {inN + newCards.reduce((n, x) => n + x.qty, 0) > 0 && `(${inN + newCards.reduce((n, x) => n + x.qty, 0)})`}</p>
+                {ins.length > 0 && <ul className="divide-y divide-line">{ins.map(row)}</ul>}
+                {outs.some((o) => (replacements.get(o.oracleId)?.length ?? 0) > 0) && (
+                  <ul className="divide-y divide-line" aria-label="New cards to try">
+                    {outs.filter((o) => (replacements.get(o.oracleId)?.length ?? 0) > 0).map((o) => {
+                      const list = replacements.get(o.oracleId)!;
+                      const chosen = newCards.find((x) => x.cutId === o.oracleId);
+                      const pick = list.find((r) => r.card.oracleId === picks[o.oracleId]);
+                      return (
+                        <li key={`new:${o.oracleId}`} className={`py-2 ${chosen ? "" : "opacity-60"}`}>
+                          <label className="flex flex-wrap items-center gap-2 text-sm">
+                            <span className="text-xs text-ink-subtle">New, for {o.name}:</span>
+                            <select className="field w-auto min-w-0 max-w-full py-1 text-sm" value={picks[o.oracleId] ?? ""} aria-label={`Replacement for ${o.name}`}
+                              onChange={(e) => setPicks((p) => ({ ...p, [o.oracleId]: e.target.value }))}>
+                              {list.map((r) => <option key={r.card.oracleId} value={r.card.oracleId}>{r.card.name}</option>)}
+                              <option value="">Leave the slot open</option>
+                            </select>
+                            {chosen && <span className="text-xs tabular-nums text-flame-light">+{chosen.qty}</span>}
+                          </label>
+                          {pick && chosen && <p className="mt-0.5 text-xs leading-snug text-ink-muted">{pick.why}</p>}
+                          {pick && !chosen && <p className="mt-0.5 text-xs leading-snug text-ink-muted">No open slot: the cards above already fill it. Lower one of them to try {pick.card.name} instead.</p>}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                {ins.length === 0 && newCards.length === 0 && (
+                  <p className="py-2 text-xs text-ink-subtle">{after < target ? `${target - after} open slot${target - after === 1 ? "" : "s"}: pick a new card, add cards yourself, or let the generator fill them after applying.` : "Nothing."}</p>
+                )}
               </div>
             </div>
           ) : (
             <p className="mt-3 text-sm text-ink-muted">{set.notes[0]}</p>
           )}
           {set.suggestions.length > 0 && set.notes.filter((x) => !/slot/.test(x)).map((x) => <p key={x} className="mt-2 text-xs text-ink-subtle">{x}</p>)}
+          {set.watching.length > 0 && (
+            <div className="mt-3 rounded-lg bg-abyss-2/60 p-3" data-testid="tuner-watching">
+              <p className="text-xs font-semibold text-ink">Watching: these look weak but need more games before a change</p>
+              <ul className="mt-1 grid grid-cols-1 gap-x-6 gap-y-0.5 text-xs text-ink-muted sm:grid-cols-2">
+                {set.watching.map((w) => (
+                  <li key={w.oracleId}><span className="text-ink">{w.name}</span>: cast in {w.casts} of {w.needCasts} games needed{w.moreGames > 0 ? `, about ${w.moreGames} more games` : ""}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t hairline pt-3">
             <button type="button" className={`btn-ghost text-xs ${panel === "options" ? "text-ink" : ""}`} aria-expanded={panel === "options"} onClick={() => setPanel((p) => (p === "options" ? "none" : "options"))}>
@@ -241,8 +340,14 @@ export function DeckTuner({ results, mainEntries, running, onRetest }: {
               <IconChevron size={12} className={panel === "cards" ? "rotate-90" : ""} /> All cards
             </button>
             <p className={`ml-auto text-sm tabular-nums ${after === target ? "text-ink-muted" : "text-ember-ink"}`}>Deck after: <strong className="text-ink">{after}</strong>/{target}</p>
-            <button type="button" className="btn-primary" disabled={planned.length === 0 || running} onClick={apply}>
-              Apply {planned.length} change{planned.length === 1 ? "" : "s"}
+            {onTrial && (
+              <button type="button" className="btn-primary" disabled={planned.length + newCards.length === 0 || running} onClick={() => onTrial(changeList())}
+                title="Play the deck with these changes against the same opponents, then keep whichever list won more">
+                Test these changes
+              </button>
+            )}
+            <button type="button" className={onTrial ? "btn-secondary" : "btn-primary"} disabled={planned.length + newCards.length === 0 || running} onClick={apply}>
+              {onTrial ? "Apply without testing" : `Apply ${planned.length + newCards.length} change${planned.length + newCards.length === 1 ? "" : "s"}`}
             </button>
           </div>
 

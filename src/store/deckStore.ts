@@ -26,7 +26,11 @@ export interface DeckState {
   // Multi-deck
   savedDecks: SavedDeck[];
   loadSavedDecks: () => Promise<void>;
-  saveCurrentDeck: () => Promise<void>;
+  /** Save the active deck. `silent` skips the activity-log line (used by autosave). */
+  saveCurrentDeck: (options?: { silent?: boolean }) => Promise<void>;
+  /** The deck as it was right before the last generator run, for one-click undo. */
+  previousVersion: { entries: DeckEntry[]; deckName: string; pins: Record<string, number>; format: ConstructedFormat } | null;
+  restorePreviousVersion: () => void;
   loadSavedDeck: (id: string) => Promise<void>;
   deleteSavedDeck: (id: string) => Promise<void>;
   renameSavedDeck: (id: string, name: string) => Promise<void>;
@@ -36,7 +40,7 @@ export interface DeckState {
   /** Bounded, atomic import; returns the number of copies actually added. */
   importEntries: (entries: DeckEntry[], replace: boolean) => number;
   /** Generated results are accepted atomically, unlike diagnostic manual editing. */
-  applyGeneratedDeck: (entries: DeckEntry[], format: ConstructedFormat, name?: string) => ValidationResult;
+  applyGeneratedDeck: (entries: DeckEntry[], format: ConstructedFormat, name?: string, options?: { keepPrevious?: boolean }) => ValidationResult;
   removeCard: (oracleId: string, board: "main" | "side") => void;
   setQuantity: (oracleId: string, board: "main" | "side", qty: number) => void;
   moveCard: (oracleId: string, from: "main" | "side", to: "main" | "side") => void;
@@ -109,6 +113,7 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
   format: "standard",
   entries: [],
   pins: {},
+  previousVersion: null,
   savedDecks: [],
   validation: {
     legal: false,
@@ -125,7 +130,7 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
     set({ savedDecks: decks });
   },
 
-  async saveCurrentDeck() {
+  async saveCurrentDeck(options) {
     const { activeDeckId, deckName, entries, pins, format } = get();
     const record: SavedDeck = {
       id:        activeDeckId,
@@ -146,7 +151,7 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
       record.draws  = existing.draws;
     }
     await db.savedDecks.put(record);
-    appLog.info("deck", `Saved "${deckName || "Untitled deck"}".`);
+    if (!options?.silent) appLog.info("deck", `Saved "${deckName || "Untitled deck"}".`);
     const decks = await db.savedDecks.orderBy("updatedAt").reverse().toArray();
     set({ savedDecks: decks });
   },
@@ -181,6 +186,7 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
 
     const format = saved.format ?? "standard";
     set({
+      previousVersion: null,
       activeDeckId: saved.id,
       deckName:     saved.name,
       entries,
@@ -219,6 +225,7 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
       format:       "standard",
       entries,
       pins:         {},
+      previousVersion: null,
       ...revalidate(entries),
     });
   },
@@ -279,7 +286,7 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
     return added;
   },
 
-  applyGeneratedDeck(incoming, format, name) {
+  applyGeneratedDeck(incoming, format, name, options) {
     assertDeckBudget(incoming);
     const current = get();
     const entries = incoming.map((entry) => {
@@ -300,8 +307,18 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
       }
     }
     if (!checked.validation.legal) return checked.validation;
-    set({ entries, format, ...(name === undefined ? {} : { deckName: name }), ...checked });
+    const previousVersion = options?.keepPrevious ? current.previousVersion : current.entries.length > 0
+      ? { entries: current.entries, deckName: current.deckName, pins: { ...current.pins }, format: current.format }
+      : null;
+    set({ entries, format, previousVersion, ...(name === undefined ? {} : { deckName: name }), ...checked });
     return checked.validation;
+  },
+
+  restorePreviousVersion() {
+    const prev = get().previousVersion;
+    if (!prev) return;
+    set({ entries: prev.entries, deckName: prev.deckName, pins: prev.pins, format: prev.format, previousVersion: null, ...revalidate(prev.entries, prev.format) });
+    appLog.info("deck", "Went back to the deck from before generating.");
   },
 
   removeCard(oracleId, board) {

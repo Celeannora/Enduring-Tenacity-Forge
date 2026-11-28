@@ -25,20 +25,44 @@ import { MatchReview } from "./MatchReview";
 import { DeckTuner } from "./DeckTuner";
 import { AddOpponentDialog, OpponentDeckDialog } from "./OpponentDecks";
 import { useCustomOpponents, isCustomOpponent } from "../lib/customOpponents";
-import { deckSignature, useTestStore, type Scope, type RunSummary } from "../store/testStore";
+import { deckSignature, useTestStore, type Scope, type RunSummary, type TrialChange } from "../store/testStore";
+import { extractGames, type EvidenceRun } from "../lib/feedback/deckFeedback";
+import { compareRates, useEvidence } from "../lib/feedback/evidenceLedger";
+import type { DeckEntry } from "../lib/legality";
 
 const GAUNTLET = gauntletJson as GauntletSnapshot;
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
-const GAMES_CHOICES = [4, 10, 20, 50, 100];
+const GAMES_CHOICES = [12, 20, 30, 50, 100];
+/** Measured seconds per game on this computer, remembered between visits. */
+const SPEED_KEY = "etf-forge-speed-v1";
+const DEFAULT_SEC_PER_GAME = 6;
+function loadSpeed(): number {
+  try { const v = Number(JSON.parse(localStorage.getItem(SPEED_KEY) ?? "null")?.secPerGame); return v > 0.5 && v < 120 ? v : DEFAULT_SEC_PER_GAME; } catch { return DEFAULT_SEC_PER_GAME; }
+}
+function saveSpeed(sec: number) {
+  try { localStorage.setItem(SPEED_KEY, JSON.stringify({ secPerGame: sec, at: Date.now() })); } catch { /* ignore */ }
+}
+const toMatchupGames = (o: MatchupOutcome) => ({ archetypeId: o.archetypeId, name: o.name, metaShare: o.metaShare, games: o.run.gameRecords ?? [] });
+const deckRecord = (entries: readonly DeckEntry[]) => Object.fromEntries(entries.filter((e) => e.board === "main").map((e) => [e.card.oracleId, e.quantity]));
+/** Main deck after applying changes; new cards need their record in the change. */
+function withChanges(entries: readonly DeckEntry[], changes: readonly TrialChange[]): DeckEntry[] {
+  const out = entries.filter((e) => e.board === "main").map((e) => ({ ...e }));
+  for (const c of changes) {
+    const e = out.find((x) => x.card.oracleId === c.oracleId);
+    if (e) e.quantity += c.delta;
+    else if (c.card && c.delta > 0) out.push({ card: c.card, quantity: c.delta, board: "main" });
+  }
+  return out.filter((e) => e.quantity > 0);
+}
 
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? "n/a" : `${(n * 100).toFixed(0)}%`);
 const range = (ci: [number, number] | null) => (ci ? `${pct(ci[0])} to ${pct(ci[1])}` : "");
 
 const BY_SHARE = [...GAUNTLET.archetypes].sort((a, b) => b.metaShare - a.metaShare);
 const SCOPES: { id: Scope; label: string; blurb: string; opponents: number; games: number }[] = [
-  { id: "quick", label: "Quick check", blurb: "Top 3 decks, 4 games each. An early signal, not a ranking.", opponents: 3, games: 4 },
-  { id: "top5", label: "Top 5 decks", blurb: "The five most played decks, 10 games each.", opponents: 5, games: 10 },
-  { id: "full", label: "Full field", blurb: `All ${GAUNTLET.archetypes.length} decks, 10 games each. Runs in the background.`, opponents: GAUNTLET.archetypes.length, games: 10 },
+  { id: "quick", label: "Quick check", blurb: "Top 5 decks, 12 games each. Enough to spot a clear problem.", opponents: 5, games: 12 },
+  { id: "top8", label: "Top 8 decks", blurb: "The eight most played decks, 20 games each.", opponents: 8, games: 20 },
+  { id: "full", label: "Full field", blurb: `All ${GAUNTLET.archetypes.length} decks, 20 games each. Runs in the background.`, opponents: GAUNTLET.archetypes.length, games: 20 },
   { id: "custom", label: "Custom", blurb: "Pick opponents and games per matchup yourself.", opponents: 0, games: 0 },
 ];
 
@@ -104,7 +128,7 @@ export function ForgeSimPanel() {
   const [adding, setAdding] = useState(false);
   // First visit: the Quick check preset.
   useEffect(() => {
-    if (useTestStore.getState().selected.length === 0 && !useTestStore.getState().tested) setSelected(defaultOpponents(GAUNTLET.archetypes, 3));
+    if (useTestStore.getState().selected.length === 0 && !useTestStore.getState().tested) setSelected(defaultOpponents(GAUNTLET.archetypes, SCOPES[0].opponents));
   }, [setSelected]);
   // Forget custom opponents that were deleted.
   useEffect(() => {
@@ -182,8 +206,33 @@ export function ForgeSimPanel() {
   const poor = support?.filter((s) => s.aiPlayable === "poor") ?? [];
   const nameOf = (oracleId: string) => [...myDeck.main, ...myDeck.side].find((e) => e.card.oracleId === oracleId)?.card.name ?? oracleId;
 
+  const addRun = useEvidence((s) => s.addRun);
+  const addTrial = useEvidence((s) => s.addTrial);
+  const settleTrial = useEvidence((s) => s.settleTrial);
+  const evidence = useEvidence((s) => s.decks[activeDeckId]);
+  const trial = useTestStore((s) => s.trial), setTrial = useTestStore((s) => s.setTrial);
+  const [storedSpeed, setStoredSpeed] = useState(loadSpeed);
+
+  /** Remember this computer's speed and store the games as card evidence. */
+  const afterRun = (deckId: string, entries: readonly DeckEntry[], signature: string, done: readonly MatchupOutcome[]) => {
+    const t = done.reduce((acc, o) => ({ ms: acc.ms + o.run.durationMs, games: acc.games + o.run.games }), { ms: 0, games: 0 });
+    if (t.games >= 4) {
+      const measuredSec = t.ms / t.games / 1000;
+      const next = storedSpeed === DEFAULT_SEC_PER_GAME ? measuredSec : 0.5 * storedSpeed + 0.5 * measuredSec;
+      saveSpeed(next);
+      setStoredSpeed(next);
+    }
+    const { games: facts } = extractGames(done.map(toMatchupGames), entries);
+    if (facts.length > 0) {
+      const run: EvidenceRun = { at: Date.now(), signature, deck: deckRecord(entries), games: facts };
+      addRun(deckId, run);
+    }
+  };
+
   const start = async () => {
     if (!engine || running) return;
+    const { selected, games, scope } = useTestStore.getState();
+    const startEntries = mainEntries;
     setError(null);
     setResults([]);
     setRunning(true);
@@ -222,6 +271,7 @@ export function ForgeSimPanel() {
       const done = useTestStore.getState().results;
       if (done.length > 0) {
         const sum = summarizeGauntlet(done);
+        afterRun(deckId, startEntries, signature, done);
         recordRun(deckId, {
           at: Date.now(), signature, scope: scopeLabel,
           wins: done.reduce((n, o) => n + o.run.wins, 0), losses: done.reduce((n, o) => n + o.run.losses, 0),
@@ -235,7 +285,7 @@ export function ForgeSimPanel() {
   const summary = summarizeGauntlet(results);
   // Measured seconds per game from finished matchups; real Standard decks typically take 15-40 s per game.
   const measured = results.reduce((acc, o) => ({ ms: acc.ms + o.run.durationMs, games: acc.games + o.run.games }), { ms: 0, games: 0 });
-  const secPerGame = measured.games > 0 ? measured.ms / measured.games / 1000 : 25;
+  const secPerGame = measured.games > 0 ? measured.ms / measured.games / 1000 : storedSpeed;
   const minutesFor = (n: number) => Math.max(1, Math.round((n * secPerGame) / 60));
   const estimateMin = minutesFor(selected.length * games);
   const [showOpponents, setShowOpponents] = useState(false);
@@ -248,7 +298,107 @@ export function ForgeSimPanel() {
     setSelected(BY_SHARE.slice(0, preset.opponents).map((a) => a.id));
     setGames(preset.games);
   };
-  const retest = (id: string) => { setScope("custom"); setSelected([id]); setGames(20); };
+  /** More games against one deck, started right away. */
+  const retest = (id: string) => { setScope("custom"); setSelected([id]); setGames(30); void start(); };
+
+  // ── Head-to-head: the current list against the list with changes ──
+  const startTrial = async (changes: TrialChange[]) => {
+    if (!engine || running || results.length === 0 || !tested) return;
+    const opponents = results.map((o) => o.archetypeId);
+    const perMatchup = tested.games;
+    const variantEntries = withChanges(mainEntries, changes);
+    const baseSignature = deckSignature(mainEntries);
+    const deckId = activeDeckId;
+    const at = Date.now();
+    setTrial({ at, deckId, baseSignature, changes, opponents, games: perMatchup, status: "running", results: [] });
+    setRunning(true);
+    setError(null);
+    const ctrl = new AbortController();
+    setAbort(ctrl);
+    const label = changes.map((c) => `${c.delta > 0 ? "+" : ""}${c.delta} ${c.name}`).join(", ");
+    appLog.info("test", `Testing changes against the current list: ${label}.`, `${opponents.length} opponents, ${perMatchup} games each`);
+    const done: MatchupOutcome[] = [];
+    try {
+      const variantDeck = toEngineDeck({
+        name: `${deckName || "My deck"} (with changes)`,
+        mainboard: variantEntries.map((e) => ({ quantity: e.quantity, card: e.card })),
+        sideboard: sideEntries.map((e) => ({ quantity: e.quantity, card: e.card })),
+      });
+      const chosen = allOpponents.filter((a) => opponents.includes(a.id));
+      const decks = await resolveGauntletDecks(chosen, lookupCards);
+      await runGauntlet(engine, variantDeck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
+        games: perMatchup,
+        seed: Math.floor(Math.random() * 0xffffffff) >>> 0,
+        aiProfile,
+        signal: ctrl.signal,
+        onProgress: setProgress,
+        onMatchup: (o) => { done.push(o); setTrial((t) => (t && t.at === at ? { ...t, results: [...t.results, o] } : t)); },
+      });
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") { setError((e as Error).message); appLog.error("test", "The comparison stopped with an error.", e); }
+    } finally {
+      setRunning(false);
+      setProgress(null);
+      setAbort(null);
+      if (done.length > 0) {
+        afterRun(deckId, variantEntries, deckSignature(variantEntries), done);
+        const base = baseRecord(baseSignature, opponents);
+        const variant = done.reduce((acc, o) => ({ wins: acc.wins + o.run.wins, losses: acc.losses + o.run.losses }), { wins: 0, losses: 0 });
+        const cmp = compareRates(base, variant);
+        addTrial(deckId, { at, changes: changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })), base, variant, diff: cmp.diff, ci95: cmp.ci95, outcome: "pending" });
+        appLog.success("test", `With changes: ${variant.wins}-${variant.losses}; current list: ${base.wins}-${base.losses}.`);
+      }
+      setTrial((t) => (t && t.at === at ? { ...t, status: ctrl.signal.aborted ? "stopped" : "done" } : t));
+    }
+  };
+
+  /** Pooled record of the current list against the given opponents, over every stored run of that exact list. */
+  const baseRecord = (signature: string, opponents: readonly string[]) => {
+    const runs = useEvidence.getState().decks[activeDeckId]?.runs ?? [];
+    let wins = 0, losses = 0;
+    for (const r of runs) {
+      if (r.signature !== signature) continue;
+      for (const g of r.games) {
+        if (!opponents.includes(g.m)) continue;
+        if (g.w === 1) wins++;
+        else if (g.w === 0) losses++;
+      }
+    }
+    return { wins, losses };
+  };
+
+  const keepTrial = async () => {
+    if (!trial) return;
+    const changes = trial.changes;
+    for (const c of changes) {
+      const st = useDeckStore.getState();
+      const e = st.entries.find((x) => x.board === "main" && x.card.oracleId === c.oracleId);
+      if (!e && c.card) st.addCard(c.card, "main");
+      useDeckStore.getState().setQuantity(c.oracleId, "main", Math.max(0, (e?.quantity ?? 0) + c.delta));
+    }
+    settleTrial(trial.deckId, trial.at, "kept");
+    const nowMain = useDeckStore.getState().entries.filter((x) => x.board === "main");
+    const signature = deckSignature(nowMain);
+    const label = changes.map((c) => `${c.delta > 0 ? "+" : ""}${c.delta} ${c.name}`);
+    // The comparison games become the current results for the new list.
+    setResults(trial.results);
+    setTested({ signature, at: new Date(), scope: "Head-to-head", games: trial.games, opponents: trial.opponents.length, deckId: trial.deckId });
+    recordRun(trial.deckId, {
+      at: Date.now(), signature, scope: "Head-to-head",
+      wins: trial.results.reduce((n, o) => n + o.run.wins, 0), losses: trial.results.reduce((n, o) => n + o.run.losses, 0),
+      weightedWinRate: summarizeGauntlet(trial.results).weightedWinRate,
+      matchups: trial.results.map((o) => ({ id: o.archetypeId, name: o.name, wins: o.run.wins, losses: o.run.losses })),
+      changes: label, changeSet: changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })),
+    });
+    appLog.success("deck", "Kept the tested changes.", label.join(", "));
+    setTrial(null);
+  };
+  const revertTrial = () => {
+    if (!trial) return;
+    settleTrial(trial.deckId, trial.at, "reverted");
+    appLog.info("deck", "Kept the current list; the tested changes were not applied.");
+    setTrial(null);
+  };
 
   const totalGames = selected.length * games;
   const doneGames = measured.games + (progress?.gamesCompleted ?? 0);
@@ -518,13 +668,17 @@ export function ForgeSimPanel() {
 
               {previous && latest && <VersionCompare previous={previous} latest={latest} onUndo={canUndo ? () => void undoLatest() : undefined} />}
 
-              {!running && hasGameDetails && <DeckTuner results={results} mainEntries={mainEntries} running={running} onRetest={() => void start()} />}
+              {trial && <TrialPanel trial={trial} base={baseRecord(trial.baseSignature, trial.opponents)} running={running} onKeep={() => void keepTrial()} onRevert={revertTrial} onCancel={() => abortCtrl?.abort()} />}
+              {!running && !trial && hasGameDetails && <DeckTuner results={results} runs={evidence?.runs ?? []} protectedIds={evidence?.seeds ?? []} mainEntries={mainEntries} running={running} onRetest={() => void start()} onTrial={(c) => void startTrial(c)} />}
               {!running && !hasGameDetails && (
                 <p className="panel p-3 text-sm text-ink-muted">Deck suggestions need turn-by-turn game details. Run &quot;Setup and Play&quot; again to update the engine.</p>
               )}
             </section>
           )}
         </>
+      )}
+      {ready && results.length === 0 && !running && (evidence?.runs.length ?? 0) > 0 && (
+        <DeckTuner results={[]} runs={evidence!.runs} protectedIds={evidence!.seeds} mainEntries={mainEntries} running={running} onRetest={() => void start()} />
       )}
       {reviewing && <MatchReview outcome={reviewing} onClose={() => setReviewing(null)} />}
       {viewing && <OpponentDeckDialog deck={viewing} onClose={() => setViewing(null)} />}
@@ -558,6 +712,68 @@ function VersionCompare({ previous, latest, onUndo }: { previous: RunSummary; la
       <div className="flex flex-wrap items-center gap-3">
         <p className="flex-1 text-xs text-ink-subtle">With a few games per matchup, swings of 10 to 20 points are common by chance alone.</p>
         {onUndo && <button type="button" className="btn-secondary" onClick={onUndo}>Undo these changes</button>}
+      </div>
+    </section>
+  );
+}
+
+/** Result of testing proposed changes: the current list against the list with the changes, same opponents. */
+function TrialPanel({ trial, base, running, onKeep, onRevert, onCancel }: {
+  trial: import("../store/testStore").TrialState;
+  base: { wins: number; losses: number };
+  running: boolean;
+  onKeep: () => void;
+  onRevert: () => void;
+  onCancel: () => void;
+}) {
+  const variant = trial.results.reduce((acc, o) => ({ wins: acc.wins + o.run.wins, losses: acc.losses + o.run.losses }), { wins: 0, losses: 0 });
+  const rate = (r: { wins: number; losses: number }) => (r.wins + r.losses > 0 ? r.wins / (r.wins + r.losses) : null);
+  const cmp = compareRates(base, variant);
+  const pts = (x: number) => `${x > 0 ? "+" : ""}${Math.round(x * 100)}`;
+  const decided = variant.wins + variant.losses > 0;
+  const verdict = !decided ? null : cmp.ci95[0] > 0 ? "better" : cmp.ci95[1] < 0 ? "worse" : "close";
+  const keepFirst = verdict === "better" || (verdict === "close" && cmp.diff > 0);
+  const label = trial.changes.map((c) => `${c.delta > 0 ? "+" : ""}${c.delta} ${c.name}`).join(", ");
+  return (
+    <section aria-labelledby="trial-title" className="panel space-y-3 p-4 text-sm" data-testid="trial-panel">
+      <div>
+        <h3 id="trial-title" className="text-sm font-semibold text-parchment">Testing the changes</h3>
+        <p className="mt-0.5 text-xs text-ink-muted">{label}. Same {trial.opponents.length} opponent{trial.opponents.length === 1 ? "" : "s"}, {trial.games} games each.</p>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-lg border border-line p-3">
+          <p className="eyebrow">Current list</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums text-parchment">{base.wins}-{base.losses} <span className="text-sm font-normal text-ink-muted">{pct(rate(base))}</span></p>
+          <p className="text-xs text-ink-subtle">all stored games of this exact list vs these opponents</p>
+        </div>
+        <div className="rounded-lg border border-line p-3">
+          <p className="eyebrow">With changes</p>
+          <p className="mt-1 text-xl font-semibold tabular-nums text-parchment">{variant.wins}-{variant.losses} <span className="text-sm font-normal text-ink-muted">{pct(rate(variant))}</span></p>
+          <p className="text-xs text-ink-subtle">{trial.status === "running" ? `${trial.results.length} of ${trial.opponents.length} matchups done` : `${variant.wins + variant.losses} decided games`}</p>
+        </div>
+        <div className="rounded-lg border border-line p-3">
+          <p className="eyebrow">Difference</p>
+          <p className={`mt-1 text-xl font-semibold tabular-nums ${verdict === "better" ? "text-flame-light" : verdict === "worse" ? "text-ember-ink" : "text-parchment"}`}>{decided ? `${pts(cmp.diff)} pts` : "n/a"}</p>
+          <p className="text-xs text-ink-subtle">{decided ? `95% range ${pts(cmp.ci95[0])} to ${pts(cmp.ci95[1])} pts` : "waiting for games"}</p>
+        </div>
+      </div>
+      {trial.status !== "running" && verdict && (
+        <p className={`rounded-lg border px-3 py-2 ${verdict === "better" ? "border-flame/50 bg-flame-deep/30 text-flame-light" : verdict === "worse" ? "border-ember/60 bg-ember/10 text-ember-ink" : "border-line-strong bg-surface-2 text-ink-muted"}`} role="status">
+          {verdict === "better" ? "The changes won clearly more. Keep them."
+            : verdict === "worse" ? "The changes did clearly worse. Keep the current list."
+            : "Too close to call: the range includes no difference. Keep whichever you prefer, or test again with more games."}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {trial.status === "running" ? (
+          <button type="button" className="btn-secondary" onClick={onCancel}>Stop</button>
+        ) : (
+          <>
+            {/* The highlighted choice follows the evidence: keep the changes only when they did better. */}
+            <button type="button" className={keepFirst ? "btn-primary" : "btn-secondary"} disabled={running || !decided} onClick={onKeep}>Keep the changes</button>
+            <button type="button" className={keepFirst ? "btn-secondary" : "btn-primary"} disabled={running} onClick={onRevert}>Keep the current list</button>
+          </>
+        )}
       </div>
     </section>
   );

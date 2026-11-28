@@ -32,7 +32,7 @@ the bundled commons-compress, so setup needs no `tar` or 7-Zip.
 ## Match reviews
 
 Each matchup job records a turn-by-turn review of the first `reviewGames`
-games (default 10, at most 20). A `GameLog` observer copies Forge's own log
+games (default 100, at most 200). A `GameLog` observer copies Forge's own log
 entries (land drops, spells cast, combat, damage, life changes, cards moving
 zones) and takes a snapshot of both boards at the start of every turn. Player
 names become `You` and `Opponent`, phase and mana noise is skipped, and each

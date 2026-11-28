@@ -1,12 +1,13 @@
 import { create } from "zustand";
 import type { GauntletProgress, MatchupOutcome } from "../lib/engine";
+import type { CardRecord } from "../lib/types";
 
 /**
  * Test-run state lives outside the Test screen so results survive switching
  * to Build to edit the deck, and so a run keeps reporting while you do.
  */
 
-export type Scope = "quick" | "top5" | "full" | "custom";
+export type Scope = "quick" | "top8" | "full" | "custom";
 
 export interface TestedInfo { signature: string; at: Date; scope: string; games: number; opponents: number; deckId: string }
 
@@ -55,6 +56,8 @@ interface TestState {
   error: string | null;
   abort: AbortController | null;
   history: Record<string, RunSummary[]>;
+  /** A head-to-head test of proposed changes against the current list. */
+  trial: TrialState | null;
   /** Changes waiting to be credited to the next run of this deck signature. */
   pendingChanges: { deckId: string; signature: string; changes: string[]; changeSet: { oracleId: string; name: string; delta: number }[] } | null;
 
@@ -70,12 +73,28 @@ interface TestState {
   setAbort: (c: AbortController | null) => void;
   recordRun: (deckId: string, summary: RunSummary) => void;
   setPendingChanges: (p: TestState["pendingChanges"]) => void;
+  setTrial: (u: Updater<TrialState | null>) => void;
+}
+
+export interface TrialChange { oracleId: string; name: string; delta: number; card?: CardRecord }
+
+export interface TrialState {
+  at: number;
+  deckId: string;
+  /** Signature of the current list the variant is compared with. */
+  baseSignature: string;
+  changes: TrialChange[];
+  /** Opponent archetype ids and games per matchup, the same as the current results. */
+  opponents: string[];
+  games: number;
+  status: "running" | "done" | "stopped";
+  results: MatchupOutcome[];
 }
 
 export const useTestStore = create<TestState>((set, get) => ({
   scope: "quick",
   selected: [],
-  games: 4,
+  games: 12,
   aiProfile: "Default",
   running: false,
   progress: null,
@@ -85,6 +104,7 @@ export const useTestStore = create<TestState>((set, get) => ({
   abort: null,
   history: loadHistory(),
   pendingChanges: null,
+  trial: null,
 
   setScope: (u) => set({ scope: apply(u, get().scope) }),
   setSelected: (u) => set({ selected: apply(u, get().selected) }),
@@ -110,6 +130,7 @@ export const useTestStore = create<TestState>((set, get) => ({
     set({ history: h, pendingChanges: s === summary ? pending : null });
   },
   setPendingChanges: (p) => set({ pendingChanges: p }),
+  setTrial: (u) => set({ trial: apply(u, get().trial) }),
 }));
 
 /** Order-independent fingerprint of a main deck, used to spot edits after a test. */

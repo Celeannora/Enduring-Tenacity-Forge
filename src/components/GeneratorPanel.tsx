@@ -31,6 +31,7 @@ import { MythicViabilityPanel } from "./MythicViabilityPanel";
 import { ScenarioCoveragePanel } from "./ScenarioCoveragePanel";
 import { CONSTRUCTED_FORMATS, getFormatRules, type ConstructedFormat, type PlayEnvironment } from "../lib/formats";
 import { generateDeckName } from "../lib/deckExporter";
+import { rememberSeeds } from "../lib/feedback/evidenceLedger";
 import { getLiveWinRateData } from "../lib/meta/liveWinRate";
 import { buildCardBreakdowns, topSynergyPairs } from "../lib/analysis/reasoningView";
 import { buildPool } from "../lib/generator/pool";
@@ -175,6 +176,9 @@ const UNIQUE_THEMES = THEMES.filter((t) => !LINKED_THEME_IDS.has(t.id));
 export function GeneratorPanel() {
   const mainEntries = useMainboardEntries();
   const applyGeneratedDeck = useDeckStore((s) => s.applyGeneratedDeck);
+  const previousVersion = useDeckStore((s) => s.previousVersion);
+  const restorePreviousVersion = useDeckStore((s) => s.restorePreviousVersion);
+  const resultAnchorRef = useRef<HTMLDivElement>(null);
   const pins = useDeckStore((s) => s.pins);
 
   // Form state
@@ -730,7 +734,10 @@ export function GeneratorPanel() {
       const seedsForDelta = opts.seedEntries ?? [];
       if (seedsForDelta.length > 0) {
         setDeckDelta(computeDeckDelta(seedsForDelta, produced[0].entries));
+        const seedIds = seedsForDelta.filter((e) => e.board !== "side" && !e.card.typeLine.includes("Land")).map((e) => e.card.oracleId);
+        if (seedIds.length > 0 && seedIds.length <= 20) rememberSeeds(useDeckStore.getState().activeDeckId, seedIds);
       }
+      requestAnimationFrame(() => resultAnchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
     } catch (e) {
       const cancelled = isAbortError(e) || abortController.signal.aborted;
       if (abortRef.current === abortController) {
@@ -867,7 +874,7 @@ export function GeneratorPanel() {
     appLog.info("generator", "Generation cancelled.");
   };
 
-  const applyToDeck = (result: GenerateResult) => {
+  const applyToDeck = (result: GenerateResult, keepPrevious = false) => {
     const capturedOptions = resultOptionsRef.current.get(result);
     if (!capturedOptions) throw new Error("Cannot apply a result without its captured generation options.");
     const checked = validateGenerationResult(result.entries, capturedOptions);
@@ -892,8 +899,11 @@ export function GeneratorPanel() {
     const theme = topAxis ? AXIS_THEME[topAxis] : undefined;
     const resultFormat = capturedOptions.format ?? "standard";
     const formatLabel = getFormatRules(resultFormat).label;
-    const deckName = generateDeckName(tmpDeck, { archetype: result.archetype, theme, format: formatLabel });
-    const validation = applyGeneratedDeck(result.entries, resultFormat, deckName);
+    // Keep a name the user typed; only replace the placeholder or an earlier generated name.
+    const currentName = useDeckStore.getState().deckName.trim();
+    const autoNamed = !currentName || currentName === "New Deck" || /^\[[A-Za-z0-9]+\] /.test(currentName);
+    const deckName = autoNamed ? generateDeckName(tmpDeck, { archetype: result.archetype, theme, format: formatLabel }) : undefined;
+    const validation = applyGeneratedDeck(result.entries, resultFormat, deckName, { keepPrevious });
     if (!validation.legal) throw new Error([
       ...validation.violations.map((v) => `${v.rule}: ${v.message}`), ...(result.warnings ?? []),
     ].join(" "));
@@ -902,7 +912,7 @@ export function GeneratorPanel() {
   const switchVariant = (i: number) => {
     if (i === activeIdx || !results[i]) return;
     try {
-      applyToDeck(results[i]);
+      applyToDeck(results[i], true);
       setActiveIdx(i);
       setError(null);
     } catch (e) {
@@ -1163,7 +1173,7 @@ export function GeneratorPanel() {
             )}
           </div>
           <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-ink-subtle">
-            <span>{showAllFocus ? "All strategy packages." : `Packages that suit ${archetype}. Picks change which cards score highest.`}</span>
+            <span>{showAllFocus ? "All strategy packages." : `Packages that suit ${archetype}, plus any you picked. Picks change which cards score highest.`}{keywordFocus.length + themes.length > 0 && <strong className="ml-1 font-semibold text-ink-muted">{keywordFocus.length + themes.length} picked.</strong>}</span>
             <button type="button" className="shrink-0 text-flame hover:text-flame-light" onClick={() => setShowAllFocus((v) => !v)} data-testid="focus-show-all">
               {showAllFocus ? "Show suggested only" : `Show all ${ARCHITECTURE_GROUPS.reduce((n, g) => n + g.items.length, 0) + UNIQUE_THEMES.length}`}
             </button>
@@ -1642,6 +1652,13 @@ export function GeneratorPanel() {
       )}
 
 
+      <div ref={resultAnchorRef} />
+      {previousVersion && results.length > 0 && !busy && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-1/40 px-3 py-2 text-sm" data-testid="gen-undo">
+          <p className="min-w-0 flex-1 text-ink-muted">The generated deck replaced your list of {previousVersion.entries.filter((e) => e.board === "main").reduce((n, e) => n + e.quantity, 0)} cards.</p>
+          <button type="button" className="btn-secondary" onClick={() => { restorePreviousVersion(); setResults([]); setDeckDelta(null); }}>Undo: back to the deck before generating</button>
+        </div>
+      )}
       {deckDelta && (deckDelta.added.length > 0 || deckDelta.removed.length > 0) && (
         <details className="rounded-lg border border-line bg-surface-1/40 p-2 text-xs">
           <summary className="cursor-pointer text-ink-muted hover:text-ink">

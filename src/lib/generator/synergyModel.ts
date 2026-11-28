@@ -411,6 +411,10 @@ export interface CardSynergyProfile {
   broadTags: Set<string>;
   engineRole: EngineRole;
   isLand: boolean;
+  /** Creature types this card puts on the battlefield (its own types, token types, "*" for changeling). */
+  typalSupplies?: Set<string>;
+  /** Creature types this card rewards when it is a typal payoff ("*" when you choose the type). */
+  typalRewards?: Set<string>;
 }
 
 export interface SynergyConnectionSummary {
@@ -521,6 +525,65 @@ function titleCaseTribe(tribe: string): string {
 /**
  * Build a rich directional synergy profile from a CardRecord.
  */
+
+/** Plain words for synergy axes in user-facing reasons. */
+const AXIS_PHRASES: Partial<Record<MechanicAxis, string>> = {
+  typal: "creatures of a shared type", lifegain: "life gain", selfMill: "self-mill", etb: "enter-the-battlefield effects",
+  spellslinger: "instants and sorceries", enchantress: "enchantments", counters: "+1/+1 counters", reanimator: "reanimation",
+  draw: "card draw", blink: "flicker effects", stax: "taxing effects",
+};
+export const axisPhrase = (axis: MechanicAxis): string => AXIS_PHRASES[axis] ?? axis;
+
+// ── Typal overlap ────────────────────────────────────────────────────────────
+
+const TRIBE_WORDS: { tribe: string; rx: RegExp }[] = COMMON_TRIBES.map((t) => {
+  const s = t.toLowerCase();
+  const plural = IRREGULAR_TRIBE_PLURALS[s] ?? `${s}s`;
+  return { tribe: s, rx: new RegExp(`\\b(?:${s}|${plural})\\b`, "i") };
+});
+
+function tribesIn(text: string): string[] {
+  return TRIBE_WORDS.filter((w) => w.rx.test(text)).map((w) => w.tribe);
+}
+
+/** Creature types a card supplies: its own creature types, created token types, or any type for changelings. */
+export function typalSuppliesOf(card: Pick<CardRecord, "typeLine" | "oracleText">): Set<string> {
+  const out = new Set<string>();
+  const text = (card.oracleText ?? "").toLowerCase();
+  if (/\bchangeling\b/.test(text)) out.add("*");
+  if (card.typeLine.includes("Creature")) {
+    for (const t of (card.typeLine.split("—")[1] ?? "").trim().split(/\s+/)) if (t) out.add(t.toLowerCase());
+  }
+  for (const m of text.matchAll(/create[^.]*?creature tokens?/g)) for (const t of tribesIn(m[0])) out.add(t);
+  return out;
+}
+
+/** Creature types a typal payoff rewards; "*" when the player chooses the type. */
+export function typalRewardsOf(card: Pick<CardRecord, "oracleText">): Set<string> {
+  const out = new Set<string>();
+  const text = (card.oracleText ?? "").toLowerCase();
+  if (/choose a creature type|creatures? of the chosen type/.test(text)) out.add("*");
+  for (const m of text.matchAll(/(?:other [^.]{0,30}you control|for each [^.]{0,30}|whenever (?:another |a )?[^.]{0,30}(?:enters|dies|attacks)|[a-z]+ spells? you cast)/g)) {
+    for (const t of tribesIn(m[0])) out.add(t);
+  }
+  return out;
+}
+
+/**
+ * Whether a source on `axis` really feeds a payoff on the same axis. For every
+ * axis but typal this is true; typal needs the supplied and rewarded creature
+ * types to overlap (an Angel does not feed a Cat lord).
+ */
+export function axisLinks(axis: MechanicAxis, source: CardSynergyProfile, payoff: CardSynergyProfile): boolean {
+  if (axis !== "typal") return true;
+  const sup = source.typalSupplies, rew = payoff.typalRewards;
+  if (!sup || !rew) return true;
+  if (sup.size === 0 || rew.size === 0) return false;
+  if (sup.has("*") || rew.has("*")) return true;
+  for (const t of sup) if (rew.has(t)) return true;
+  return false;
+}
+
 export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
   const oracle = (card.oracleText ?? "").toLowerCase();
   const tl = card.typeLine;
@@ -566,7 +629,12 @@ export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
 
   const engineRole = classifyEngineRole(card, sourceTags, payoffTags, broadTags, tl);
 
-  return { name: card.name, typeLine: tl, cmc: card.cmc, sourceTags, payoffTags, broadTags, engineRole, isLand };
+  const typal = sourceTags.has("typal") || payoffTags.has("typal");
+  return {
+    name: card.name, typeLine: tl, cmc: card.cmc, sourceTags, payoffTags, broadTags, engineRole, isLand,
+    typalSupplies: typal || tl.includes("Creature") ? typalSuppliesOf(card) : new Set(),
+    typalRewards: payoffTags.has("typal") ? typalRewardsOf(card) : new Set(),
+  };
 }
 
 /**
@@ -732,11 +800,11 @@ export function axisScore(
     if (dp.isLand) continue;
     // This card's source feeds dp's payoff
     for (const src of profile.sourceTags) {
-      if (dp.payoffTags.has(src)) { partners++; break; }
+      if (dp.payoffTags.has(src) && axisLinks(src, profile, dp)) { partners++; break; }
     }
     // This card's payoff is fed by dp's source
     for (const pay of profile.payoffTags) {
-      if (dp.sourceTags.has(pay)) { partners++; break; }
+      if (dp.sourceTags.has(pay) && axisLinks(pay, dp, profile)) { partners++; break; }
     }
   }
   // Add up to 12 points for density (cap at ~15 partners)
@@ -756,19 +824,19 @@ export function summarizeSynergyConnections(
   for (const dp of deckProfiles) {
     if (dp.isLand || dp.name === profile.name) continue;
     for (const src of profile.sourceTags) {
-      if (dp.payoffTags.has(src)) {
+      if (dp.payoffTags.has(src) && axisLinks(src, profile, dp)) {
         links += 1;
         if (!feeds.includes(dp.name)) feeds.push(dp.name);
       }
     }
     for (const pay of profile.payoffTags) {
-      if (dp.sourceTags.has(pay)) {
+      if (dp.sourceTags.has(pay) && axisLinks(pay, dp, profile)) {
         links += 1;
         if (!fedBy.includes(dp.name)) fedBy.push(dp.name);
       }
     }
     for (const axis of profile.sourceTags) {
-      if (profile.payoffTags.has(axis) && dp.sourceTags.has(axis) && dp.payoffTags.has(axis)) {
+      if (profile.payoffTags.has(axis) && dp.sourceTags.has(axis) && dp.payoffTags.has(axis) && axisLinks(axis, profile, dp)) {
         links += 1;
       }
     }
@@ -864,7 +932,7 @@ export function generateCardReasons(
     }
     if (profile.payoffTags.has(axis)) {
       // Count how many deck sources feed this
-      const feeders = deckProfiles.filter(dp => dp.sourceTags.has(axis)).length;
+      const feeders = deckProfiles.filter(dp => dp.sourceTags.has(axis) && axisLinks(axis, dp, profile)).length;
       reasons.push(`Payoff: scales with ${axis} (${feeders} source${feeders !== 1 ? "s" : ""} in deck)`);
     }
   }
@@ -875,11 +943,11 @@ export function generateCardReasons(
     if (dp.isLand || dp.name === profile.name) continue;
     let connected = false;
     for (const src of profile.sourceTags) {
-      if (dp.payoffTags.has(src)) { connected = true; break; }
+      if (dp.payoffTags.has(src) && axisLinks(src, profile, dp)) { connected = true; break; }
     }
     if (!connected) {
       for (const pay of profile.payoffTags) {
-        if (dp.sourceTags.has(pay)) { connected = true; break; }
+        if (dp.sourceTags.has(pay) && axisLinks(pay, dp, profile)) { connected = true; break; }
       }
     }
     if (connected) partnerNames.push(dp.name);
