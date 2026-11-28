@@ -56,7 +56,7 @@ beforeEach(async () => {
   root = createRoot(container);
   await act(async () => root.render(<GeneratorPanel />));
   await click("AI Feed");
-  await click("G");
+  await click("Green"); // color buttons are labelled by name now
 });
 afterEach(async () => {
   await act(async () => root.unmount());

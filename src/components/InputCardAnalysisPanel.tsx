@@ -125,29 +125,29 @@ export function InputCardAnalysisPanel({ entries, pins = {}, format, mainboardSi
       onApply(settings); setError("Selected SOFT settings applied. Cards and locks unchanged.");
     } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : String(e)); }
   };
-  const numeric = (label: string, key: string, value: number) => <label key={key} className="block">{label}<input aria-label={label} type="number" min={0} step={key === "averageManaValue" ? "0.1" : "1"} value={numbers[key] ?? String(value)} onChange={e => setNumbers(n => ({ ...n, [key]: e.target.value }))} className="ml-2 w-20 rounded bg-zinc-950 p-1" /></label>;
-  return <section className="space-y-3 rounded-lg border border-teal-900 bg-zinc-900/40 p-3 text-xs">
-    <h3 className="font-medium text-teal-200">AI Input Analysis / Deck Blueprint</h3>
+  const numeric = (label: string, key: string, value: number) => <label key={key} className="block">{label}<input aria-label={label} type="number" min={0} step={key === "averageManaValue" ? "0.1" : "1"} value={numbers[key] ?? String(value)} onChange={e => setNumbers(n => ({ ...n, [key]: e.target.value }))} className="ml-2 w-20 rounded bg-abyss p-1" /></label>;
+  return <section className="space-y-3 rounded-lg border border-flame-deep bg-surface-1/40 p-3 text-xs">
+    <h3 className="font-medium text-flame-light">AI Input Analysis / Deck Blueprint</h3>
     <p>Independent planning advice; never generates or changes cards. All current Main deck cards are included automatically.</p>
     {!mainEntries.length ? <p>Add cards to Main first</p> : <div><h4>Current Main deck inputs ({mainEntries.length})</h4><ul aria-label="Current Main deck inputs">
       {mainEntries.map(e => { const locked = e.quantityLocked === true || Object.hasOwn(pins, e.card.oracleId); return <li key={e.card.oracleId}>{e.card.name} ×{pins[e.card.oracleId] ?? e.quantity} · required{locked && " · quantity locked"}</li>; })}
     </ul></div>}
     <label className="block"><input type="checkbox" checked={allowColorExpansion} onChange={e => setAllowColorExpansion(e.target.checked)} />Allow color expansion</label>
-    <button disabled={busy || !mainEntries.length} onClick={analyze} className="rounded border border-teal-700 px-3 py-1 disabled:opacity-40">Analyze inputs</button>
+    <button disabled={busy || !mainEntries.length} onClick={analyze} className="rounded border border-flame-deep px-3 py-1 disabled:opacity-40">Analyze inputs</button>
     {busy && <button onClick={() => { cancel(); setError("Analysis cancelled."); }} className="ml-3">Cancel analysis</button>}
     {error && <div role="status">{error}{error.includes("AI Settings") && <button onClick={onOpenSettings}>Open AI Settings</button>}</div>}
     {accepted && preview && <>
-      <div className="space-y-2 rounded border border-zinc-700 p-2"><h4>Raw advice (read-only)</h4><h4 className="font-semibold">{accepted.raw.title}</h4><p>{accepted.raw.strategy}</p><p>{accepted.raw.rationale}</p>
+      <div className="space-y-2 rounded border border-line-strong p-2"><h4>Raw advice (read-only)</h4><h4 className="font-semibold">{accepted.raw.title}</h4><p>{accepted.raw.strategy}</p><p>{accepted.raw.rationale}</p>
         <h5>Inputs — quantity recommendations are advisory only</h5>{accepted.raw.inputs.map(input => <div key={input.oracleId}>{accepted.request.inputs.find(e => e.card.oracleId === input.oracleId)?.card.name}: {input.role} · suggested {input.recommendedQuantity} copies · {input.rationale}<ul>{input.support.map((s, i) => <li key={i}>{s}</li>)}</ul></div>)}
         <h5>Interactions / conditions</h5>{accepted.raw.interactions.map((v, i) => <div key={i}>{v.explanation}<ul>{v.conditions.map((c, j) => <li key={j}>{c}</li>)}</ul></div>)}
         <h5>Alternatives</h5>{accepted.raw.alternatives.map((v, i) => <p key={i}>{v.title}: {v.tradeoffs}</p>)}
         <h5>Uncertainties</h5><ul>{accepted.raw.uncertainties.map((v, i) => <li key={i}>{v}</li>)}</ul>
         <details><summary>Complete raw advice</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap">{JSON.stringify(accepted.raw, null, 2)}</pre></details>
       </div>
-      <fieldset className="space-y-2 rounded border border-teal-900 p-2"><legend>Editable preview — SOFT targets</legend>
-        <label className="block">Blueprint archetype<select className="ml-2 rounded border border-zinc-700 bg-zinc-950 p-1 text-zinc-200" aria-label="Blueprint archetype" value={preview.archetype} onChange={e => setPreview({ ...preview, archetype: e.target.value as InputCardBlueprint["archetype"] })}>{MACRO_LABELS.map(v => <option key={v}>{v}</option>)}</select></label>
-        <label className="block">Blueprint speed<select className="ml-2 rounded border border-zinc-700 bg-zinc-950 p-1 text-zinc-200" aria-label="Blueprint speed" value={preview.speed} onChange={e => setPreview({ ...preview, speed: e.target.value as InputCardBlueprint["speed"] })}>{["fast", "midrange", "slow"].map(v => <option key={v}>{v}</option>)}</select></label>
-        <label className="block">Blueprint spell ratio<select className="ml-2 rounded border border-zinc-700 bg-zinc-950 p-1 text-zinc-200" aria-label="Blueprint spell ratio" value={preview.spellRatio} onChange={e => setPreview({ ...preview, spellRatio: e.target.value as InputCardBlueprint["spellRatio"] })}>{["creature-heavy", "balanced", "spell-heavy"].map(v => <option key={v}>{v}</option>)}</select></label>
+      <fieldset className="space-y-2 rounded border border-flame-deep p-2"><legend>Editable preview — SOFT targets</legend>
+        <label className="block">Blueprint archetype<select className="ml-2 rounded border border-line-strong bg-abyss p-1 text-ink" aria-label="Blueprint archetype" value={preview.archetype} onChange={e => setPreview({ ...preview, archetype: e.target.value as InputCardBlueprint["archetype"] })}>{MACRO_LABELS.map(v => <option key={v}>{v}</option>)}</select></label>
+        <label className="block">Blueprint speed<select className="ml-2 rounded border border-line-strong bg-abyss p-1 text-ink" aria-label="Blueprint speed" value={preview.speed} onChange={e => setPreview({ ...preview, speed: e.target.value as InputCardBlueprint["speed"] })}>{["fast", "midrange", "slow"].map(v => <option key={v}>{v}</option>)}</select></label>
+        <label className="block">Blueprint spell ratio<select className="ml-2 rounded border border-line-strong bg-abyss p-1 text-ink" aria-label="Blueprint spell ratio" value={preview.spellRatio} onChange={e => setPreview({ ...preview, spellRatio: e.target.value as InputCardBlueprint["spellRatio"] })}>{["creature-heavy", "balanced", "spell-heavy"].map(v => <option key={v}>{v}</option>)}</select></label>
         <div>Blueprint colors {colorCodes.map(c => <label key={c} className="mr-2"><input aria-label={`Blueprint color ${c}`} type="checkbox" checked={preview.colors.includes(c)} onChange={e => setPreview({ ...preview, colors: e.target.checked ? [...preview.colors, c] : preview.colors.filter(v => v !== c) })} />{c}</label>)}</div>
         <details><summary>Blueprint themes</summary>{THEMES.map(t => <label key={t.id} className="block"><input type="checkbox" checked={preview.themes.includes(t.id)} onChange={e => setPreview({ ...preview, themes: e.target.checked ? [...preview.themes, t.id] : preview.themes.filter(v => v !== t.id) })} />{t.label}</label>)}</details>
         {numeric("Blueprint land target", "landCountTarget", preview.landCountTarget)}{numeric("Blueprint average mana value", "averageManaValue", preview.averageManaValue)}
@@ -156,7 +156,7 @@ export function InputCardAnalysisPanel({ entries, pins = {}, format, mainboardSi
       </fieldset>
       <fieldset><legend>Approve setting groups</legend>{GROUPS.map(group => <label key={group} className="mr-2"><input aria-label={`Apply ${group}`} type="checkbox" checked={groups.includes(group)} onChange={e => setGroups(g => e.target.checked ? [...g, group] : g.filter(v => v !== group))} />{group}</label>)}</fieldset>
       {invalid && <p role="alert">{invalid}</p>}
-      <button disabled={!!invalid || !groups.length || busy || accepted.identity !== identity} onClick={apply} className="rounded border border-teal-700 px-3 py-1 disabled:opacity-40">Apply selected settings</button>
+      <button disabled={!!invalid || !groups.length || busy || accepted.identity !== identity} onClick={apply} className="rounded border border-flame-deep px-3 py-1 disabled:opacity-40">Apply selected settings</button>
       <p>Legality, card quantities and pins always override SOFT composition advice. Generate Deck remains a separate action.</p>
     </>}
   </section>;

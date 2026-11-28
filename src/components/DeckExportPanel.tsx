@@ -42,51 +42,51 @@ export function DeckExportPanel({ deck }: Props) {
   const namedDeck: ExportDeck = { ...deck, name: deckName || "Deck" };
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-5 text-zinc-100 space-y-3">
+    <div className="rounded-xl border border-line bg-abyss p-5 text-ink space-y-3">
       <h2 className="text-lg font-semibold">Export Deck</h2>
 
       {/* Editable deck name */}
       <div>
-        <label className="mb-1 block text-xs font-medium text-zinc-400">Deck name</label>
+        <label className="mb-1 block text-xs font-medium text-ink-muted">Deck name</label>
         <input
           type="text"
           value={deckName}
           onChange={(e) => setDeckName(e.target.value)}
           placeholder="My Deck"
-          className="w-full rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-teal-500 focus:outline-none"
+          className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus:border-gold focus:outline-none"
         />
-        <p className="mt-0.5 text-[11px] text-zinc-600">Used as the filename for downloads.</p>
+        <p className="mt-0.5 text-[11px] text-ink-subtle">Used as the filename for downloads.</p>
       </div>
 
       <div className="grid grid-cols-2 gap-2">
         <button onClick={() => download(`${safeName}.txt`, exportMTGO(namedDeck))}
-          className="rounded-lg bg-zinc-800 px-3 py-2 text-sm hover:bg-zinc-700 text-left">
+          className="rounded-lg bg-surface-2 px-3 py-2 text-sm hover:bg-surface-3 text-left">
           <span className="block font-medium">MTGO Text</span>
-          <span className="text-xs text-zinc-500">.txt download</span>
+          <span className="text-xs text-ink-subtle">.txt download</span>
         </button>
 
         <button onClick={() => copy("arena", exportArena(namedDeck))}
-          className="rounded-lg bg-zinc-800 px-3 py-2 text-sm hover:bg-zinc-700 text-left">
+          className="rounded-lg bg-surface-2 px-3 py-2 text-sm hover:bg-surface-3 text-left">
           <span className="block font-medium">{copied === "arena" ? "Copied!" : "Arena Format"}</span>
-          <span className="text-xs text-zinc-500">Copy to clipboard</span>
+          <span className="text-xs text-ink-subtle">Copy to clipboard</span>
         </button>
 
         <button onClick={() => download(`${safeName}.json`, exportJSON(namedDeck), "application/json")}
-          className="rounded-lg bg-zinc-800 px-3 py-2 text-sm hover:bg-zinc-700 text-left">
+          className="rounded-lg bg-surface-2 px-3 py-2 text-sm hover:bg-surface-3 text-left">
           <span className="block font-medium">JSON Export</span>
-          <span className="text-xs text-zinc-500">.json download</span>
+          <span className="text-xs text-ink-subtle">.json download</span>
         </button>
 
         <button onClick={() => download(`${safeName}.csv`, exportCSV(namedDeck), "text/csv")}
-          className="rounded-lg bg-zinc-800 px-3 py-2 text-sm hover:bg-zinc-700 text-left">
+          className="rounded-lg bg-surface-2 px-3 py-2 text-sm hover:bg-surface-3 text-left">
           <span className="block font-medium">CSV Export</span>
-          <span className="text-xs text-zinc-500">.csv download</span>
+          <span className="text-xs text-ink-subtle">.csv download</span>
         </button>
 
         <button onClick={() => copy("link", exportShareableLink(namedDeck))}
-          className="col-span-2 rounded-lg bg-teal-800/50 border border-teal-700 px-3 py-2 text-sm hover:bg-teal-700/50 text-left">
+          className="col-span-2 rounded-lg bg-flame-deep/50 border border-flame-deep px-3 py-2 text-sm hover:bg-gold/50 text-left">
           <span className="block font-medium">{copied === "link" ? "Link copied!" : "Share Link"}</span>
-          <span className="text-xs text-teal-400">Base64-encoded URL, no server needed</span>
+          <span className="text-xs text-flame">Base64-encoded URL, no server needed</span>
         </button>
       </div>
     </div>

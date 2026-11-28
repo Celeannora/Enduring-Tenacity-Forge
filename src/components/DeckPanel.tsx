@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDeckStore } from "../store/deckStore";
 import type { DeckEntry } from "../lib/legality";
 import { parseDecklistText, resolveDeckEntries } from "../lib/deckParser";
 import { getFormatRules } from "../lib/formats";
 import { suggestCuts, type SuggestCutsResult } from "../lib/generator/suggestCuts";
+import { Tabs } from "./ui/Tabs";
+import { IconArrowRight, IconClose, IconLock, IconMore, IconPin, IconSearch, IconSparkle } from "./ui/icons";
 
 type Board = "main" | "side";
 type DeckSection = "Creatures" | "Planeswalkers" | "Noncreature Spells" | "Lands";
@@ -50,7 +52,7 @@ function DeckEntryTile({
   const manaValue = entry.card.cmc || "";
 
   return (
-    <article className={`group relative overflow-hidden rounded-xl border bg-zinc-950 shadow-sm transition hover:shadow-teal-950/40 ${pinned ? "border-amber-500/80 ring-1 ring-amber-500/40" : "border-zinc-800 hover:border-teal-600/70"}`}>
+    <article className={`group relative overflow-hidden rounded-xl border bg-abyss shadow-sm transition hover:shadow-abyss/40 ${pinned ? "border-ember/80 ring-1 ring-ember/40" : "border-line hover:border-gold/70"}`}>
       <button
         className="block w-full text-left"
         onClick={() => onCardClick?.(entry.card)}
@@ -61,18 +63,18 @@ function DeckEntryTile({
             src={entry.card.imageNormal}
             alt={entry.card.name}
             loading="lazy"
-            className="aspect-[488/680] w-full bg-zinc-900 object-cover"
+            className="aspect-[488/680] w-full bg-surface-1 object-cover"
           />
         ) : (
-          <div className="flex aspect-[488/680] w-full flex-col justify-between bg-gradient-to-br from-zinc-800 to-zinc-950 p-2">
-            <div className="text-[10px] uppercase tracking-wide text-zinc-500">
+          <div className="flex aspect-[488/680] w-full flex-col justify-between bg-gradient-to-br from-surface-2 to-abyss p-2">
+            <div className="text-[10px] uppercase tracking-wide text-ink-subtle">
               No image
             </div>
             <div>
-              <div className="line-clamp-3 text-xs font-semibold text-zinc-100">
+              <div className="line-clamp-3 text-xs font-semibold text-ink">
                 {entry.card.name}
               </div>
-              <div className="mt-1 line-clamp-2 text-[10px] text-zinc-500">
+              <div className="mt-1 line-clamp-2 text-[10px] text-ink-subtle">
                 {entry.card.typeLine}
               </div>
             </div>
@@ -81,17 +83,17 @@ function DeckEntryTile({
       </button>
 
       <div className="pointer-events-none absolute left-1.5 top-1.5 flex items-center gap-1">
-        <span className="rounded-full bg-teal-500 px-2 py-0.5 text-xs font-bold text-white shadow">
+        <span className="rounded-full bg-gold px-2 py-0.5 text-xs font-bold text-on-accent shadow">
           ×{entry.quantity}
         </span>
         {pinned && (
-          <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-amber-950 shadow" title="Pinned — locked from optimizer swaps">
-            📌
+          <span className="rounded-full bg-ember px-1.5 py-0.5 text-[10px] font-bold text-on-accent shadow" title="Pinned — locked from optimizer swaps">
+            <IconPin size={11} />
           </span>
         )}
         {entry.quantityLocked && (
-          <span className="rounded-full bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-sky-950 shadow" title="Quantity locked — exact count protected during generator overflow">
-            🔒
+          <span className="rounded-full bg-flame px-1.5 py-0.5 text-[10px] font-bold text-on-accent shadow" title="Quantity locked — exact count protected during generator overflow">
+            <IconLock size={11} />
           </span>
         )}
       </div>
@@ -100,62 +102,62 @@ function DeckEntryTile({
         {canLockQuantity && (
           <button
             onClick={onToggleQuantityLock}
-            className={`h-6 w-6 rounded-full text-xs shadow ${entry.quantityLocked ? "bg-sky-500 text-sky-950 hover:bg-sky-400" : "bg-zinc-950/85 text-zinc-300 hover:bg-zinc-700 hover:text-sky-300"}`}
+            className={`h-8 w-8 rounded-full text-xs shadow ${entry.quantityLocked ? "bg-flame text-on-accent hover:bg-flame-light" : "bg-abyss/85 text-ink hover:bg-surface-3 hover:text-flame-light"}`}
             title={entry.quantityLocked ? "Quantity locked (click to allow the generator to flex this count as a seed)" : "Card locked, quantity flexible (click to pin the exact imported count as a seed)"}
             aria-label={entry.quantityLocked ? "Unlock quantity" : "Lock quantity"}
           >
-            🔒
+            <IconLock size={13} className="mx-auto" />
           </button>
         )}
         {canPin && (
           <button
             onClick={onTogglePin}
-            className={`h-6 w-6 rounded-full text-xs shadow ${pinned ? "bg-amber-500 text-amber-950 hover:bg-amber-400" : "bg-zinc-950/85 text-zinc-300 hover:bg-zinc-700 hover:text-amber-300"}`}
+            className={`h-8 w-8 rounded-full text-xs shadow ${pinned ? "bg-ember text-on-accent hover:bg-ember" : "bg-abyss/85 text-ink hover:bg-surface-3 hover:text-ember-ink"}`}
             title={pinned ? "Unpin (allow optimizer to swap this card)" : "Pin (lock this card from optimizer swaps)"}
             aria-label={pinned ? "Unpin card" : "Pin card"}
           >
-            📌
+            <IconPin size={13} className="mx-auto" />
           </button>
         )}
         <button
           onClick={onDecrement}
-          className="h-6 w-6 rounded-full bg-zinc-950/85 text-sm text-zinc-300 shadow hover:bg-zinc-700 hover:text-zinc-100"
+          className="h-8 w-8 rounded-full bg-abyss/85 text-sm text-ink shadow hover:bg-surface-3 hover:text-ink"
           aria-label="Decrease quantity"
         >
           −
         </button>
         <button
           onClick={onIncrement}
-          className="h-6 w-6 rounded-full bg-zinc-950/85 text-sm text-zinc-300 shadow hover:bg-zinc-700 hover:text-zinc-100"
+          className="h-8 w-8 rounded-full bg-abyss/85 text-sm text-ink shadow hover:bg-surface-3 hover:text-ink"
           aria-label="Increase quantity"
         >
           +
         </button>
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-zinc-950 via-zinc-950/85 to-transparent p-2 pt-8">
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-abyss via-abyss/85 to-transparent p-2 pt-8">
         <button
-          className="line-clamp-2 w-full text-left text-[11px] font-semibold leading-tight text-zinc-100 hover:text-teal-300"
+          className="line-clamp-2 w-full text-left text-[11px] font-semibold leading-tight text-ink hover:text-flame-light"
           onClick={() => onCardClick?.(entry.card)}
         >
           {entry.card.name}
         </button>
-        <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-zinc-400">
-          <span>{manaValue !== "" ? `MV ${manaValue}` : "Land"}</span>
+        <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-ink-muted">
+          <span>{entry.card.typeLine.includes("Land") ? "Land" : `MV ${manaValue || 0}`}</span>
           <div className="flex items-center gap-1">
             <button
               onClick={onMove}
-              className="rounded bg-zinc-900/90 px-1.5 py-0.5 text-zinc-400 hover:text-teal-300"
+              className="rounded bg-surface-1/90 px-1.5 py-0.5 text-ink-muted hover:text-flame-light"
               title={`Move to ${entry.board === "main" ? "sideboard" : "main deck"}`}
             >
-              ⇄
+              <span aria-hidden="true">⇄</span><span className="sr-only">Move to {entry.board === "main" ? "sideboard" : "main deck"}</span>
             </button>
             <button
               onClick={onRemove}
-              className="rounded bg-zinc-900/90 px-1.5 py-0.5 text-zinc-400 hover:text-red-300"
+              className="rounded bg-surface-1/90 px-1.5 py-0.5 text-ink-muted hover:text-danger-ink"
               aria-label={`Remove ${entry.card.name}`}
             >
-              ✕
+              <IconClose size={11} />
             </button>
           </div>
         </div>
@@ -164,7 +166,16 @@ function DeckEntryTile({
   );
 }
 
-export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["card"]) => void }) {
+interface DeckPanelProps {
+  onCardClick?: (card: DeckEntry["card"]) => void;
+  /** Flow callbacks; all optional so the panel still works on its own (tests). */
+  onGoGenerate?: () => void;
+  onGoSearch?: () => void;
+  onGoTest?: () => void;
+  onOpenExport?: () => void;
+}
+
+export function DeckPanel({ onCardClick, onGoGenerate, onGoSearch, onGoTest, onOpenExport }: DeckPanelProps) {
   const { deckName, setDeckName, entries, validation, removeCard, setQuantity, moveCard, clearDeck, importEntries } =
     useDeckStore();
   const pins = useDeckStore((s) => s.pins);
@@ -181,6 +192,16 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
   // Stores the `replace` flag from the original button click so the confirmed
   // blend honours the user's intent (Add vs Replace).
   const [pendingBlendReplace, setPendingBlendReplace] = useState<boolean | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [menuOpen]);
   const [cutsModal, setCutsModal] = useState<{ card: DeckEntry["card"]; result: SuggestCutsResult } | null>(null);
 
   const formatRules = getFormatRules("standard");
@@ -250,7 +271,7 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
       const totalCards = parsed.mainboard.reduce((s, e) => s + e.quantity, 0);
       setPendingBlendReplace(replace);
       setImportStatus(
-        `⚠️ Looks like multiple decklists (~${totalCards} cards total). ` +
+        `Looks like multiple decklists (~${totalCards} cards total). ` +
         `Blending them will combine all cards into one pool and let the generator ` +
         `optimize the best 60-card build from the union. Hit "Blend & Import" to proceed.`
       );
@@ -344,71 +365,90 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
 
   return (
     <div className="flex h-full flex-col gap-3 p-3">
-      {/* Header */}
-      <div className="flex items-center gap-2">
+      {/* Header: deck name, then the next step */}
+      <div className="flex flex-wrap items-center gap-2">
         <input
           value={deckName}
           onChange={(e) => setDeckName(e.target.value)}
-          className="flex-1 rounded border border-zinc-700 bg-transparent px-2 py-1 text-sm font-semibold text-zinc-100 focus:outline-none focus:border-teal-500"
+          className="font-display-caps min-w-0 flex-1 text-ellipsis rounded-lg border border-transparent bg-transparent px-2 py-1 text-lg text-parchment hover:border-line focus:border-gold focus:outline-none"
           aria-label="Deck name"
         />
-        <button
-          onClick={() => { setImportOpen(true); setImportStatus(null); }}
-          className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-700"
-          title="Import decklist (paste MTGO/Arena format)"
-        >
-          Import
-        </button>
-        <button
-          onClick={exportDecklist}
-          className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-700"
-          title="Export decklist"
-        >
-          Export
-        </button>
-        <button
-          onClick={copyDecklist}
-          className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-700"
-          title="Copy decklist to clipboard"
-        >
-          {copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy failed" : "Copy"}
-        </button>
-        <button
-          onClick={clearDeck}
-          className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-400 hover:bg-red-900 hover:text-red-200"
-          title="Clear deck"
-        >
-          Clear
-        </button>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-medium tabular-nums ${
+          mainCount === 60 ? "bg-flame-deep/40 text-flame-light" : mainCount === 0 ? "bg-surface-2 text-ink-muted" : "bg-ember/15 text-ember-ink"}`}>
+          {mainCount}/60
+        </span>
       </div>
 
-      {/* Board tabs */}
-      <div className="flex gap-1">
-        {(["main", "side"] as Board[]).map((b) => (
+      <div className="flex flex-wrap items-center gap-2">
+        <Tabs
+          items={[
+            { id: "main", label: `Main (${mainCount})` },
+            { id: "side", label: `Side (${sideCount})` },
+          ]}
+          value={activeBoard}
+          onChange={(b) => setActiveBoard(b as Board)}
+          label="Deck boards"
+          idPrefix="board"
+          variant="segmented"
+        />
+        <div className="ml-auto flex items-center gap-1.5">
           <button
-            key={b}
-            onClick={() => setActiveBoard(b)}
-            className={`rounded-full px-3 py-0.5 text-xs font-medium capitalize transition-colors ${
-              activeBoard === b
-                ? "bg-teal-600 text-white"
-                : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700"
-            }`}
+            onClick={() => { setImportOpen(true); setImportStatus(null); }}
+            className="btn-ghost text-xs"
+            title="Import decklist (paste MTGO/Arena format)"
           >
-            {b === "main" ? `Main (${mainCount})` : `Side (${sideCount})`}
+            Import
           </button>
-        ))}
+          <button
+            onClick={() => (onOpenExport ? onOpenExport() : exportDecklist())}
+            className="btn-ghost text-xs"
+            title="Export decklist"
+            disabled={entries.length === 0}
+          >
+            Export
+          </button>
+          <div ref={menuRef} className="relative">
+            <button
+              onClick={() => setMenuOpen((o) => !o)}
+              className="btn-ghost h-8 w-8 px-0"
+              aria-label="More deck actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+            >
+              <IconMore />
+            </button>
+            {menuOpen && (
+              <div role="menu" aria-label="More deck actions" className="absolute right-0 top-full z-30 mt-1 w-52 rounded-lg border border-line-strong bg-surface-1 p-1 shadow-2xl">
+                <button role="menuitem" onClick={() => { void copyDecklist(); setMenuOpen(false); }} className="flex min-h-[32px] w-full items-center rounded px-3 text-left text-sm text-ink hover:bg-surface-2">
+                  Copy decklist
+                </button>
+                <button role="menuitem" onClick={() => { exportDecklist(); setMenuOpen(false); }} className="flex min-h-[32px] w-full items-center rounded px-3 text-left text-sm text-ink hover:bg-surface-2">
+                  Download as .txt
+                </button>
+                <button role="menuitem" onClick={() => { clearDeck(); setMenuOpen(false); }} className="flex min-h-[32px] w-full items-center rounded px-3 text-left text-sm text-danger-ink hover:bg-danger/15">
+                  Clear deck
+                </button>
+              </div>
+            )}
+          </div>
+          {copyStatus !== "idle" && (
+            <span role="status" className={`text-xs ${copyStatus === "copied" ? "text-flame-light" : "text-danger-ink"}`}>
+              {copyStatus === "copied" ? "Copied" : "Copy failed"}
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Inline validation banners (top 3) */}
-      {inlineViolations.length > 0 && (
+      {/* Inline validation banners (top 3); hidden while the deck is empty */}
+      {mainCount > 0 && inlineViolations.length > 0 && (
         <div className="space-y-1">
           {inlineViolations.map((v) => (
             <div
               key={v.rule}
               className={`rounded px-2 py-1 text-xs ${
                 errorRules.has(v.rule)
-                  ? "bg-red-950/40 text-red-300"
-                  : "bg-amber-950/40 text-amber-300"
+                  ? "bg-danger/15 text-danger-ink"
+                  : "bg-ember/15 text-ember-ink"
               }`}
             >
               {v.message}
@@ -418,24 +458,36 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
       )}
 
       {/* Card grid */}
-      <div className="flex-1 overflow-y-auto space-y-4 pr-1">
-        {boardEntries.length === 0 && (
-          <div className="flex flex-col items-center py-10 text-zinc-600">
-            <span className="text-3xl mb-2">🃏</span>
-            <p className="text-xs">
-              {activeBoard === "main" ? "Add cards from the search panel" : "No sideboard cards yet"}
-            </p>
+      <div role="tabpanel" id={`board-panel-${activeBoard}`} aria-labelledby={`board-tab-${activeBoard}`} className="flex-1 overflow-y-auto space-y-4 pr-1">
+        {boardEntries.length === 0 && (activeBoard === "main" ? (
+          <div className="mx-auto flex max-w-sm flex-col items-center gap-3 py-12 text-center">
+            <p className="text-base font-medium text-ink">Your deck is empty</p>
+            <p className="text-sm text-ink-muted">Let the generator build a full 60-card deck from a few choices, or search for cards you already want.</p>
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
+              {onGoGenerate && (
+                <button type="button" className="btn-secondary" onClick={onGoGenerate}>
+                  <IconSparkle size={16} /> Generate a deck
+                </button>
+              )}
+              {onGoSearch && (
+                <button type="button" className="btn-secondary" onClick={onGoSearch}>
+                  <IconSearch size={16} /> Search for cards
+                </button>
+              )}
+            </div>
           </div>
-        )}
+        ) : (
+          <p className="py-10 text-center text-sm text-ink-muted">No sideboard cards yet. Use the arrows on a card to move it here.</p>
+        ))}
         {(Object.keys(groupedEntries) as DeckSection[])
           .filter((section) => groupedEntries[section].length > 0)
           .map((section) => (
             <section key={section} className="space-y-2">
-              <div className="flex items-center justify-between border-b border-zinc-800 pb-1">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-400">
+              <div className="flex items-center justify-between border-b border-line pb-1">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
                   {section}
                 </h3>
-                <span className="text-[11px] text-zinc-600">
+                <span className="text-[11px] text-ink-subtle">
                   {groupedEntries[section].reduce((s, e) => s + e.quantity, 0)} cards
                 </span>
               </div>
@@ -471,27 +523,38 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
           ))}
       </div>
 
+      {onGoTest && mainCount > 0 && (
+        <div className="flex items-center justify-between gap-3 border-t hairline pt-3">
+          <p className="text-xs text-ink-muted">
+            {mainCount >= 60 ? "Deck is ready. Next, see how it does against the meta." : `${60 - mainCount} more card${60 - mainCount === 1 ? "" : "s"} for a full deck. You can still test it.`}
+          </p>
+          <button type="button" className={`${mainCount >= 60 ? "btn-primary" : "btn-secondary"} shrink-0`} onClick={onGoTest}>
+            Test this deck <IconArrowRight size={16} />
+          </button>
+        </div>
+      )}
+
       {importOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-abyss/70 p-4"
           onClick={() => !importBusy && setImportOpen(false)}
         >
           <div
-            className="w-full max-w-2xl rounded-lg border border-zinc-700 bg-zinc-950 p-4"
+            className="w-full max-w-2xl rounded-lg border border-line-strong bg-abyss p-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-2 flex items-center justify-between">
-              <div className="text-sm font-medium text-zinc-200">Import decklist</div>
+              <div className="text-sm font-medium text-ink">Import decklist</div>
               <button
                 onClick={() => !importBusy && setImportOpen(false)}
-                className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+                className="rounded border border-line-strong px-2 py-1 text-xs text-ink hover:bg-surface-2"
                 disabled={importBusy}
               >
                 Close
               </button>
             </div>
-            <p className="mb-2 text-[11px] text-zinc-500">
-              Paste an MTGO or Arena decklist. Lines like <code className="text-zinc-300">4 Lightning Bolt</code> or <code className="text-zinc-300">4 Lightning Bolt (M21) 150</code> are supported. Use <code className="text-zinc-300">Sideboard</code> or <code className="text-zinc-300">// Sideboard</code> to mark the sideboard.
+            <p className="mb-2 text-[11px] text-ink-subtle">
+              Paste an MTGO or Arena decklist. Lines like <code className="text-ink">4 Lightning Bolt</code> or <code className="text-ink">4 Lightning Bolt (M21) 150</code> are supported. Use <code className="text-ink">Sideboard</code> or <code className="text-ink">// Sideboard</code> to mark the sideboard.
             </p>
             <textarea
               value={importText}
@@ -499,10 +562,10 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
               spellCheck={false}
               rows={14}
               placeholder={"4 Lightning Bolt\n4 Monastery Swiftspear\n20 Mountain\n\n// Sideboard\n3 Smash to Smithereens"}
-              className="w-full rounded border border-zinc-700 bg-zinc-900 p-2 font-mono text-xs text-zinc-200 focus:border-teal-500 focus:outline-none"
+              className="w-full rounded border border-line-strong bg-surface-1 p-2 font-mono text-xs text-ink focus:border-gold focus:outline-none"
             />
             {importStatus && (
-              <div className="mt-2 rounded border border-zinc-800 bg-zinc-900/60 p-2 text-[11px] text-zinc-300">
+              <div className="mt-2 rounded border border-line bg-surface-1/60 p-2 text-[11px] text-ink">
                 {importStatus}
               </div>
             )}
@@ -513,14 +576,14 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
                   <button
                     onClick={() => { setPendingBlendReplace(null); setImportStatus(null); }}
                     disabled={importBusy}
-                    className="rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                    className="rounded border border-line-strong px-3 py-1.5 text-xs text-ink hover:bg-surface-2 disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <button
                     onClick={() => doImport(pendingBlendReplace)}
                     disabled={importBusy}
-                    className="rounded border border-violet-700 bg-violet-600/20 px-3 py-1.5 text-xs text-violet-200 hover:bg-violet-600/30 disabled:opacity-50"
+                    className="rounded border border-rose/40 bg-rose/20 px-3 py-1.5 text-xs text-rose hover:bg-rose/30 disabled:opacity-50"
                   >
                     {importBusy ? "Blending…" : `Blend & Import (${pendingBlendReplace ? "replace" : "add"})`}
                   </button>
@@ -537,21 +600,21 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
                       }
                     }}
                     disabled={importBusy}
-                    className="rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                    className="rounded border border-line-strong px-3 py-1.5 text-xs text-ink hover:bg-surface-2 disabled:opacity-50"
                   >
                     Paste from clipboard
                   </button>
                   <button
                     onClick={() => runImport(false)}
                     disabled={importBusy}
-                    className="rounded border border-teal-700 bg-teal-600/10 px-3 py-1.5 text-xs text-teal-200 hover:bg-teal-600/20 disabled:opacity-50"
+                    className="rounded border border-flame-deep bg-gold/10 px-3 py-1.5 text-xs text-flame-light hover:bg-gold/20 disabled:opacity-50"
                   >
                     {importBusy ? "Importing…" : "Add to deck"}
                   </button>
                   <button
                     onClick={() => runImport(true)}
                     disabled={importBusy}
-                    className="rounded border border-red-800 bg-red-950/30 px-3 py-1.5 text-xs text-red-200 hover:bg-red-900/40 disabled:opacity-50"
+                    className="rounded border border-danger/50 bg-danger/15 px-3 py-1.5 text-xs text-danger-ink hover:bg-danger/15 disabled:opacity-50"
                   >
                     {importBusy ? "Importing…" : "Replace deck"}
                   </button>
@@ -564,25 +627,25 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
 
       {cutsModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-abyss/70 p-4"
           onClick={() => setCutsModal(null)}
         >
           <div
-            className="w-full max-w-lg rounded-lg border border-zinc-700 bg-zinc-950 p-4"
+            className="w-full max-w-lg rounded-lg border border-line-strong bg-abyss p-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-2 flex items-center justify-between">
-              <div className="text-sm font-medium text-amber-200">
-                📌 Pinned {cutsModal.card.name}
+              <div className="text-sm font-medium text-ember-ink">
+                <span className="inline-flex items-center gap-1"><IconPin size={14} /> Pinned {cutsModal.card.name}</span>
               </div>
               <button
                 onClick={() => setCutsModal(null)}
-                className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+                className="rounded border border-line-strong px-2 py-1 text-xs text-ink hover:bg-surface-2"
               >
                 Close
               </button>
             </div>
-            <p className="mb-3 text-[11px] text-zinc-400">
+            <p className="mb-3 text-[11px] text-ink-muted">
               Your deck is at {mainTotal} cards. {cutsModal.card.name} is now locked from optimizer swaps.
               To stay at {formatRules.defaultMainboardSize}, consider trimming the weakest / most redundant
               non-pinned cards below. Nothing is removed automatically.
@@ -591,13 +654,13 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
               {cutsModal.result.candidates.map((c) => (
                 <div
                   key={c.card.oracleId}
-                  className="flex items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/60 p-2"
+                  className="flex items-center justify-between gap-2 rounded border border-line bg-surface-1/60 p-2"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-zinc-200">
+                    <div className="truncate text-xs font-medium text-ink">
                       {c.cut}× {c.card.name}
                     </div>
-                    <div className="truncate text-[10px] text-zinc-500">{c.reason}</div>
+                    <div className="truncate text-[10px] text-ink-subtle">{c.reason}</div>
                   </div>
                   <button
                     onClick={() => {
@@ -613,16 +676,16 @@ export function DeckPanel({ onCardClick }: { onCardClick?: (card: DeckEntry["car
                           : null
                       );
                     }}
-                    className="shrink-0 rounded border border-red-800 bg-red-950/30 px-2 py-1 text-[11px] text-red-200 hover:bg-red-900/40"
+                    className="shrink-0 rounded border border-danger/50 bg-danger/15 px-2 py-1 text-[11px] text-danger-ink hover:bg-danger/15"
                   >
                     Cut
                   </button>
                 </div>
               ))}
             </div>
-            <div className="rounded border border-zinc-800 bg-zinc-900/40 p-2 text-[11px] text-zinc-400">
+            <div className="rounded border border-line bg-surface-1/40 p-2 text-[11px] text-ink-muted">
               Curve consistency delta if you apply these cuts:{" "}
-              <span className={cutsModal.result.curveDelta <= 0 ? "text-teal-300" : "text-amber-300"}>
+              <span className={cutsModal.result.curveDelta <= 0 ? "text-flame-light" : "text-ember-ink"}>
                 {cutsModal.result.curveDelta <= 0 ? "improves" : "worsens"} by{" "}
                 {Math.abs(cutsModal.result.curveDelta).toFixed(2)}
               </span>{" "}

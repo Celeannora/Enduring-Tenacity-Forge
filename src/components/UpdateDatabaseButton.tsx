@@ -97,7 +97,7 @@ export function UpdateDatabaseButton() {
   })();
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {/* ── Main update button ── */}
       {phase !== "downloading" && phase !== "importing" && phase !== "checking-manifest" && (
         <button
@@ -108,18 +108,14 @@ export function UpdateDatabaseButton() {
               ? `Updated recently. ${cooldownDisplay ?? ""}`
               : "Download the latest oracle_cards dataset from Scryfall and replace the local database."
           }
-          className={`flex items-center gap-1 rounded px-2 py-0.5 text-xs transition-colors ${
-            canStart
-              ? "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
-              : "text-zinc-600 cursor-not-allowed"
-          }`}
+          className="btn-secondary text-xs"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
             <path d="M3 3v5h5" />
           </svg>
-          Update DB
-          {cooldownDisplay && <span className="text-zinc-600">{cooldownDisplay}</span>}
+          Update card data
+          {cooldownDisplay && <span className="text-ink-subtle">{cooldownDisplay}</span>}
         </button>
       )}
 
@@ -127,15 +123,15 @@ export function UpdateDatabaseButton() {
       {isBusy && (
         <button
           onClick={handleCancel}
-          className="flex items-center gap-1 rounded px-2 py-0.5 text-xs text-amber-400 hover:text-amber-200 hover:bg-zinc-800 transition-colors"
+          className="btn-ghost text-xs text-ember-ink"
         >
-          ✕ Cancel
+          Cancel update
         </button>
       )}
 
       {/* ── Scryfall dataset meta (when we know it) ── */}
       {scryfallUpdatedAt && !isBusy && phase === "idle" && (
-        <span className="text-zinc-700 text-xs" title={`Scryfall oracle_cards last updated: ${new Date(scryfallUpdatedAt).toLocaleDateString()}`}>
+        <span className="text-ink-subtle text-xs" title={`Scryfall oracle_cards last updated: ${new Date(scryfallUpdatedAt).toLocaleDateString()}`}>
           · Scryfall: {new Date(scryfallUpdatedAt).toLocaleDateString()}
         </span>
       )}
@@ -145,25 +141,25 @@ export function UpdateDatabaseButton() {
         <div className="flex items-center gap-2 min-w-0">
           {isBusy && (
             <>
-              <div className="w-24 h-1.5 overflow-hidden rounded-full bg-zinc-800 shrink-0">
+              <div className="w-24 h-1.5 overflow-hidden rounded-full bg-surface-2 shrink-0">
                 <div
-                  className="h-full bg-teal-500 transition-all duration-300"
+                  className="h-full bg-gold transition-all duration-300"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
-              <span className="text-[11px] text-zinc-500 truncate max-w-[140px]">{progressMsg}</span>
+              <span className="text-[11px] text-ink-subtle truncate max-w-[140px]">{progressMsg}</span>
             </>
           )}
 
           {/* Done */}
           {phase === "done" && result && (
             <>
-              <span className="text-[11px] text-emerald-400">
+              <span className="text-[11px] text-flame-light">
                 ✓ Updated ({result.imported.toLocaleString()} cards)
               </span>
               <button
                 onClick={handleDismiss}
-                className="text-zinc-600 hover:text-zinc-400 text-xs leading-none"
+                className="text-ink-subtle hover:text-ink-muted text-xs leading-none"
                 aria-label="Dismiss"
               >
                 ✕
@@ -174,12 +170,12 @@ export function UpdateDatabaseButton() {
           {/* Error */}
           {phase === "error" && error && (
             <>
-              <span className="text-[11px] text-red-400 truncate max-w-[180px]" title={error}>
+              <span className="text-[11px] text-danger-ink truncate max-w-[180px]" title={error}>
                 ✕ {error}
               </span>
               <button
                 onClick={handleDismiss}
-                className="text-zinc-600 hover:text-zinc-400 text-xs leading-none"
+                className="text-ink-subtle hover:text-ink-muted text-xs leading-none"
                 aria-label="Dismiss"
               >
                 ✕
@@ -190,10 +186,10 @@ export function UpdateDatabaseButton() {
           {/* Cancelled */}
           {phase === "cancelled" && (
             <>
-              <span className="text-[11px] text-zinc-500">Cancelled.</span>
+              <span className="text-[11px] text-ink-subtle">Cancelled.</span>
               <button
                 onClick={handleDismiss}
-                className="text-zinc-600 hover:text-zinc-400 text-xs leading-none"
+                className="text-ink-subtle hover:text-ink-muted text-xs leading-none"
                 aria-label="Dismiss"
               >
                 ✕

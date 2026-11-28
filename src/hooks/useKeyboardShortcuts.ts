@@ -10,9 +10,9 @@
  *   S              → focus card search input  (data-shortcut="search")
  *   N              → new deck
  *   Ctrl/Cmd + S   → save current deck
- *   B              → builder view
- *   C              → compare view
- *   I              → import view
+ *   B              → Build view
+ *   T              → Test view
+ *   M              → My decks view
  *   [              → prev mobile panel
  *   ]              → next mobile panel
  *   Escape         → close open overlays (handled by callers via callbacks)
@@ -81,19 +81,19 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
         case "b":
         case "B":
           e.preventDefault();
-          handlers.onViewChange("builder");
+          handlers.onViewChange("build");
           break;
 
-        case "c":
-        case "C":
+        case "t":
+        case "T":
           e.preventDefault();
-          handlers.onViewChange("compare");
+          handlers.onViewChange("test");
           break;
 
-        case "i":
-        case "I":
+        case "m":
+        case "M":
           e.preventDefault();
-          handlers.onViewChange("import");
+          handlers.onViewChange("decks");
           break;
 
         case "[":

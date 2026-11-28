@@ -1,50 +1,73 @@
+import type { ReactNode } from "react";
 import type { AppView } from "../App";
+import { BrandMark } from "./ui/brand";
+import { IconFolder, IconHelp } from "./ui/icons";
 
 interface Props {
   view: AppView;
   onViewChange: (v: AppView) => void;
+  /** Main-deck card count, shown on the Build step. */
+  mainCount: number;
+  /** Card-data status pill (rendered by the app so it can open the library). */
+  status?: ReactNode;
+  onHelp: () => void;
+  /** Hide step navigation until card data exists. */
+  showNav: boolean;
 }
 
-const NAV: { id: AppView; label: string }[] = [
-  { id: "builder",  label: "Deck Builder" },
-  { id: "compare",  label: "Compare" },
-  { id: "import",   label: "Import Data" },
+const STEPS: { id: AppView; num: string; label: string }[] = [
+  { id: "build", num: "1", label: "Build" },
+  { id: "test", num: "2", label: "Test" },
 ];
 
-export function Header({ view, onViewChange }: Props) {
+export function Header({ view, onViewChange, mainCount, status, onHelp, showNav }: Props) {
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-950 px-4">
-      <div className="flex items-center gap-2">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label="MTG Deck Builder" className="text-teal-400">
-          <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M12 4 L15 10 L12 8 L9 10 Z" fill="currentColor" />
-          <path d="M12 8 L12 20" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M7 14 Q12 12 17 14" stroke="currentColor" strokeWidth="1.2" fill="none" />
-        </svg>
-        <span className="hidden sm:inline text-sm font-semibold tracking-tight text-zinc-100">MTG Deck Builder</span>
-        <span className="ml-1 rounded bg-teal-900/60 px-1.5 py-0.5 text-xs text-teal-300">Standard</span>
+    <header className="relative flex h-14 shrink-0 items-center gap-3 border-b hairline bg-abyss-2/90 px-3 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <BrandMark size={30} />
+        <span className="font-display-caps sr-only truncate text-base text-parchment sm:not-sr-only">Enduring Tenacity</span>
+        <span className="hidden rounded-full border border-line-strong px-2 py-0.5 text-[11px] text-ink-muted xl:inline">Standard</span>
       </div>
 
-      <nav className="flex items-center gap-1" aria-label="Main navigation">
-        {NAV.map(({ id, label }) => (
-          <button
-            key={id}
-            onClick={() => onViewChange(id)}
-            aria-current={view === id ? "page" : undefined}
-            className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
-              view === id ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      {showNav && (
+        <nav aria-label="Steps" className="mx-auto hidden items-center gap-1 rounded-xl border border-line bg-abyss/80 p-1 lg:flex">
+          {STEPS.map((s, i) => {
+            const on = view === s.id;
+            return (
+              <span key={s.id} className="flex items-center">
+                {i > 0 && <span aria-hidden="true" className="mx-1 h-px w-5 bg-line-strong" />}
+                <button
+                  type="button"
+                  onClick={() => onViewChange(s.id)}
+                  aria-current={on ? "page" : undefined}
+                  className={`inline-flex min-h-[32px] items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors ${
+                    on ? "bg-surface-2 text-gold" : "text-ink-muted hover:text-ink"}`}
+                >
+                  <span className={`grid h-5 w-5 place-items-center rounded-full text-[11px] font-semibold ${on ? "bg-gold text-on-accent" : "border border-line-strong text-ink-muted"}`}>{s.num}</span>
+                  {s.label}
+                  {s.id === "build" && <span className="tabular-nums text-xs text-ink-subtle">{mainCount}/60</span>}
+                </button>
+              </span>
+            );
+          })}
+        </nav>
+      )}
 
-      <div className="hidden md:block text-xs text-zinc-600">
-        Card data &amp; images by{" "}
-        <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer"
-          className="text-zinc-500 underline hover:text-zinc-300">Scryfall</a>
-        {" "}· © Wizards of the Coast
+      <div className="ml-auto flex items-center gap-2">
+        {status}
+        {showNav && (
+          <button
+            type="button"
+            onClick={() => onViewChange("decks")}
+            aria-current={view === "decks" ? "page" : undefined}
+            className={`btn-ghost text-sm ${view === "decks" ? "text-gold" : ""}`}
+          >
+            <IconFolder size={16} /><span className="hidden sm:inline">My decks</span><span className="sr-only sm:hidden">My decks</span>
+          </button>
+        )}
+        <button type="button" onClick={onHelp} className="btn-ghost h-8 w-8 px-0" aria-label="Keyboard shortcuts and help" title="Keyboard shortcuts (?)">
+          <IconHelp size={18} />
+        </button>
       </div>
     </header>
   );

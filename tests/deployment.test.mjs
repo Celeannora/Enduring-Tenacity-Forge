@@ -89,10 +89,14 @@ test('production payload contains only runtime assets and the license', () => {
   assert.ok(existsSync(dist), 'Run npm run build first');
   const required = ['index.html', 'manifest.webmanifest', 'sw.js', 'LICENSE',
     'icons/icon-192.png', 'icons/icon-512.png'];
+  // Self-hosted brand assets: favicons, the header mark, and the two OFL fonts with their licenses.
+  const brandAssets = ['favicon.ico', 'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png',
+    'icons/icon-180.png', 'icons/mark-96.png', 'fonts/Inter.ttf', 'fonts/Cinzel.ttf',
+    'fonts/OFL-Inter.txt', 'fonts/OFL-Cinzel.txt'];
   const names = files(dist).map(path => relative(dist, path).replaceAll('\\', '/'));
   for (const path of required) assert.ok(names.includes(path), `Missing ${path}`);
   for (const path of names) {
-    assert.ok(required.includes(path) || /^assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(path),
+    assert.ok(required.includes(path) || brandAssets.includes(path) || /^assets\/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(path),
       `Unexpected deployment file: ${path}`);
   }
   assert.ok(names.some(path => /^assets\/.+\.js$/.test(path)), 'Missing compiled JavaScript');

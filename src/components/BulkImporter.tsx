@@ -5,9 +5,12 @@ import { fetchOracleCardsManifestEntry, downloadScryfallBulkFile } from "../lib/
 
 interface BulkImporterProps {
   onImportDone?: (result: ImportResult) => void;
+  /** "first-run" renders the one-time download as the page's single primary action. */
+  variant?: "first-run" | "library";
 }
 
-export function BulkImporter({ onImportDone }: BulkImporterProps = {}) {
+export function BulkImporter({ onImportDone, variant = "library" }: BulkImporterProps = {}) {
+  const firstRun = variant === "first-run";
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
@@ -71,11 +74,15 @@ export function BulkImporter({ onImportDone }: BulkImporterProps = {}) {
   };
 
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-950 p-6 text-zinc-100">
+    <section className="panel p-6 text-ink" aria-labelledby="card-data-heading">
       <div className="mb-4">
-        <h2 className="text-xl font-semibold">Phase 1: Load Scryfall Bulk File</h2>
-        <p className="mt-2 text-sm text-zinc-400">
-          Download <code>oracle_cards.json</code> directly from Scryfall, or pick a local copy.
+        <h2 id="card-data-heading" className="text-lg font-semibold text-parchment">
+          {firstRun ? "First, get the card data" : "Card library"}
+        </h2>
+        <p className="mt-1 text-sm text-ink-muted">
+          {firstRun
+            ? "The builder needs every Standard card on this computer. It downloads once from Scryfall, about 150 MB, and stays in your browser."
+            : "Replace the local card data with a fresh download from Scryfall, or load an oracle_cards.json file you already have."}
         </p>
       </div>
 
@@ -91,32 +98,32 @@ export function BulkImporter({ onImportDone }: BulkImporterProps = {}) {
         <button
           onClick={onDownloadFromScryfall}
           disabled={downloading}
-          className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-60"
+          className={`btn-primary ${firstRun ? "glimmer min-h-[44px] px-6 text-base" : ""}`}
         >
-          {downloading ? "Downloading..." : "Download from Scryfall"}
+          {downloading ? "Downloading…" : firstRun ? "Download card data (one time)" : "Download from Scryfall"}
         </button>
         <button
           onClick={onPickFile}
           disabled={downloading}
-          className="rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-medium hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-60"
+          className={firstRun ? "btn-ghost" : "btn-secondary"}
         >
-          Choose Local File
+          {firstRun ? "I have the file already" : "Choose Local File"}
         </button>
       </div>
 
-      <p className="mt-3 text-xs text-zinc-500">
-        Scryfall's bulk file is ~150&nbsp;MB. The download runs in your browser and never leaves your machine.
+      <p className="mt-3 text-xs text-ink-subtle">
+        Nothing is uploaded. Card data and images by Scryfall.
       </p>
 
       {progress && (
         <div className="mt-6">
-          <div className="mb-2 flex items-center justify-between text-sm text-zinc-300">
+          <div className="mb-2 flex items-center justify-between text-sm text-ink">
             <span>{progress.message}</span>
             <span>{progress.percent}%</span>
           </div>
-          <div className="h-3 overflow-hidden rounded-full bg-zinc-800">
+          <div className="h-3 overflow-hidden rounded-full bg-surface-2">
             <div
-              className="h-full bg-teal-500 transition-all duration-300"
+              className="h-full bg-gold transition-all duration-300"
               style={{ width: `${progress.percent}%` }}
             />
           </div>
@@ -124,16 +131,14 @@ export function BulkImporter({ onImportDone }: BulkImporterProps = {}) {
       )}
 
       {result && (
-        <div className="mt-6 rounded-lg border border-emerald-800 bg-emerald-950/40 p-4 text-sm">
-          <div>Imported: {result.imported.toLocaleString()}</div>
-          <div>Skipped: {result.skipped.toLocaleString()}</div>
-          <div>Total seen: {result.totalSeen.toLocaleString()}</div>
-          <div>Timestamp: {result.timestamp}</div>
+        <div className="mt-6 rounded-lg border border-flame-deep bg-flame-deep/30 p-4 text-sm">
+          <div className="font-medium text-flame-light">Card data ready: {result.imported.toLocaleString()} cards</div>
+          <div className="text-ink-muted">Skipped {result.skipped.toLocaleString()} of {result.totalSeen.toLocaleString()} entries · {result.timestamp}</div>
         </div>
       )}
 
       {error && (
-        <div className="mt-6 rounded-lg border border-red-800 bg-red-950/40 p-4 text-sm text-red-200">
+        <div className="mt-6 rounded-lg border border-danger/50 bg-danger/15 p-4 text-sm text-danger-ink">
           {error}
         </div>
       )}

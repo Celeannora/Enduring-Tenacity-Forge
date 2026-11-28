@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { db } from "../lib/db";
 import type { DatabaseStatus } from "../hooks/useDBStatus";
 import { requestPersistentStorage, estimateStorage, type PersistenceStatus } from "../lib/persistence";
 import { UpdateDatabaseButton } from "./UpdateDatabaseButton";
+import { useDBUpdateStore } from "../store/dbUpdateStore";
 
 const STALE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -62,76 +63,76 @@ export function DatabaseStatusBar({ onRequestImport }: Props) {
 
   const onClickPersist = async () => setPersistence(await requestPersistentStorage());
 
+  const updatePhase = useDBUpdateStore((st) => st.phase);
+  const updateProgress = useDBUpdateStore((st) => st.progress);
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (!wrapRef.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [open]);
+
   if (!status || status.isEmpty) return null;
 
-  return (
-    <div className="flex h-8 shrink-0 items-center gap-3 border-b border-zinc-800/60 bg-zinc-950 px-4 text-xs text-zinc-500">
-      <span className="tabular-nums">
-        <span className="text-zinc-300 font-medium">{status.cardCount.toLocaleString()}</span> cards
-      </span>
-      <span className="text-zinc-700">·</span>
-      <span className="tabular-nums">
-        <span className="text-zinc-300 font-medium">{status.setCount.toLocaleString()}</span> sets
-      </span>
-      {status.lastImportedAt && (
-        <>
-          <span className="text-zinc-700">·</span>
-          <span>Updated {new Date(status.lastImportedAt).toLocaleDateString()}</span>
-        </>
-      )}
-      {status.isStale && (
-        <>
-          <span className="text-zinc-700">·</span>
-          <span className="rounded bg-amber-900/50 px-1.5 py-0.5 text-amber-400">May be outdated</span>
-          <button
-            onClick={onRequestImport}
-            className="ml-1 rounded px-2 py-0.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-          >
-            ↻ Refresh
-          </button>
-        </>
-      )}
-      {persistence && persistence !== "persisted" && (
-        <>
-          <span className="text-zinc-700">·</span>
-          <button
-            onClick={onClickPersist}
-            title="Browser may evict the card database under storage pressure. Click to request persistent storage."
-            className="rounded bg-amber-900/50 px-1.5 py-0.5 text-amber-400 hover:bg-amber-800/60"
-          >
-            ⚠ Storage: {persistence}
-          </button>
-        </>
-      )}
-      {persistence === "persisted" && (
-        <>
-          <span className="text-zinc-700">·</span>
-          <span className="rounded bg-emerald-900/40 px-1.5 py-0.5 text-emerald-400" title="IndexedDB is persistent on this origin.">
-            ✓ Persistent
-          </span>
-        </>
-      )}
-      {usage && (
-        <>
-          <span className="text-zinc-700">·</span>
-          <span className="tabular-nums" title={`${usage.usageMb.toFixed(1)} MB of ${usage.quotaMb.toFixed(0)} MB used`}>
-            {usage.usageMb.toFixed(0)}/{usage.quotaMb.toFixed(0)} MB
-          </span>
-        </>
-      )}
-      <span className="text-zinc-700">·</span>
-      <UpdateDatabaseButton />
+  const updating = updatePhase === "downloading" || updatePhase === "importing" || updatePhase === "checking-manifest";
+  const needsAttention = status.isStale || (persistence !== null && persistence !== "persisted");
+  const pill = updating
+    ? `Updating cards${updateProgress ? ` ${updateProgress.percent}%` : "…"}`
+    : status.isStale ? "Card data may be outdated" : "Card data ready";
 
-      <span className="ml-auto">
-        <a
-          href="https://scryfall.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="hover:text-zinc-300 transition-colors"
-        >
-          Data by Scryfall
-        </a>
-      </span>
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls="card-data-status"
+        className={`inline-flex min-h-[32px] items-center gap-2 rounded-full border px-3 text-xs transition-colors ${
+          needsAttention ? "border-ember/60 text-ember-ink hover:bg-ember/10" : "border-line-strong text-ink-muted hover:bg-surface-2 hover:text-ink"}`}
+      >
+        <span className={`h-2 w-2 rounded-full ${updating ? "animate-pulse bg-gold" : needsAttention ? "bg-ember" : "bg-flame"}`} aria-hidden="true" />
+        <span className="hidden sm:inline">{pill}</span>
+        <span className="sm:hidden">{updating ? `${updateProgress?.percent ?? 0}%` : "Cards"}</span>
+      </button>
+
+      <div
+        id="card-data-status"
+        role="dialog"
+        aria-label="Card data status"
+        hidden={!open}
+        className="absolute right-0 top-full z-40 mt-2 w-[min(92vw,360px)] space-y-3 rounded-xl border border-line-strong bg-surface-1 p-4 text-sm shadow-2xl"
+      >
+        <h2 className="text-sm font-semibold text-parchment">Card data</h2>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+          <dt className="text-ink-subtle">Cards</dt><dd className="tabular-nums text-ink">{status.cardCount.toLocaleString()}</dd>
+          <dt className="text-ink-subtle">Sets</dt><dd className="tabular-nums text-ink">{status.setCount.toLocaleString()}</dd>
+          {status.lastImportedAt && (<><dt className="text-ink-subtle">Updated</dt><dd className="text-ink">{new Date(status.lastImportedAt).toLocaleDateString()}{status.isStale ? " (may be outdated)" : ""}</dd></>)}
+          {usage && (<><dt className="text-ink-subtle">Storage used</dt><dd className="tabular-nums text-ink">{usage.usageMb.toFixed(0)} of {usage.quotaMb.toFixed(0)} MB</dd></>)}
+          <dt className="text-ink-subtle">Storage</dt>
+          <dd className="text-ink">{persistence === "persisted" ? "Kept by the browser" : persistence ? "May be cleared by the browser" : "Checking…"}</dd>
+        </dl>
+        {persistence && persistence !== "persisted" && (
+          <button type="button" onClick={onClickPersist} className="btn-secondary w-full text-xs"
+            title="Browser may evict the card database under storage pressure.">
+            Ask the browser to keep card data
+          </button>
+        )}
+        <div className="border-t border-line pt-3"><UpdateDatabaseButton /></div>
+        {onRequestImport && (
+          <button type="button" onClick={() => { setOpen(false); onRequestImport(); }} className="btn-ghost w-full justify-start text-xs">
+            Load card data from a file…
+          </button>
+        )}
+        <p className="text-[11px] text-ink-subtle">
+          Card data and images by{" "}
+          <a href="https://scryfall.com" target="_blank" rel="noopener noreferrer" className="text-flame-light underline hover:text-flame">Scryfall</a>. © Wizards of the Coast.
+        </p>
+      </div>
     </div>
   );
 }

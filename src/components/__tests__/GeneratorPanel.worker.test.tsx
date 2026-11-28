@@ -45,6 +45,9 @@ beforeEach(async () => {
   root = createRoot(container);
   mounted = true;
   await act(async () => root.render(<GeneratorPanel />));
+  // The form now requires a color when the deck is empty (no more silent colorless
+  // builds), and color buttons are labelled by name; pick Red for every case.
+  await click("Red");
 });
 afterEach(async () => {
   if (mounted) await act(async () => root.unmount());
@@ -55,8 +58,16 @@ afterEach(async () => {
 });
 
 describe("GeneratorPanel worker dispatch", () => {
+  it("refuses to build a colorless deck from an empty deck with no colors picked", async () => {
+    await click("Red"); // deselect: now no colors and an empty deck
+    await click("Generate Deck");
+    expect(MockGeneratorWorker.instances).toHaveLength(0);
+    const message = container.querySelector("#gen-color-message")!;
+    expect(message.getAttribute("role")).toBe("alert");
+    expect(message.textContent).toContain("Pick at least one color");
+  });
+
   it("rechecks a variant before applying and preserves the accepted deck on failure", async () => {
-    await click("R");
     await click("Generate Deck");
     const bad = generated();
     bad.entries = [{ card: card("Off color", { colorIdentityJson: '["U"]', oracleText: "A deck can have any number of cards named Off color." }), quantity: 60, board: "main" }];
@@ -205,7 +216,6 @@ describe("GeneratorPanel worker dispatch", () => {
   });
 
   it("rejects a forged legal flag using captured generation constraints and surfaces violations", async () => {
-    await click("R");
     const before = useDeckStore.getState();
     await click("Generate Deck");
     const bad = generated();

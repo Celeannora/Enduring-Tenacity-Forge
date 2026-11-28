@@ -4,9 +4,9 @@ import { db } from "../lib/db";
 import type { MatchResult } from "../lib/db";
 
 const RESULT_STYLES: Record<MatchResult["result"], string> = {
-  win:  "bg-teal-900/50 text-teal-300 border-teal-800",
-  loss: "bg-red-900/40  text-red-300  border-red-900",
-  draw: "bg-zinc-800    text-zinc-300 border-zinc-700",
+  win:  "bg-flame-deep/50 text-flame-light border-flame-deep",
+  loss: "bg-danger/15  text-danger-ink  border-danger/50",
+  draw: "bg-surface-2    text-ink border-line-strong",
 };
 
 const RESULT_LABELS: Record<MatchResult["result"], string> = {
@@ -86,32 +86,32 @@ export function MatchTrackerPanel() {
       {/* Record summary */}
       <div className="grid grid-cols-4 gap-2 text-center">
         {([
-          { label: "W",  value: wins,   cls: "text-teal-400" },
-          { label: "L",  value: losses, cls: "text-red-400" },
-          { label: "D",  value: draws,  cls: "text-zinc-400" },
-          { label: "WR", value: wr !== null ? `${wr}%` : "—", cls: "text-zinc-200" },
+          { label: "W",  value: wins,   cls: "text-flame" },
+          { label: "L",  value: losses, cls: "text-danger-ink" },
+          { label: "D",  value: draws,  cls: "text-ink-muted" },
+          { label: "WR", value: wr !== null ? `${wr}%` : "—", cls: "text-ink" },
         ] as const).map(({ label, value, cls }) => (
-          <div key={label} className="rounded-lg border border-zinc-800 bg-zinc-900 py-2">
+          <div key={label} className="rounded-lg border border-line bg-surface-1 py-2">
             <p className={`text-base font-semibold ${cls}`}>{value}</p>
-            <p className="text-xs text-zinc-600">{label}</p>
+            <p className="text-xs text-ink-subtle">{label}</p>
           </div>
         ))}
       </div>
 
       {/* Log form */}
-      <div className="flex flex-col gap-2 rounded-lg border border-zinc-800 bg-zinc-900 p-3">
-        <p className="text-xs font-medium text-zinc-400">Log a match</p>
+      <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-1 p-3">
+        <p className="text-xs font-medium text-ink-muted">Log a match</p>
         <input
           value={opponent}
           onChange={e => setOpponent(e.target.value)}
           placeholder="Opponent deck (e.g. Jeskai Control)"
-          className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-teal-500"
+          className="rounded border border-line-strong bg-abyss px-2 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-gold"
         />
         <input
           value={notes}
           onChange={e => setNotes(e.target.value)}
           placeholder="Notes (optional)"
-          className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-teal-500"
+          className="rounded border border-line-strong bg-abyss px-2 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus:outline-none focus:border-gold"
         />
         <div className="flex gap-2">
           {(["win", "loss", "draw"] as const).map(r => (
@@ -131,7 +131,7 @@ export function MatchTrackerPanel() {
 
       {/* Match history */}
       {matches.length === 0 && (
-        <p className="text-center text-xs text-zinc-600 py-4">No matches logged yet</p>
+        <p className="text-center text-xs text-ink-subtle py-4">No matches logged yet</p>
       )}
       <div className="space-y-1.5">
         {matches.map(m => (

@@ -17,11 +17,11 @@ const COLOR_LABELS: Record<string, string> = {
   W: "White", U: "Blue", B: "Black", R: "Red", G: "Green",
 };
 const COLOR_BG: Record<string, string> = {
-  W: "bg-yellow-100 text-yellow-900",
-  U: "bg-blue-100 text-blue-900",
-  B: "bg-zinc-800 text-zinc-100",
-  R: "bg-red-100 text-red-900",
-  G: "bg-green-100 text-green-900",
+  W: "bg-mana-w text-on-accent",
+  U: "bg-mana-u text-on-accent",
+  B: "bg-mana-b text-on-accent",
+  R: "bg-mana-r text-on-accent",
+  G: "bg-mana-g text-on-accent",
 };
 
 export function ManaBasePanel() {
@@ -72,7 +72,7 @@ export function ManaBasePanel() {
 
   if (mainboard.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-16 text-zinc-500 text-sm">
+      <div className="flex flex-col items-center justify-center py-16 text-ink-subtle text-sm">
         <p>Add cards to see mana base analysis.</p>
       </div>
     );
@@ -83,19 +83,19 @@ export function ManaBasePanel() {
 
       {/* Land count */}
       <section>
-        <h3 className="font-semibold text-zinc-200 mb-2">Land Count</h3>
+        <h3 className="font-semibold text-ink mb-2">Land Count</h3>
         <div className="flex items-center gap-4">
-          <div className="text-3xl font-bold text-teal-400">{currentLands}</div>
-          <div className="text-zinc-400">
-            <span className="text-zinc-200">Recommended: {landRec.recommended}</span>
-            <span className="ml-2 text-zinc-500">(range {landRec.rangeMin}–{landRec.rangeMax})</span>
+          <div className="text-3xl font-bold text-flame">{currentLands}</div>
+          <div className="text-ink-muted">
+            <span className="text-ink">Recommended: {landRec.recommended}</span>
+            <span className="ml-2 text-ink-subtle">(range {landRec.rangeMin}–{landRec.rangeMax})</span>
           </div>
         </div>
-        <p className="text-zinc-500 mt-1">Avg MV: {landRec.avgManaValue.toFixed(2)}</p>
+        <p className="text-ink-subtle mt-1">Avg MV: {landRec.avgManaValue.toFixed(2)}</p>
         {currentLands !== landRec.recommended && (
           <p className={`mt-1 font-medium ${
-            currentLands < landRec.rangeMin ? "text-red-400" :
-            currentLands > landRec.rangeMax ? "text-amber-400" : "text-teal-400"
+            currentLands < landRec.rangeMin ? "text-danger-ink" :
+            currentLands > landRec.rangeMax ? "text-ember-ink" : "text-flame"
           }`}>
             {currentLands < landRec.rangeMin
               ? `⚠ ${landRec.recommended - currentLands} lands short`
@@ -105,7 +105,7 @@ export function ManaBasePanel() {
           </p>
         )}
         {landRec.adjustments.length > 0 && (
-          <ul className="mt-2 space-y-0.5 text-zinc-500">
+          <ul className="mt-2 space-y-0.5 text-ink-subtle">
             {landRec.adjustments.map((adj, i) => (
               <li key={i}>{adj}</li>
             ))}
@@ -116,26 +116,26 @@ export function ManaBasePanel() {
       {/* Color sources */}
       {colorSources.length > 0 && (
         <section>
-          <h3 className="font-semibold text-zinc-200 mb-2">Color Sources</h3>
+          <h3 className="font-semibold text-ink mb-2">Color Sources</h3>
           <div className="space-y-2">
             {colorSources.map(cs => (
               <div key={cs.color} className="flex items-center gap-3">
                 <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${
-                  COLOR_BG[cs.color] ?? "bg-zinc-700 text-zinc-100"
+                  COLOR_BG[cs.color] ?? "bg-surface-3 text-ink"
                 }`}>
                   {cs.color}
                 </span>
-                <span className="text-zinc-300 w-16">{COLOR_LABELS[cs.color]}</span>
-                <div className="flex-1 h-2 bg-zinc-800 rounded-full overflow-hidden">
+                <span className="text-ink w-16">{COLOR_LABELS[cs.color]}</span>
+                <div className="flex-1 h-2 bg-surface-2 rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-teal-500 rounded-full transition-all"
+                    className="h-full bg-gold rounded-full transition-all"
                     style={{ width: `${Math.round(cs.ratio * 100)}%` }}
                   />
                 </div>
-                <span className="text-zinc-400 w-28 text-right">
+                <span className="text-ink-muted w-28 text-right">
                   {cs.recommendedSources} sources
                   {cs.criticallyUndersourced && (
-                    <span className="ml-1 text-red-400">⚠</span>
+                    <span className="ml-1 text-danger-ink">⚠</span>
                   )}
                 </span>
               </div>
@@ -146,22 +146,22 @@ export function ManaBasePanel() {
 
       {/* Mana curve */}
       <section>
-        <h3 className="font-semibold text-zinc-200 mb-2">Mana Curve</h3>
+        <h3 className="font-semibold text-ink mb-2">Mana Curve</h3>
         <div className="flex items-end gap-1.5 h-24">
           {curve.map(slot => (
             <div key={slot.mv} className="flex flex-col items-center flex-1">
               <div
-                className="w-full bg-teal-600 rounded-t transition-all"
+                className="w-full bg-gold rounded-t transition-all"
                 style={{ height: `${Math.round((slot.total / maxCurve) * 88)}px` }}
                 title={`${slot.total} card${slot.total !== 1 ? "s" : ""} at MV ${slot.mv}`}
               />
-              <span className="text-zinc-500 text-xs mt-1">{slot.mv === 7 ? "7+" : slot.mv}</span>
+              <span className="text-ink-subtle text-xs mt-1">{slot.mv === 7 ? "7+" : slot.mv}</span>
             </div>
           ))}
         </div>
         <div className="flex gap-1.5 mt-1">
           {curve.map(slot => (
-            <div key={slot.mv} className="flex-1 text-center text-zinc-400 text-xs">
+            <div key={slot.mv} className="flex-1 text-center text-ink-muted text-xs">
               {slot.total || ""}
             </div>
           ))}
@@ -171,23 +171,23 @@ export function ManaBasePanel() {
       {/* Dual land suggestions */}
       {duals.length > 0 && (
         <section>
-          <h3 className="font-semibold text-zinc-200 mb-2">Suggested Dual Lands</h3>
+          <h3 className="font-semibold text-ink mb-2">Suggested Dual Lands</h3>
           <div className="space-y-1.5">
             {duals.slice(0, 8).map(d => (
               <div
                 key={d.card.id}
-                className="flex items-center justify-between rounded-md bg-zinc-800 px-3 py-1.5"
+                className="flex items-center justify-between rounded-md bg-surface-2 px-3 py-1.5"
               >
                 <div>
-                  <span className="text-zinc-100">{d.card.name}</span>
+                  <span className="text-ink">{d.card.name}</span>
                   <span className={`ml-2 text-xs ${
-                    d.tier === 1 ? "text-teal-400" :
-                    d.tier === 2 ? "text-amber-400" : "text-zinc-500"
+                    d.tier === 1 ? "text-flame" :
+                    d.tier === 2 ? "text-ember-ink" : "text-ink-subtle"
                   }`}>
                     T{d.tier}
                   </span>
                 </div>
-                <span className="text-zinc-500 text-xs">{d.tierLabel}</span>
+                <span className="text-ink-subtle text-xs">{d.tierLabel}</span>
               </div>
             ))}
           </div>
@@ -197,24 +197,24 @@ export function ManaBasePanel() {
       {/* Castability warnings */}
       {castabilityWarnings.length > 0 && (
         <section>
-          <h3 className="font-semibold text-zinc-200 mb-2">Castability Warnings</h3>
+          <h3 className="font-semibold text-ink mb-2">Castability Warnings</h3>
           <div className="space-y-1.5">
             {castabilityWarnings.map(w => (
               <div
                 key={w.cardName}
-                className="flex items-center justify-between rounded-md bg-red-950/40 border border-red-900/40 px-3 py-1.5"
+                className="flex items-center justify-between rounded-md bg-danger/15 border border-danger/40 px-3 py-1.5"
               >
                 <div>
-                  <span className="text-zinc-200">{w.cardName}</span>
-                  <span className="ml-2 text-zinc-500 text-xs">MV {w.cmc} · {w.copiesInDeck}×</span>
+                  <span className="text-ink">{w.cardName}</span>
+                  <span className="ml-2 text-ink-subtle text-xs">MV {w.cmc} · {w.copiesInDeck}×</span>
                 </div>
-                <span className="text-red-400 text-xs">
+                <span className="text-danger-ink text-xs">
                   {Math.round(w.probByNaturalTurn * 100)}% by T{w.naturalTurn}
                 </span>
               </div>
             ))}
           </div>
-          <p className="text-zinc-600 text-xs mt-2">
+          <p className="text-ink-subtle text-xs mt-2">
             Cards below 60% probability of appearing by their natural turn.
           </p>
         </section>

@@ -10,10 +10,10 @@ export function ValidationPanel() {
   return (
     <div className="space-y-3 text-sm">
       {/* Counts */}
-      <div className="flex items-center gap-4 text-zinc-400">
+      <div className="flex items-center gap-4 text-ink-muted">
         <span>
           Mainboard{" "}
-          <strong className={mainCount < 60 ? "text-red-400" : mainCount > 60 ? "text-yellow-400" : "text-emerald-400"}>
+          <strong className={mainCount < 60 ? "text-danger-ink" : mainCount > 60 ? "text-ember-ink" : "text-flame-light"}>
             {mainCount}
           </strong>
           {" "}/ 60
@@ -23,8 +23,8 @@ export function ValidationPanel() {
           <strong
             className={
               sideCount === 0 || sideCount === 15
-                ? "text-emerald-400"
-                : "text-red-400"
+                ? "text-flame-light"
+                : "text-danger-ink"
             }
           >
             {sideCount}
@@ -35,17 +35,17 @@ export function ValidationPanel() {
 
       {/* Overall status */}
       {legal ? (
-        <p className="rounded-lg border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-emerald-300">
-          ✓ Deck is legal
+        <p className="rounded-lg border border-flame-deep bg-flame-deep/30 px-3 py-2 text-flame-light">
+          Deck is legal
         </p>
       ) : (
         <div className="space-y-2">
           {violations.map((v, i) => (
             <div
               key={i}
-              className="rounded-lg border border-red-800 bg-red-950/40 px-3 py-2 text-red-200"
+              className="rounded-lg border border-danger/50 bg-danger/15 px-3 py-2 text-danger-ink"
             >
-              <span className="mr-2 font-mono text-xs text-red-400">[{v.rule}]</span>
+              <span className="mr-2 font-mono text-xs text-danger-ink">[{v.rule}]</span>
               {v.message}
             </div>
           ))}

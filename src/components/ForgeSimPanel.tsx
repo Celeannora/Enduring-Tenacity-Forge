@@ -19,6 +19,7 @@ import {
   type MatchupOutcome,
 } from "../lib/engine";
 import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
+import { IconAlert, IconCheck, IconChevron } from "./ui/icons";
 
 const GAUNTLET = gauntletJson as GauntletSnapshot;
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
@@ -36,6 +37,48 @@ async function lookupCards(names: string[]): Promise<CardRecord[]> {
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? "n/a" : `${(n * 100).toFixed(0)}%`);
 const range = (ci: [number, number] | null) => (ci ? `${pct(ci[0])} to ${pct(ci[1])}` : "");
 
+type Scope = "quick" | "top5" | "full" | "custom";
+const BY_SHARE = [...GAUNTLET.archetypes].sort((a, b) => b.metaShare - a.metaShare);
+const SCOPES: { id: Scope; label: string; blurb: string; opponents: number; games: number }[] = [
+  { id: "quick", label: "Quick check", blurb: "Top 3 decks, 4 games each. An early signal, not a ranking.", opponents: 3, games: 4 },
+  { id: "top5", label: "Top 5 decks", blurb: "The five most played decks, 10 games each.", opponents: 5, games: 10 },
+  { id: "full", label: "Full field", blurb: `All ${GAUNTLET.archetypes.length} decks, 10 games each. Runs in the background.`, opponents: GAUNTLET.archetypes.length, games: 10 },
+  { id: "custom", label: "Custom", blurb: "Pick opponents and games per matchup yourself.", opponents: 0, games: 0 },
+];
+
+type Verdict = "favored" | "behind" | "close" | "none";
+/** Plain-language call from the 95% interval: only "Favored"/"Behind" when the whole range is on one side of 50%. */
+function verdictOf(o: MatchupOutcome): Verdict {
+  if (o.assessment.status === "withheld" || !o.run.ci95 || o.run.winRate === null) return "none";
+  if (o.run.ci95[0] > 0.5) return "favored";
+  if (o.run.ci95[1] < 0.5) return "behind";
+  return "close";
+}
+const VERDICT_TEXT: Record<Verdict, string> = { favored: "Favored", behind: "Behind", close: "Too close to call", none: "No result" };
+const VERDICT_CLASS: Record<Verdict, string> = {
+  favored: "border-flame/50 bg-flame-deep/30 text-flame-light",
+  behind: "border-ember/60 bg-ember/10 text-ember-ink",
+  close: "border-line-strong bg-surface-2 text-ink-muted",
+  none: "border-danger/50 bg-danger/10 text-danger-ink",
+};
+
+function deckSignature(entries: { quantity: number; card: { oracleId: string } }[]): string {
+  return entries.map((e) => `${e.card.oracleId}:${e.quantity}`).sort().join("|");
+}
+
+/** Forest-plot style range bar: dashed 50% line, whiskers = 95% range, dot = observed rate. */
+function RangeBar({ rate, ci, verdict }: { rate: number | null; ci: [number, number] | null; verdict: Verdict }) {
+  const tone = verdict === "favored" ? "bg-flame" : verdict === "behind" ? "bg-ember" : "bg-ink-muted";
+  return (
+    <div className="relative h-5 w-full min-w-[120px]" aria-hidden="true">
+      <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-line" />
+      <div className="absolute inset-y-0 left-1/2 border-l border-dashed border-ink-subtle/70" />
+      {ci && <div className={`absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full ${tone} opacity-60`} style={{ left: `${ci[0] * 100}%`, width: `${Math.max(1, (ci[1] - ci[0]) * 100)}%` }} />}
+      {rate !== null && <div className={`absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-abyss ${tone}`} style={{ left: `${rate * 100}%` }} />}
+    </div>
+  );
+}
+
 type EngineState =
   | { kind: "offline"; message: string }
   | { kind: "loading"; message: string }
@@ -48,8 +91,10 @@ export function ForgeSimPanel() {
   const deckName = useDeckStore((s) => s.deckName);
 
   const [engineState, setEngineState] = useState<EngineState>({ kind: "offline", message: "Looking for the local Forge engine..." });
-  const [selected, setSelected] = useState<string[]>(() => defaultOpponents(GAUNTLET.archetypes, 8));
-  const [games, setGames] = useState(10);
+  const [scope, setScope] = useState<Scope>("quick");
+  const [selected, setSelected] = useState<string[]>(() => defaultOpponents(GAUNTLET.archetypes, 3));
+  const [games, setGames] = useState(4);
+  const [tested, setTested] = useState<{ signature: string; at: Date; scope: string; games: number; opponents: number } | null>(null);
   const [aiProfile, setAiProfile] = useState("Default");
   const [support, setSupport] = useState<EngineSupport[] | null>(null);
   const [running, setRunning] = useState(false);
@@ -120,6 +165,7 @@ export function ForgeSimPanel() {
     setError(null);
     setResults([]);
     setRunning(true);
+    setTested({ signature: deckSignature(mainEntries), at: new Date(), scope: SCOPES.find((x) => x.id === scope)?.label ?? "Custom", games, opponents: selected.length });
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     try {
@@ -146,135 +192,229 @@ export function ForgeSimPanel() {
   // Measured seconds per game from finished matchups; real Standard decks typically take 15-40 s per game.
   const measured = results.reduce((acc, o) => ({ ms: acc.ms + o.run.durationMs, games: acc.games + o.run.games }), { ms: 0, games: 0 });
   const secPerGame = measured.games > 0 ? measured.ms / measured.games / 1000 : 25;
-  const estimateMin = Math.max(1, Math.round((selected.length * games * secPerGame) / 60));
-  const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  const minutesFor = (n: number) => Math.max(1, Math.round((n * secPerGame) / 60));
+  const estimateMin = minutesFor(selected.length * games);
+  const toggle = (id: string) => { setScope("custom"); setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])); };
+  const chooseScope = (id: Scope) => {
+    setScope(id);
+    const preset = SCOPES.find((x) => x.id === id)!;
+    if (id === "custom") return;
+    setSelected(BY_SHARE.slice(0, preset.opponents).map((a) => a.id));
+    setGames(preset.games);
+  };
+  const retest = (id: string) => { setScope("custom"); setSelected([id]); setGames(20); };
+
+  const totalGames = selected.length * games;
+  const doneGames = measured.games + (progress?.gamesCompleted ?? 0);
+  const remainingMin = running ? minutesFor(Math.max(0, totalGames - doneGames)) : 0;
+  const deckChanged = tested !== null && results.length > 0 && tested.signature !== deckSignature(mainEntries);
+  const verdicts = results.map((o) => ({ o, v: verdictOf(o) }));
+  const decided = results.reduce((acc, o) => ({ w: acc.w + o.run.wins, l: acc.l + o.run.losses }), { w: 0, l: 0 });
+  const allClose = verdicts.length > 0 && verdicts.every(({ v }) => v === "close" || v === "none");
+  const weakest = verdicts.filter(({ v }) => v !== "none").sort((a, b) => (a.o.run.winRate ?? 1) - (b.o.run.winRate ?? 1))[0];
+  const ready = engineState.kind === "ready";
 
   return (
-    <div className="space-y-5 text-zinc-100">
-      <div>
-        <h2 className="text-lg font-semibold">Forge Simulation</h2>
-        <p className="mt-1 text-xs text-zinc-500">
-          Forge's AI plays your deck against current Standard lists. Results are AI-vs-AI evidence, not human win rates.
-        </p>
+    <div className="space-y-5 text-ink">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-display-caps text-xl text-parchment">Test against the meta</h2>
+          <p className="mt-1 max-w-2xl text-sm text-ink-muted">
+            Forge&apos;s AI plays your deck against current Standard lists. Results are AI-vs-AI evidence, not human win rates.
+          </p>
+        </div>
+        <div role="status" aria-live="polite" className={`inline-flex min-h-[32px] items-center gap-2 rounded-full border px-3 text-xs ${
+          ready ? "border-flame/40 text-flame-light" : engineState.kind === "loading" ? "border-ember/50 text-ember-ink" : engineState.kind === "failed" ? "border-danger/50 text-danger-ink" : "border-line-strong text-ink-muted"}`}>
+          <span className={`h-2 w-2 rounded-full ${ready ? "bg-flame" : engineState.kind === "loading" ? "bg-ember" : engineState.kind === "failed" ? "bg-danger" : "bg-ink-subtle"}`} aria-hidden="true" />
+          {ready ? `Forge ${engineState.caps.engineVersion} is ready` : engineState.message}
+        </div>
       </div>
 
-      <div className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-sm" role="status" aria-live="polite">
-        {engineState.kind === "ready" ? (
-          <span className="text-teal-300">Forge {engineState.caps.engineVersion} is ready.</span>
-        ) : engineState.kind === "loading" ? (
-          <span className="text-amber-300">{engineState.message}</span>
-        ) : engineState.kind === "failed" ? (
-          <span className="text-red-300">{engineState.message}</span>
-        ) : (
-          <span className="text-zinc-400">{engineState.message}</span>
-        )}
-      </div>
+      {!ready && (
+        <div className="panel p-4 text-sm text-ink-muted">
+          <p className="font-medium text-ink">The test engine runs on this computer.</p>
+          <p className="mt-1">Start the app with <strong className="text-parchment">Setup and Play.cmd</strong>; it launches Forge alongside the builder. You can keep building while it starts.</p>
+        </div>
+      )}
 
-      {engineState.kind === "ready" && (
+      {ready && (
         <>
-          <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-2 text-sm">
-            <p className="font-medium">Your deck: {mainCount} main-deck cards</p>
-            {mainCount < 40 && <p className="text-amber-300">Add or generate a deck first.</p>}
-            {support && unsupported.length === 0 && poor.length === 0 && <p className="text-teal-300">Forge supports every card in this deck.</p>}
-            {unsupported.length > 0 && (
-              <p className="text-red-300">Forge does not have: {unsupported.map((s) => nameOf(s.oracleId)).join(", ")}. These cards are left out of the simulation and results are withheld.</p>
-            )}
-            {poor.length > 0 && <p className="text-amber-300">Forge's AI plays these poorly: {poor.map((s) => nameOf(s.oracleId)).join(", ")}.</p>}
-          </div>
+          <section aria-labelledby="sim-setup" className="panel space-y-4 p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 id="sim-setup" className="text-sm font-semibold text-parchment">1. Choose how much to test</h3>
+              <p className="text-xs text-ink-subtle">Opponents: MTGGoldfish Standard, {GAUNTLET.updatedAt.slice(0, 10)}</p>
+            </div>
+            <div role="radiogroup" aria-labelledby="sim-setup" className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              {SCOPES.map((sc) => {
+                const on = scope === sc.id;
+                const n = sc.id === "custom" ? selected.length * games : sc.opponents * sc.games;
+                return (
+                  <button key={sc.id} type="button" role="radio" aria-checked={on} disabled={running} onClick={() => chooseScope(sc.id)}
+                    className={`choice min-h-[88px] p-3 disabled:opacity-60 ${on ? "choice-on" : ""}`}>
+                    <span className={`block text-sm font-semibold ${on ? "text-gold" : "text-ink"}`}>{sc.label}</span>
+                    <span className="mt-1 block text-xs leading-snug text-ink-muted">{sc.blurb}</span>
+                    <span className="mt-2 block text-xs tabular-nums text-ink-subtle">{n} games · about {minutesFor(n)} min</span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-3 text-sm">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2">
-                Games per matchup
-                <select className="rounded bg-zinc-900 px-2 py-1" value={games} disabled={running} onChange={(e) => setGames(Number(e.target.value))}>
-                  {GAMES_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </label>
-              <label className="flex items-center gap-2">
-                AI
-                <select className="rounded bg-zinc-900 px-2 py-1" value={aiProfile} disabled={running} onChange={(e) => setAiProfile(e.target.value)}>
+            {scope === "custom" && (
+              <div className="space-y-3 rounded-lg border border-line bg-abyss-2/60 p-3 text-sm">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2">Games per matchup
+                    <select className="field w-auto" value={games} disabled={running} onChange={(e) => setGames(Number(e.target.value))}>
+                      {GAMES_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <fieldset>
+                  <legend className="mb-2 text-xs text-ink-subtle">Opponents</legend>
+                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-3">
+                    {GAUNTLET.archetypes.map((a) => (
+                      <label key={a.id} className="flex min-h-[32px] items-center gap-2 rounded-md px-2 hover:bg-surface-2">
+                        <input type="checkbox" className="h-4 w-4 accent-gold" checked={selected.includes(a.id)} disabled={running} onChange={() => toggle(a.id)} />
+                        <span className="truncate">{a.name}</span>
+                        <span className="ml-auto tabular-nums text-xs text-ink-subtle">{pct(a.metaShare)}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
+            )}
+
+            <details className="group text-sm">
+              <summary className="flex min-h-[32px] cursor-pointer list-none items-center gap-2 text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+                <IconChevron size={14} className="transition-transform group-open:rotate-90" /> AI opponent settings <span className="text-xs text-ink-subtle">({aiProfile})</span>
+              </summary>
+              <label className="mt-2 flex items-center gap-2">Forge AI profile
+                <select className="field w-auto" value={aiProfile} disabled={running} onChange={(e) => setAiProfile(e.target.value)}>
                   {profiles.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select>
               </label>
+            </details>
+
+            <div className="space-y-1 text-sm">
+              <p className="font-medium text-ink">Your deck: {mainCount} main-deck cards</p>
+              {mainCount < 40 && <p className="text-ember-ink">Add or generate a deck first.</p>}
+              {support && unsupported.length === 0 && poor.length === 0 && <p className="flex items-center gap-1.5 text-flame-light"><IconCheck size={14} />Forge supports every card in this deck.</p>}
+              {unsupported.length > 0 && (
+                <p className="text-danger-ink">Forge does not have: {unsupported.map((s) => nameOf(s.oracleId)).join(", ")}. These cards are left out of the simulation and results are withheld.</p>
+              )}
+              {poor.length > 0 && <p className="text-ember-ink">Forge&apos;s AI plays these poorly: {poor.map((s) => nameOf(s.oracleId)).join(", ")}.</p>}
             </div>
-            <fieldset>
-              <legend className="mb-1 text-xs text-zinc-500">Opponents (MTGGoldfish Standard, {GAUNTLET.updatedAt.slice(0, 10)})</legend>
-              <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                {GAUNTLET.archetypes.map((a) => (
-                  <label key={a.id} className="flex items-center gap-2">
-                    <input type="checkbox" checked={selected.includes(a.id)} disabled={running} onChange={() => toggle(a.id)} />
-                    <span className="truncate">{a.name}</span>
-                    <span className="ml-auto tabular-nums text-zinc-500">{pct(a.metaShare)}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <p className="text-xs text-zinc-500">
-              About {estimateMin} minute{estimateMin === 1 ? "" : "s"} for {selected.length * games} games{measured.games > 0 ? " at this computer's measured speed" : ""}. You can keep building while it runs.
-            </p>
-            <div className="flex gap-2">
+
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                className="rounded bg-teal-700 px-3 py-1.5 font-medium text-white hover:bg-teal-600 disabled:opacity-50"
+                className="btn-primary glimmer min-h-[44px] px-5 text-base font-semibold"
                 disabled={running || mainCount < 40 || selected.length === 0}
                 onClick={() => void start()}
               >
                 Run {selected.length} matchup{selected.length === 1 ? "" : "s"}
               </button>
               {running && (
-                <button type="button" className="rounded bg-zinc-800 px-3 py-1.5 hover:bg-zinc-700" onClick={() => abortRef.current?.abort()}>
+                <button type="button" className="btn-secondary min-h-[44px]" onClick={() => abortRef.current?.abort()}>
                   Cancel
                 </button>
               )}
-            </div>
-            {progress && (
-              <p className="text-zinc-400" aria-live="polite">
-                Matchup {progress.matchupIndex + 1} of {progress.matchupCount} ({GAUNTLET.archetypes.find((a) => a.id === progress.archetypeId)?.name}):
-                game {Math.min(progress.gamesCompleted + 1, progress.gamesTotal)} of {progress.gamesTotal}
+              <p className="text-sm text-ink-muted">
+                About {estimateMin} minute{estimateMin === 1 ? "" : "s"} for {totalGames} games{measured.games > 0 ? " at this computer's measured speed" : ""}. You can keep building while it runs.
               </p>
+            </div>
+
+            {running && (
+              <div className="space-y-1.5" aria-live="polite">
+                <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={totalGames} aria-valuenow={doneGames} aria-label="Games completed">
+                  <div className="h-full bg-flame transition-all" style={{ width: `${totalGames ? (doneGames / totalGames) * 100 : 0}%` }} />
+                </div>
+                <p className="text-xs text-ink-muted">
+                  {doneGames} of {totalGames} games
+                  {progress && <> · now playing {GAUNTLET.archetypes.find((a) => a.id === progress.archetypeId)?.name} (matchup {progress.matchupIndex + 1} of {progress.matchupCount})</>}
+                  {" "}· about {remainingMin} min left
+                </p>
+              </div>
             )}
-            {error && <p className="text-red-300">{error}</p>}
-          </div>
+            {error && <p className="text-danger-ink" role="alert">{error}</p>}
+          </section>
 
           {results.length > 0 && (
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 space-y-3 text-sm">
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-lg bg-zinc-900 p-3 text-center">
-                  <p className="text-xs text-zinc-500">Meta-weighted win rate</p>
-                  <p className="text-lg font-semibold tabular-nums">{pct(summary.weightedWinRate)}</p>
-                  <p className="text-xs text-zinc-500">{range(summary.ci95)}</p>
+            <section aria-labelledby="sim-results" className="space-y-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 id="sim-results" className="text-sm font-semibold text-parchment">2. What the games say</h3>
+                {tested && <p className="text-xs text-ink-subtle">{tested.scope} · {tested.games} games per matchup · tested {tested.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}
+              </div>
+
+              {deckChanged && (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-ember/60 bg-ember/10 px-3 py-2 text-sm text-ember-ink" role="status">
+                  <IconAlert size={16} />
+                  Your deck changed after this test. These results describe the earlier version.
+                  <button type="button" className="btn-secondary ml-auto" disabled={running} onClick={() => void start()}>Test this version</button>
                 </div>
-                <div className="rounded-lg bg-zinc-900 p-3 text-center">
-                  <p className="text-xs text-zinc-500">Matchups</p>
-                  <p className="text-lg font-semibold tabular-nums">{summary.matchups}</p>
+              )}
+
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Verdicts">
+                {verdicts.map(({ o, v }) => (
+                  <li key={o.archetypeId} className={`flex min-h-[44px] items-center justify-between gap-3 rounded-lg border px-3 py-2 ${VERDICT_CLASS[v]}`}>
+                    <span className="text-sm"><strong className="font-semibold">{VERDICT_TEXT[v]}</strong> vs {o.name}</span>
+                    <span className="shrink-0 text-xs tabular-nums opacity-90">{o.run.wins}-{o.run.losses}</span>
+                  </li>
+                ))}
+              </ul>
+
+              {allClose && (
+                <p className="rounded-lg border border-ember/50 bg-ember/10 px-3 py-2 text-sm text-ember-ink">
+                  <strong className="font-semibold">Early signal only.</strong> Every matchup&apos;s 95% range crosses 50%, so none of these results is clear yet. Run more games before changing the deck.
+                </p>
+              )}
+
+              <div className="panel overflow-x-auto p-4">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <caption className="mb-2 text-left text-xs text-ink-subtle">The dashed line marks a 50% win rate. Bars show the 95% range.</caption>
+                  <thead className="whitespace-nowrap text-xs uppercase tracking-wide text-ink-subtle">
+                    <tr><th className="py-2 font-medium">Opponent</th><th className="font-medium">Record</th><th className="font-medium">Win rate</th><th className="w-[34%] font-medium">95% range</th><th className="font-medium">Evidence</th></tr>
+                  </thead>
+                  <tbody>
+                    {verdicts.map(({ o, v }) => (
+                      <tr key={o.archetypeId} className="border-t border-line align-middle">
+                        <td className="py-2 pr-2">{o.name}<span className="ml-1 text-xs text-ink-subtle">{pct(o.metaShare)}</span></td>
+                        <td className="tabular-nums">{o.run.wins}-{o.run.losses}{o.run.draws + o.run.timeouts > 0 ? `-${o.run.draws + o.run.timeouts}` : ""}</td>
+                        <td className="tabular-nums">{pct(o.run.winRate)}</td>
+                        <td className="pr-3"><div className="flex items-center gap-2"><RangeBar rate={o.run.winRate} ci={o.run.ci95} verdict={v} /><span className="shrink-0 text-xs tabular-nums text-ink-subtle">{range(o.run.ci95)}</span></div></td>
+                        <td title={o.assessment.reasons.join(" ")}>
+                          {o.assessment.status === "ok" ? <span className="text-flame-light">Good</span>
+                            : o.assessment.status === "low_confidence" ? <span className="text-ember-ink">Low</span>
+                            : <span className="text-danger-ink">Withheld</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-2 text-xs text-ink-subtle">30 or more decided games per matchup are needed for a Good evidence rating. Hover a rating for the reason.</p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="panel p-3">
+                  <p className="eyebrow">Games won</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums text-parchment">{decided.w}-{decided.l}</p>
+                  <p className="text-xs text-ink-subtle">across {summary.matchups} matchup{summary.matchups === 1 ? "" : "s"}</p>
                 </div>
-                <div className="rounded-lg bg-zinc-900 p-3 text-center">
-                  <p className="text-xs text-zinc-500">Field covered</p>
-                  <p className="text-lg font-semibold tabular-nums">{pct(summary.coveredShare)}</p>
+                <div className="panel p-3">
+                  <p className="eyebrow">Meta-weighted win rate</p>
+                  <p className="mt-1 text-2xl font-semibold tabular-nums text-parchment">{pct(summary.weightedWinRate)}</p>
+                  <p className="text-xs text-ink-subtle">95% range {range(summary.ci95) || "n/a"} · covers {pct(summary.coveredShare)} of the tested decks&apos; share</p>
+                </div>
+                <div className="panel p-3">
+                  <p className="eyebrow">What to try next</p>
+                  {weakest ? (
+                    <>
+                      <p className="mt-1 text-sm text-ink">{verdictOf(weakest.o) === "behind" ? `You are behind ${weakest.o.name}.` : `${weakest.o.name} had your lowest result, but it is not clear yet.`}</p>
+                      <button type="button" className="btn-secondary mt-2" disabled={running} onClick={() => retest(weakest.o.archetypeId)}>Test 20 more games vs {weakest.o.name}</button>
+                    </>
+                  ) : <p className="mt-1 text-sm text-ink-muted">No usable matchups yet.</p>}
                 </div>
               </div>
-              <table className="w-full text-left">
-                <thead className="whitespace-nowrap text-xs text-zinc-500">
-                  <tr><th className="py-1">Opponent</th><th>Record</th><th>Win rate</th><th>95% range</th><th>Confidence</th></tr>
-                </thead>
-                <tbody>
-                  {results.map((o) => (
-                    <tr key={o.archetypeId} className="border-t border-zinc-800 align-top">
-                      <td className="py-1">{o.name}</td>
-                      <td className="tabular-nums">{o.run.wins}-{o.run.losses}{o.run.draws + o.run.timeouts > 0 ? `-${o.run.draws + o.run.timeouts}` : ""}</td>
-                      <td className="tabular-nums">{pct(o.run.winRate)}</td>
-                      <td className="tabular-nums text-zinc-400">{range(o.run.ci95)}</td>
-                      <td title={o.assessment.reasons.join(" ")}>
-                        {o.assessment.status === "ok" ? <span className="text-teal-300">Good</span>
-                          : o.assessment.status === "low_confidence" ? <span className="text-amber-300">Low</span>
-                          : <span className="text-red-300">Withheld</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="text-xs text-zinc-500">Hover a confidence label for the reason. 30 or more decided games per matchup are needed for a Good rating.</p>
-            </div>
+            </section>
           )}
         </>
       )}
