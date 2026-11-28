@@ -97,6 +97,8 @@ export interface ReviewSide {
   lands: number;
   creatures: number;
   graveyard: number;
+  /** Card names in hand; only sent for the tested deck ("you"). */
+  handCards?: string[];
 }
 
 export interface ReviewBoard {

@@ -37,6 +37,7 @@ import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.game.zone.ZoneType;
 import forge.gui.GuiBase;
+import forge.game.card.Card;
 import forge.item.PaperCard;
 import forge.model.FModel;
 import forge.player.GamePlayerUtil;
@@ -361,7 +362,7 @@ final class ForgeEngine {
 
         private boolean isMe(Player p) { return isSeat(p, me); }
 
-        private Map<String, Object> side(Player p) {
+        private Map<String, Object> side(Player p, boolean mine) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("life", p.getLife());
             m.put("hand", p.getCardsIn(ZoneType.Hand).size());
@@ -369,12 +370,22 @@ final class ForgeEngine {
             m.put("lands", p.getLandsInPlay().size());
             m.put("creatures", p.getCreaturesInPlay().size());
             m.put("graveyard", p.getCardsIn(ZoneType.Graveyard).size());
+            // Names of the tested deck's cards in hand, for "drawn but never cast" feedback.
+            // Only our own seat: the app never needs the opponent's hidden hand.
+            if (mine) {
+                List<String> names = new ArrayList<>();
+                for (Card c : p.getCardsIn(ZoneType.Hand)) {
+                    if (names.size() >= 30) break;
+                    names.add(c.getName());
+                }
+                m.put("handCards", names);
+            }
             return m;
         }
 
         private Map<String, Object> board() {
             Map<String, Object> m = new LinkedHashMap<>();
-            for (Player p : game.getRegisteredPlayers()) m.put(isMe(p) ? "you" : "opponent", side(p));
+            for (Player p : game.getRegisteredPlayers()) { boolean mine = isMe(p); m.put(mine ? "you" : "opponent", side(p, mine)); }
             return m;
         }
 

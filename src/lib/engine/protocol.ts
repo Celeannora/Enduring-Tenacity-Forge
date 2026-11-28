@@ -164,6 +164,7 @@ export function parseJobAccepted(v: unknown): { jobId: string } {
 export const MAX_REVIEW_TURNS = 1000;
 export const MAX_REVIEW_EVENTS = 600;
 export const MAX_REVIEW_TEXT = 400;
+export const MAX_HAND_CARDS = 30;
 const REVIEW_EVENT_TYPES: readonly ReviewEventType[] = [
   "game_outcome", "turn", "mulligan", "zone_change", "player_control", "damage", "life",
   "land", "discard", "combat", "information", "stack_resolve", "stack_add", "effect_replaced", "other",
@@ -172,7 +173,9 @@ const REVIEW_EVENT_TYPES: readonly ReviewEventType[] = [
 function parseSide(v: unknown, path: string): ReviewSide {
   const o = obj(v, path);
   const n = (k: string, min = 0, max = 10_000) => int(o[k], `${path}.${k}`, min, max);
-  return { life: n("life", -1_000_000, 1_000_000), hand: n("hand"), library: n("library"), lands: n("lands"), creatures: n("creatures"), graveyard: n("graveyard") };
+  const side: ReviewSide = { life: n("life", -1_000_000, 1_000_000), hand: n("hand"), library: n("library"), lands: n("lands"), creatures: n("creatures"), graveyard: n("graveyard") };
+  if (o.handCards !== undefined) side.handCards = arr(o.handCards, `${path}.handCards`, MAX_HAND_CARDS, (x, p) => str(x, p, 1, 200));
+  return side;
 }
 
 function parseBoard(v: unknown, path: string): ReviewBoard {

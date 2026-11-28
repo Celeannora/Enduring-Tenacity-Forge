@@ -1,4 +1,5 @@
 import type React from "react";
+import { OPEN_GENERATE_EVENT, consumeKeepDeckRequest } from "../lib/uiIntent";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "../lib/db";
 import { useDeckStore, useMainboardEntries } from "../store/deckStore";
@@ -182,6 +183,13 @@ export function GeneratorPanel() {
   const [iterations, setIterations] = useState(200);
   const [generateSideboard, setGenSide] = useState(false);
   const [currentDeckMode, setCurrentDeckMode] = useState<"off" | "seeds" | "keep">("seeds");
+  // "Fill open slots with the generator" from the test feedback keeps every card already in the deck.
+  useEffect(() => {
+    const take = () => { if (consumeKeepDeckRequest()) setCurrentDeckMode("keep"); };
+    take();
+    window.addEventListener(OPEN_GENERATE_EVENT, take);
+    return () => window.removeEventListener(OPEN_GENERATE_EVENT, take);
+  }, []);
   const [seedFuzzSwaps, setSeedFuzzSwaps] = useState<number>(0);
   // Off by default so existing behaviour (seed quantity = exact import quantity) never changes
   // unless the user explicitly opts in. When enabled, seeds become a floor the optimizer can

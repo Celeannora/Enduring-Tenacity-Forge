@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { OPEN_GENERATE_EVENT } from "./lib/uiIntent";
 import { BulkImporter } from "./components/BulkImporter";
 import { SynergyPreAnalysisPanel } from "./components/SynergyPreAnalysisPanel";
 import { CardSearchPanel } from "./components/CardSearchPanel";
@@ -186,6 +187,12 @@ export default function App() {
     setLeftTab("search");
     window.setTimeout(() => document.getElementById("card-search-input")?.focus(), 0);
   }, [goMobile]);
+
+  // Test feedback can ask for the generator to fill the slots it opened up.
+  useEffect(() => {
+    window.addEventListener(OPEN_GENERATE_EVENT, goGenerate);
+    return () => window.removeEventListener(OPEN_GENERATE_EVENT, goGenerate);
+  }, [goGenerate]);
 
   // On small screens the deck is hidden behind Generate; show it as soon as a full deck lands.
   const prevCount = useRef(mainCount);

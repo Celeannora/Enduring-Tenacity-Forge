@@ -173,8 +173,14 @@ and `Opponent`; engine card ids are removed.
 }
 ReviewEvent = { "type": string (1..32), "text": "string (1..400)", "card": "string (1..200)" /* optional */ }
 ReviewBoard = { "you": ReviewSide, "opponent": ReviewSide }   // both optional
-ReviewSide  = { "life": int, "hand": int, "library": int, "lands": int, "creatures": int, "graveyard": int }
+ReviewSide  = { "life": int, "hand": int, "library": int, "lands": int, "creatures": int, "graveyard": int,
+                "handCards": ["string (1..200)"] /* optional, at most 30; sent for "you" only */ }
 ```
+
+`handCards` lists the names of the cards in your hand. The app's deck feedback
+uses it to spot cards that sat in hand while castable, cards still stuck in hand
+when a game was lost, and games with land screw or flood. Older bridges omit
+it; the feedback then works from cast events alone.
 
 Known event types are `game_outcome`, `turn`, `mulligan`, `zone_change`,
 `player_control`, `damage`, `life`, `land`, `discard`, `combat`,

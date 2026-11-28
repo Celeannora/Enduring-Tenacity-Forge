@@ -29,6 +29,14 @@ describe("parseGameReview", () => {
     expect(r.truncated).toBe(false);
   });
 
+  it("reads the names of the cards in your hand", () => {
+    const withHand = { ...review, turns: [{ ...review.turns[0], start: { you: { ...side, handCards: ["Forest", "Llanowar Elves"] } } }] };
+    expect(parseGameReview(withHand).turns[0].start?.you?.handCards).toEqual(["Forest", "Llanowar Elves"]);
+    expect(parseGameReview(review).turns[0].start?.you?.handCards).toBeUndefined();
+    expect(() => parseGameReview({ ...review, turns: [{ ...review.turns[0], start: { you: { ...side, handCards: Array(31).fill("Forest") } } }] })).toThrow();
+    expect(() => parseGameReview({ ...review, turns: [{ ...review.turns[0], start: { you: { ...side, handCards: [""] } } }] })).toThrow();
+  });
+
   it("rejects oversized or malformed reviews", () => {
     const many = Array.from({ length: MAX_REVIEW_EVENTS + 1 }, () => ({ type: "land", text: "x" }));
     expect(() => parseGameReview({ ...review, pregame: many })).toThrow();
