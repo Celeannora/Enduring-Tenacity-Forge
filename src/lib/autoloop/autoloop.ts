@@ -24,7 +24,12 @@ export interface Measurement extends Tally {
   /** Meta-weighted win rate when available, otherwise the pooled rate. */
   rate: number | null;
 }
-export interface Candidate { changes: TrialChange[]; label: string }
+export interface Candidate {
+  changes: TrialChange[];
+  label: string;
+  /** Set when the added card feeds the engine; the text is why. Used to test whether synergy picks really win more. */
+  synergy?: string;
+}
 
 export interface AutoLoopOptions {
   /** Win rate to reach, 0-1. */
@@ -42,6 +47,10 @@ export interface AutoLoopOptions {
   confirmTop: number;
   /** Rounds in a row without a kept swap before giving up. */
   stallRounds: number;
+  /** One-sided z a swap must clear to be kept. 0.674 is about 75% confidence, 1.28 about 90%. */
+  keepZ?: number;
+  /** Also try swaps that do not feed the engine, as a control group. */
+  includeUntagged?: boolean;
 }
 
 export const DEFAULT_AUTOLOOP: AutoLoopOptions = {
@@ -55,12 +64,14 @@ export const DEFAULT_AUTOLOOP: AutoLoopOptions = {
   candidatesPerRound: 6,
   confirmTop: 2,
   stallRounds: 2,
+  keepZ: 0.674,
+  includeUntagged: false,
 };
 
 /** Smallest gain worth keeping, in win-rate points (0-1). */
 export const MIN_GAIN = 0.02;
-/** z for a one-sided 90% bound. */
-const Z90 = 1.2816;
+/** Default z: one-sided, about 75% confidence. Single-card swaps are worth a few points, so a 90% bar cannot see them at these game counts. */
+const Z_DEFAULT = 0.674;
 
 export type StopReason = "target" | "rounds" | "stalled" | "noCandidates" | "time" | "cancelled" | "error";
 
@@ -80,6 +91,8 @@ export interface AutoLoopResult {
   rounds: number;
   kept: Candidate[];
   tested: number;
+  /** Short-test point change per swap, split by whether it was picked for synergy. */
+  screens: { synergy: boolean; diff: number }[];
   error?: string;
 }
 
@@ -101,11 +114,11 @@ export const candidateKey = (c: Candidate) => c.changes.map((x) => `${x.oracleId
 const pct = (x: number | null) => (x == null ? "n/a" : `${Math.round(x * 100)}%`);
 
 /** True when the variant is a real improvement over the base record. */
-export function holdsUp(base: Tally, variant: Tally): { ok: boolean; diff: number; low: number } {
+export function holdsUp(base: Tally, variant: Tally, z: number = Z_DEFAULT): { ok: boolean; diff: number; low: number } {
   const { diff, ci95 } = compareRates(base, variant);
   // compareRates reports a 95% interval; recover the standard error from it.
   const se = (ci95[1] - ci95[0]) / (2 * 1.96);
-  const low = diff - Z90 * se;
+  const low = diff - z * se;
   return { ok: diff >= MIN_GAIN && low > 0, diff, low };
 }
 
@@ -115,12 +128,13 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
   const tried = new Set<string>();
   const kept: Candidate[] = [];
   let tested = 0;
+  const screens: { synergy: boolean; diff: number }[] = [];
   let round = 0;
   let rate: number | null = null;
   let startRate: number | null = null;
   let base: Tally = { wins: 0, losses: 0 };
   const emit = (kind: AutoLoopEvent["kind"], text: string) => deps.onEvent?.({ kind, round, text, rate });
-  const finish = (reason: StopReason, error?: string): AutoLoopResult => ({ reason, rate, startRate, rounds: round, kept, tested, error });
+  const finish = (reason: StopReason, error?: string): AutoLoopResult => ({ reason, rate, startRate, rounds: round, kept, tested, screens, error });
   const cancelled = () => deps.signal?.aborted === true;
   const overTime = () => now() - started > opts.maxMinutes * 60_000;
   const add = (a: Tally, b: Tally): Tally => ({ wins: a.wins + b.wins, losses: a.losses + b.losses });
@@ -157,15 +171,16 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
       if (cands.length === 0) return finish("noCandidates");
 
       // Screen.
-      const screened: { c: Candidate; diff: number }[] = [];
+      const screened: { c: Candidate; diff: number; m: Measurement }[] = [];
       for (const c of cands) {
         if (cancelled()) return finish("cancelled");
         if (overTime()) return finish("time");
         const m = await deps.measure(c.changes, opts.screenGames);
         tested++;
         const { diff } = compareRates(base, m);
-        screened.push({ c, diff });
-        emit("screen", `${c.label}: ${m.wins}-${m.losses} (${diff >= 0 ? "+" : ""}${Math.round(diff * 100)} pts on a short test).`);
+        screened.push({ c, diff, m });
+        screens.push({ synergy: !!c.synergy, diff });
+        emit("screen", `${c.label}${c.synergy ? ` [synergy: ${c.synergy}]` : ""}: ${m.wins}-${m.losses} (${diff >= 0 ? "+" : ""}${Math.round(diff * 100)} pts on a short test).`);
       }
       screened.sort((a, b) => b.diff - a.diff);
 
@@ -175,9 +190,22 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
         if (cancelled()) return finish("cancelled");
         if (overTime()) return finish("time");
         if (s.diff <= 0) { tried.add(candidateKey(s.c)); continue; }
+        // Fresh games for the swap, then fresh games for the current list right after, so
+        // luck and machine speed hit both sides. The old record is not used for the decision.
         const m = await deps.measure(s.c.changes, opts.confirmGames);
-        const j = holdsUp(base, m);
-        emit("confirm", `${s.c.label}: ${m.wins}-${m.losses}, ${j.diff >= 0 ? "+" : ""}${Math.round(j.diff * 100)} pts versus the current list.`);
+        const mr = m.wins / Math.max(1, m.wins + m.losses), br = base.wins / Math.max(1, base.wins + base.losses);
+        if (mr < br) {
+          emit("confirm", `${s.c.label}: ${m.wins}-${m.losses}, behind the current list, so no comparison run needed.`);
+          tried.add(candidateKey(s.c));
+          await deps.reject?.(s.c, m, base);
+          emit("rejected", `Not kept: ${s.c.label} did not clearly beat the current list.`);
+          continue;
+        }
+        if (cancelled()) return finish("cancelled");
+        const fresh = await deps.measure([], opts.confirmGames);
+        const j = holdsUp({ wins: fresh.wins, losses: fresh.losses }, m, opts.keepZ ?? Z_DEFAULT);
+        base = add(base, fresh);
+        emit("confirm", `${s.c.label}: ${m.wins}-${m.losses} against the current list's ${fresh.wins}-${fresh.losses} on the same run, ${j.diff >= 0 ? "+" : ""}${Math.round(j.diff * 100)} pts.`);
         if (j.ok) {
           await deps.keep(s.c, m, base);
           kept.push(s.c);
@@ -211,3 +239,12 @@ export const STOP_TEXT: Record<StopReason, string> = {
   cancelled: "Stopped by you.",
   error: "Stopped by an error.",
 };
+
+/** Did swaps picked for synergy do better on the short test than the others? Null until both groups have a few swaps. */
+export function synergySummary(screens: readonly { synergy: boolean; diff: number }[]): string | null {
+  const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const syn = screens.filter((x) => x.synergy).map((x) => x.diff), rest = screens.filter((x) => !x.synergy).map((x) => x.diff);
+  if (syn.length < 3 || rest.length < 3) return null;
+  const f = (n: number) => `${n >= 0 ? "+" : ""}${(n * 100).toFixed(1)}`;
+  return `Swaps picked for synergy (${syn.length}) averaged ${f(avg(syn))} pts on the short test; the others (${rest.length}) averaged ${f(avg(rest))}. Short tests are noisy, so treat a gap under about 5 pts as no difference.`;
+}

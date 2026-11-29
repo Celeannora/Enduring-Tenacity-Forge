@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_AUTOLOOP, STOP_TEXT, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult } from "../lib/autoloop/autoloop";
+import { DEFAULT_AUTOLOOP, STOP_TEXT, synergySummary, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult } from "../lib/autoloop/autoloop";
 
 const KEY = "etf-autoloop-v1";
-interface Saved { targetPct: number; maxRounds: number; maxMinutes: number }
-const DEFAULTS: Saved = { targetPct: Math.round(DEFAULT_AUTOLOOP.target * 100), maxRounds: DEFAULT_AUTOLOOP.maxRounds, maxMinutes: DEFAULT_AUTOLOOP.maxMinutes };
+interface Saved { targetPct: number; maxRounds: number; maxMinutes: number; includeUntagged: boolean }
+const DEFAULTS: Saved = { targetPct: Math.round(DEFAULT_AUTOLOOP.target * 100), maxRounds: DEFAULT_AUTOLOOP.maxRounds, maxMinutes: DEFAULT_AUTOLOOP.maxMinutes, includeUntagged: false };
 function load(): Saved {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Saved> | null;
@@ -45,7 +45,7 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
 
   const start = async () => {
     setEvents([]); setResult(null); setStartPct(null);
-    const opts: AutoLoopOptions = { ...DEFAULT_AUTOLOOP, target: s.targetPct / 100, maxRounds: s.maxRounds, maxMinutes: s.maxMinutes };
+    const opts: AutoLoopOptions = { ...DEFAULT_AUTOLOOP, target: s.targetPct / 100, maxRounds: s.maxRounds, maxMinutes: s.maxMinutes, includeUntagged: s.includeUntagged };
     const r = await onStart(opts, (e) => {
       setEvents((xs) => [...xs, e].slice(-200));
       if (e.kind === "baseline" && e.rate != null) setStartPct((p) => p ?? Math.round(e.rate! * 100));
@@ -76,15 +76,21 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
         </label>
         <label className="space-y-1 text-sm">
           <span className="block text-ink">Most rounds</span>
-          <select className="field w-auto" value={s.maxRounds} disabled={busy} onChange={(e) => setS({ ...s, maxRounds: Number(e.target.value) })}>
-            {[3, 5, 8, 12, 20].map((n) => <option key={n} value={n}>{n}</option>)}
-          </select>
+          <input
+            type="number" inputMode="numeric" min={1} max={500} step={1}
+            className="field w-20" value={s.maxRounds} disabled={busy}
+            onChange={(e) => setS({ ...s, maxRounds: clamp(Math.round(Number(e.target.value)) || 1, 1, 500) })}
+          />
         </label>
         <label className="space-y-1 text-sm">
           <span className="block text-ink">Time limit</span>
           <select className="field w-auto" value={s.maxMinutes} disabled={busy} onChange={(e) => setS({ ...s, maxMinutes: Number(e.target.value) })}>
             {[30, 60, 90, 180, 360].map((n) => <option key={n} value={n}>{n >= 60 ? `${n / 60} hour${n === 60 ? "" : "s"}` : `${n} minutes`}</option>)}
           </select>
+        </label>
+        <label className="flex min-h-[44px] items-center gap-2 text-sm text-ink" title="Adds random swaps that do not feed your engine cards. They show whether the synergy picks really win more.">
+          <input type="checkbox" checked={s.includeUntagged} disabled={busy} onChange={(e) => setS({ ...s, includeUntagged: e.target.checked })} />
+          Also test swaps with no synergy
         </label>
         {!busy
           ? <button type="button" className="btn-secondary min-h-[44px]" disabled={disabled} onClick={() => void start()}>Start auto-improve</button>
@@ -109,7 +115,7 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
           <ol ref={logRef} className="max-h-56 space-y-1 overflow-y-auto rounded-lg bg-surface-2 p-3 text-xs text-ink-muted" aria-label="Auto-improve log">
             {events.map((e, i) => (
               <li key={i} className={e.kind === "kept" ? "text-ink" : undefined}>
-                {e.round > 0 && <span className="text-ink-faint">R{e.round} · </span>}{e.text}
+                {e.round > 0 && <span className="text-ink-faint">Round {e.round} · </span>}{e.text}
               </li>
             ))}
           </ol>
@@ -126,6 +132,7 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
             {result.kept.length === 0 ? "No swaps were kept; your deck is unchanged." : `Kept ${result.kept.length} swap${result.kept.length === 1 ? "" : "s"}: ${result.kept.map((k) => k.label).join("; ")}.`}
             {" "}Tested {result.tested} swap{result.tested === 1 ? "" : "s"} over {result.rounds} round{result.rounds === 1 ? "" : "s"}.
           </p>
+          {synergySummary(result.screens) && <p className="text-ink-muted">{synergySummary(result.screens)}</p>}
           {result.error && <p className="text-danger-ink" role="alert">{result.error}</p>}
           {canRestore && result.kept.length > 0 && <button type="button" className="btn-secondary" onClick={onRestore}>Restore the list from before</button>}
         </div>

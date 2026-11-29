@@ -508,7 +508,7 @@ export function ForgeSimPanel() {
   const autoBefore = useRef<DeckEntry[] | null>(null);
 
   const runAuto = async (opts: AutoLoopOptions, onEvent: (e: AutoLoopEvent) => void): Promise<AutoLoopResult> => {
-    const fail = (message: string): AutoLoopResult => ({ reason: "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, error: message });
+    const fail = (message: string): AutoLoopResult => ({ reason: "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: message });
     if (!engine || running) return fail("Forge is not ready.");
     const { selected: pickedIds } = useTestStore.getState();
     const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
@@ -557,7 +557,7 @@ export function ForgeSimPanel() {
           const st = useDeckStore.getState();
           return buildCandidates({
             report, main, format: st.format, pins: st.pins, protect: new Set(ev?.seeds ?? []),
-            exclude: failedAdds(ev), tried, count, settings: DEFAULT_TUNER_SETTINGS,
+            exclude: failedAdds(ev), tried, count, settings: DEFAULT_TUNER_SETTINGS, includeUntagged: opts.includeUntagged,
           });
         },
         keep(c, confirm, base) {
@@ -596,7 +596,7 @@ export function ForgeSimPanel() {
     } catch (e) {
       const aborted = (e as Error).name === "AbortError";
       if (!aborted) appLog.error("test", "Auto-improve stopped with an error.", e);
-      return { reason: aborted ? "cancelled" : "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, error: aborted ? undefined : (e as Error).message };
+      return { reason: aborted ? "cancelled" : "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: aborted ? undefined : (e as Error).message };
     } finally {
       setAutoBusy(false); setRunning(false); setProgress(null); setAbort(null);
     }

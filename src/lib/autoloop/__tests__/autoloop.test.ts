@@ -54,6 +54,17 @@ describe("runAutoLoop", () => {
     const r = await runAutoLoop(f.deps, opts);
     expect(r.kept).toEqual([]);
   });
+  it("compares against fresh games of the current list, not the old record", async () => {
+    // The first measurement of the current list was unlucky (40%); the list is truly 60%. A useless swap is truly 60% too.
+    let base = 0;
+    const deps: AutoLoopDeps = {
+      async measure(changes) { if (changes.length === 0) return meas(base++ === 0 ? 0.4 : 0.6); return meas(0.6); },
+      async propose({ tried }) { return [cand("a")].filter((c) => !tried.has(candidateKey(c))); },
+      keep() { throw new Error("should not keep"); },
+    };
+    const r = await runAutoLoop(deps, { ...opts, target: 0.9 });
+    expect(r.kept).toEqual([]);
+  });
   it("stops when cancelled", async () => {
     const ctrl = new AbortController();
     const f = fake({ a: 0.1, b: 0.1 });
