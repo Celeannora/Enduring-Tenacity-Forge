@@ -59,7 +59,15 @@ export interface EngineCapabilities {
   bridgeVersion: string;
   aiProfiles: string[];
   formats: string[];
-  features: { deckCheck: boolean; matchups: boolean; lineVerify: boolean };
+  features: {
+    deckCheck: boolean;
+    matchups: boolean;
+    lineVerify: boolean;
+    /** The bridge honours `earlyStop` on matchup requests. */
+    earlyStop?: boolean;
+    /** The bridge exposes GET/POST /v1/pool and can run several engines. */
+    enginePool?: boolean;
+  };
   limits: { maxGamesPerJob: number; maxConcurrentJobs: number };
 }
 
@@ -73,6 +81,8 @@ export interface MatchupRequest {
   aiProfile: string;
   opponentAiProfile?: string;
   perGameTimeoutSec?: number;
+  /** Stop once the matchup is clearly lopsided (bridge decides; see docs/engine-protocol.md). */
+  earlyStop?: boolean;
   format?: string;
   /** v1 supports single games only. */
   bestOf?: 1;
@@ -150,6 +160,9 @@ export interface SimulationRunWire {
   aiPoorCards: string[];
   durationMs: number;
   gameRecords?: GameRecord[];
+  /** Set when the bridge stopped early; `games` is then below `gamesRequested`. */
+  stoppedEarly?: boolean;
+  gamesRequested?: number;
 }
 
 /** A run with every derived number recomputed client-side. */
@@ -166,6 +179,21 @@ export interface MatchupProgress {
   status: "queued" | "running";
 }
 
+/** `GET /v1/pool`: how many engines run games side by side. */
+export interface EnginePoolStatus {
+  /** Engines asked for. */
+  engines: number;
+  /** Engines loaded and accepting games. */
+  ready: number;
+  /** Engines still loading. */
+  starting: number;
+  max: number;
+  recommended: number;
+  cores: number;
+  memoryMb: number;
+  perEngineMb: number;
+}
+
 export interface SimulationEngine {
   readonly id: EngineId;
   capabilities(signal?: AbortSignal): Promise<EngineCapabilities>;
@@ -174,6 +202,9 @@ export interface SimulationEngine {
     req: MatchupRequest,
     options?: { signal?: AbortSignal; onProgress?: (p: MatchupProgress) => void },
   ): Promise<SimulationRun>;
+  /** Optional: engines that can run games side by side. */
+  pool?(signal?: AbortSignal): Promise<EnginePoolStatus | null>;
+  resizePool?(engines: number, signal?: AbortSignal): Promise<EnginePoolStatus | null>;
 }
 
 export interface EngineSettings {
@@ -183,6 +214,18 @@ export interface EngineSettings {
   /** Per-launch bearer token issued by the bridge. */
   token: string;
 }
+
+/** How hard the app drives the local engine; stored on this computer. */
+export interface TestSpeedSettings {
+  /** Engines to run side by side; "auto" picks from cores and memory. */
+  engines: "auto" | number;
+  /** Let the bridge stop a matchup once it is clearly decided. */
+  earlyStop: boolean;
+  /** A game still going after this is counted as a timeout. */
+  perGameTimeoutSec: number;
+}
+
+export const DEFAULT_TEST_SPEED: TestSpeedSettings = { engines: "auto", earlyStop: true, perGameTimeoutSec: 60 };
 
 export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   engineId: "none",

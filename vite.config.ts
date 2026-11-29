@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Connect, type Plugin, type ResolvedConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 /**
@@ -20,62 +20,69 @@ function lifecycle(): Plugin {
   const TAB_TTL_MS = 180_000;
   const BYE_GRACE_MS = 20_000;
   const TICK_MS = 5_000;
+  /** Shared by the dev server and `vite preview` (the launcher serves the pre-built app). */
+  const install = (server: { middlewares: Connect.Server; config: ResolvedConfig; close: () => Promise<void> }) => {
+    const tabs = new Map<string, number>();
+    let everSeen = false;
+    let emptySince: number | null = null;
+    let lastTick = Date.now();
+    const log = (m: string) => server.config.logger.info(`[etf] ${m}`, { timestamp: true });
+    const shutdown = (why: string) => {
+      log(`${why}; stopping the app server.`);
+      void server.close().finally(() => process.exit(0));
+      setTimeout(() => process.exit(0), 3000).unref();
+    };
+
+    server.middlewares.use((req, res, next) => {
+      const url = req.url ?? "";
+      if (!url.startsWith("/__etf/")) return next();
+      const tab = new URL(url, "http://x").searchParams.get("tab") ?? "";
+      if (url.startsWith("/__etf/alive") && /^[A-Za-z0-9_-]{6,64}$/.test(tab)) {
+        if (!tabs.has(tab)) log(`app tab opened (${tabs.size + 1} open)`);
+        tabs.set(tab, Date.now());
+        everSeen = true;
+        emptySince = null;
+      } else if (url.startsWith("/__etf/bye")) {
+        if (tabs.delete(tab)) log(`app tab closed (${tabs.size} open)`);
+        if (tabs.size === 0) emptySince = Date.now();
+      }
+      res.statusCode = 204;
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-ETF-Auto-Exit", AUTO_EXIT ? "1" : "0");
+      res.end();
+    });
+
+    if (PARENT > 0) {
+      setInterval(() => {
+        try { process.kill(PARENT, 0); } catch { shutdown("the launcher window was closed"); }
+      }, 2000).unref();
+    }
+    if (!AUTO_EXIT) return;
+
+    setInterval(() => {
+      const now = Date.now();
+      // The machine slept: nobody had a chance to send heartbeats, so restart the clocks.
+      if (now - lastTick > TICK_MS * 6) {
+        for (const k of tabs.keys()) tabs.set(k, now);
+        if (emptySince !== null) emptySince = now;
+      }
+      lastTick = now;
+      for (const [k, seen] of tabs) if (now - seen > TAB_TTL_MS) tabs.delete(k);
+      if (!everSeen) return;
+      if (tabs.size === 0 && emptySince === null) emptySince = now;
+      if (tabs.size === 0 && emptySince !== null && now - emptySince >= BYE_GRACE_MS) {
+        shutdown("every app tab is closed");
+      }
+    }, TICK_MS).unref();
+  };
   return {
     name: "etf-lifecycle",
     apply: "serve",
     configureServer(server) {
-      const tabs = new Map<string, number>();
-      let everSeen = false;
-      let emptySince: number | null = null;
-      let lastTick = Date.now();
-      const log = (m: string) => server.config.logger.info(`[etf] ${m}`, { timestamp: true });
-      const shutdown = (why: string) => {
-        log(`${why}; stopping the app server.`);
-        void server.close().finally(() => process.exit(0));
-        setTimeout(() => process.exit(0), 3000).unref();
-      };
-
-      server.middlewares.use((req, res, next) => {
-        const url = req.url ?? "";
-        if (!url.startsWith("/__etf/")) return next();
-        const tab = new URL(url, "http://x").searchParams.get("tab") ?? "";
-        if (url.startsWith("/__etf/alive") && /^[A-Za-z0-9_-]{6,64}$/.test(tab)) {
-          if (!tabs.has(tab)) log(`app tab opened (${tabs.size + 1} open)`);
-          tabs.set(tab, Date.now());
-          everSeen = true;
-          emptySince = null;
-        } else if (url.startsWith("/__etf/bye")) {
-          if (tabs.delete(tab)) log(`app tab closed (${tabs.size} open)`);
-          if (tabs.size === 0) emptySince = Date.now();
-        }
-        res.statusCode = 204;
-        res.setHeader("Cache-Control", "no-store");
-        res.setHeader("X-ETF-Auto-Exit", AUTO_EXIT ? "1" : "0");
-        res.end();
-      });
-
-      if (PARENT > 0) {
-        setInterval(() => {
-          try { process.kill(PARENT, 0); } catch { shutdown("the launcher window was closed"); }
-        }, 2000).unref();
-      }
-      if (!AUTO_EXIT) return;
-
-      setInterval(() => {
-        const now = Date.now();
-        // The machine slept: nobody had a chance to send heartbeats, so restart the clocks.
-        if (now - lastTick > TICK_MS * 6) {
-          for (const k of tabs.keys()) tabs.set(k, now);
-          if (emptySince !== null) emptySince = now;
-        }
-        lastTick = now;
-        for (const [k, seen] of tabs) if (now - seen > TAB_TTL_MS) tabs.delete(k);
-        if (!everSeen) return;
-        if (tabs.size === 0 && emptySince === null) emptySince = now;
-        if (tabs.size === 0 && emptySince !== null && now - emptySince >= BYE_GRACE_MS) {
-          shutdown("every app tab is closed");
-        }
-      }, TICK_MS).unref();
+      install(server);
+    },
+    configurePreviewServer(server) {
+      install(server);
     },
   };
 }
@@ -92,6 +99,10 @@ export default defineConfig({
     sourcemap: false,
   },
   server: {
+    port: 5173,
+    strictPort: true,
+  },
+  preview: {
     port: 5173,
     strictPort: true,
   },

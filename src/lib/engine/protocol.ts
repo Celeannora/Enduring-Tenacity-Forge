@@ -9,6 +9,7 @@
 import type {
   AiPlayable,
   EngineCapabilities,
+  EnginePoolStatus,
   EngineDeck,
   EngineId,
   EngineSupport,
@@ -117,6 +118,8 @@ export function parseCapabilities(v: unknown): EngineCapabilities {
       deckCheck: bool(features.deckCheck, "$.features.deckCheck"),
       matchups: bool(features.matchups, "$.features.matchups"),
       lineVerify: bool(features.lineVerify, "$.features.lineVerify"),
+      ...(features.earlyStop === undefined ? {} : { earlyStop: bool(features.earlyStop, "$.features.earlyStop") }),
+      ...(features.enginePool === undefined ? {} : { enginePool: bool(features.enginePool, "$.features.enginePool") }),
     },
     limits: {
       maxGamesPerJob: int(limits.maxGamesPerJob, "$.limits.maxGamesPerJob", 1, MAX_GAMES_PER_JOB),
@@ -262,7 +265,27 @@ export function parseRunWire(v: unknown, path = "$.result"): SimulationRunWire {
   if (o.gameRecords !== undefined) {
     run.gameRecords = arr(o.gameRecords, `${path}.gameRecords`, games, parseGameRecord(games));
   }
+  if (o.stoppedEarly !== undefined && bool(o.stoppedEarly, `${path}.stoppedEarly`)) {
+    run.stoppedEarly = true;
+    run.gamesRequested = int(o.gamesRequested, `${path}.gamesRequested`, games, MAX_GAMES_PER_JOB);
+  }
   return run;
+}
+
+/** Validate `GET/POST /v1/pool`. */
+export function parsePool(v: unknown): EnginePoolStatus {
+  const o = obj(v, "$");
+  const max = int(o.max, "$.max", 1, 64);
+  return {
+    engines: int(o.engines, "$.engines", 1, max),
+    ready: int(o.ready, "$.ready", 0, max),
+    starting: o.starting === undefined ? 0 : int(o.starting, "$.starting", 0, max),
+    max,
+    recommended: int(o.recommended, "$.recommended", 1, max),
+    cores: int(o.cores, "$.cores", 1, 4096),
+    memoryMb: int(o.memoryMb, "$.memoryMb", 0, Number.MAX_SAFE_INTEGER),
+    perEngineMb: int(o.perEngineMb, "$.perEngineMb", 0, 1 << 20),
+  };
 }
 
 export interface JobStatusResponse {
@@ -348,6 +371,7 @@ export function validateMatchupRequest(req: MatchupRequest, maxGames = MAX_GAMES
   str(req.aiProfile, "aiProfile", 1, 64);
   if (req.opponentAiProfile !== undefined) str(req.opponentAiProfile, "opponentAiProfile", 1, 64);
   if (req.perGameTimeoutSec !== undefined) int(req.perGameTimeoutSec, "perGameTimeoutSec", 10, 3600);
+  if (req.earlyStop !== undefined) bool(req.earlyStop, "earlyStop");
   if (req.format !== undefined) str(req.format, "format", 1, 64);
   if (req.bestOf !== undefined && req.bestOf !== 1) throw new EngineProtocolError("bestOf", "v1 supports single games only");
 }

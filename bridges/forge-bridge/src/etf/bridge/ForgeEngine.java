@@ -12,8 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -43,7 +41,6 @@ import forge.model.FModel;
 import forge.player.GamePlayerUtil;
 import forge.util.BuildInfo;
 import forge.util.MyRandom;
-import forge.view.TimeLimitedCodeBlock;
 
 /** Owns the warm Forge instance. All game work runs on the single job thread. */
 final class ForgeEngine {
@@ -73,7 +70,7 @@ final class ForgeEngine {
 
     String version() { return version; }
 
-    Map<String, Object> capabilities(String bridgeVersion) {
+    Map<String, Object> capabilities(String bridgeVersion, int maxConcurrentJobs, boolean pool) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("protocol", 1);
         m.put("engine", "forge");
@@ -82,8 +79,8 @@ final class ForgeEngine {
         m.put("bridgeVersion", bridgeVersion);
         m.put("aiProfiles", aiProfiles.size() > 32 ? aiProfiles.subList(0, 32) : aiProfiles);
         m.put("formats", List.of("Constructed"));
-        m.put("features", Map.of("deckCheck", true, "matchups", true, "lineVerify", false));
-        m.put("limits", Map.of("maxGamesPerJob", MAX_GAMES_PER_JOB, "maxConcurrentJobs", 1));
+        m.put("features", Map.of("deckCheck", true, "matchups", true, "lineVerify", false, "earlyStop", true, "enginePool", pool));
+        m.put("limits", Map.of("maxGamesPerJob", MAX_GAMES_PER_JOB, "maxConcurrentJobs", Math.max(1, maxConcurrentJobs)));
         return m;
     }
 
@@ -214,6 +211,7 @@ final class ForgeEngine {
         String oppProfile = Json.optStr(req, "opponentAiProfile", 64, profile);
         int timeout = (int) Json.optInteger(req, "perGameTimeoutSec", 10, 3600, 120);
         int reviewGames = (int) Json.optInteger(req, "reviewGames", 0, MAX_REVIEW_GAMES, DEFAULT_REVIEW_GAMES);
+        boolean earlyStop = Json.optBool(req, "earlyStop", false);
         if (!hasProfile(profile) || !hasProfile(oppProfile)) {
             throw new Json.BadRequest("unknown AI profile; available: " + String.join(", ", aiProfiles));
         }
@@ -234,7 +232,8 @@ final class ForgeEngine {
         p2.setPlayer(GamePlayerUtil.createAiPlayer("Ai(2)-" + theirs.deck.getName(), 1, oppProfile));
         Match match = new Match(rules, List.of(p1, p2), "Enduring-Tenacity-Forge");
 
-        int wins = 0, losses = 0, draws = 0, timeouts = 0;
+        int wins = 0, losses = 0, draws = 0, timeouts = 0, played = 0;
+        boolean stoppedEarly = false;
         List<Map<String, Object>> records = new ArrayList<>();
         long started = System.nanoTime();
 
@@ -247,12 +246,9 @@ final class ForgeEngine {
             boolean timedOut = false;
             boolean crashed = false;
             try {
-                TimeLimitedCodeBlock.runWithTimeout(() -> match.startGame(g), timeout, TimeUnit.SECONDS);
-            } catch (TimeoutException ex) {
-                timedOut = true;
-            } catch (Exception | StackOverflowError ex) {
-                crashed = true;
-                System.err.println("[forge-bridge] game " + (i + 1) + " raised " + ex);
+                GameRun run = runGame(() -> match.startGame(g), g, timeout, progress);
+                timedOut = run == GameRun.TIMED_OUT;
+                crashed = run == GameRun.CRASHED;
             } finally {
                 g.setGameOver(GameEndReason.Draw);
                 progress.currentGame(null);
@@ -296,6 +292,8 @@ final class ForgeEngine {
             }
             records.add(rec);
             progress.gameFinished(i + 1);
+            played = i + 1;
+            if (earlyStop && clearlyDecided(wins, losses)) { stoppedEarly = true; break; }
         }
 
         Map<String, Object> r = new LinkedHashMap<>();
@@ -303,7 +301,8 @@ final class ForgeEngine {
         r.put("engineVersion", version);
         r.put("aiProfile", profile);
         r.put("seed", seed);
-        r.put("games", games);
+        r.put("games", played);
+        if (stoppedEarly) { r.put("stoppedEarly", true); r.put("gamesRequested", games); }
         r.put("wins", wins);
         r.put("losses", losses);
         r.put("draws", draws);
@@ -313,6 +312,64 @@ final class ForgeEngine {
         r.put("durationMs", (System.nanoTime() - started) / 1_000_000L);
         r.put("gameRecords", records);
         return r;
+    }
+
+    static final int EARLY_STOP_MIN_GAMES = 16;
+    static final double EARLY_STOP_HIGH = 0.60, EARLY_STOP_LOW = 0.40;
+
+    /**
+     * True once the matchup is clearly lopsided: after at least 16 decided
+     * games the 95% Wilson interval lies entirely above 60% or below 40%.
+     * More games there barely move the overall estimate.
+     */
+    static boolean clearlyDecided(int wins, int losses) {
+        int n = wins + losses;
+        if (n < EARLY_STOP_MIN_GAMES) return false;
+        double z = 1.96, p = (double) wins / n, z2 = z * z;
+        double centre = (p + z2 / (2 * n)) / (1 + z2 / n);
+        double half = z * Math.sqrt(p * (1 - p) / n + z2 / (4.0 * n * n)) / (1 + z2 / n);
+        return centre - half > EARLY_STOP_HIGH || centre + half < EARLY_STOP_LOW;
+    }
+
+    enum GameRun { FINISHED, TIMED_OUT, CRASHED }
+
+    /**
+     * Run one game on its own thread and make sure it is really gone when the
+     * time limit passes. Forge's TimeLimitedCodeBlock only interrupts, and the
+     * AI ignores interrupts, so a looping game kept running in the background,
+     * sharing Forge's static state with the next game and freezing the job.
+     * Here the game is told it is over, then interrupted, then stopped.
+     */
+    @SuppressWarnings({"removal", "deprecation"})
+    static GameRun runGame(Runnable body, Game g, int timeoutSec, Progress progress) {
+        final Throwable[] failure = new Throwable[1];
+        Thread t = new Thread(() -> {
+            try { body.run(); } catch (Throwable ex) { failure[0] = ex; }
+        }, "forge-bridge-game");
+        t.setDaemon(true);
+        t.start();
+        long deadline = System.nanoTime() + timeoutSec * 1_000_000_000L;
+        try {
+            while (t.isAlive() && System.nanoTime() < deadline && !progress.cancelled()) t.join(250);
+            if (!t.isAlive()) {
+                if (failure[0] != null) {
+                    System.err.println("[forge-bridge] game raised " + failure[0]);
+                    return GameRun.CRASHED;
+                }
+                return GameRun.FINISHED;
+            }
+            try { g.setGameOver(GameEndReason.Draw); } catch (RuntimeException ignored) { /* best effort */ }
+            t.join(3000);
+            if (t.isAlive()) { t.interrupt(); t.join(3000); }
+            if (t.isAlive()) {
+                System.err.println("[forge-bridge] game ignored its time limit; stopping its thread");
+                try { t.stop(); } catch (UnsupportedOperationException ignored) { /* Java 20+ */ }
+                t.join(3000);
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+        return GameRun.TIMED_OUT;
     }
 
     // ── match review ───────────────────────────────────────────────────────

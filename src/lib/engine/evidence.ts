@@ -56,6 +56,7 @@ export function runCacheKey(engine: string, engineVersion: string, req: MatchupR
     req.perGameTimeoutSec ?? 120,
     req.seed >>> 0,
     req.games,
+    req.earlyStop ? "early" : "full",
     deckHash(req.deck),
     deckHash(req.opponent),
   ].join("|");

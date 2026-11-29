@@ -39,11 +39,13 @@ import forge.game.GameEndReason;
  *
  *   java -cp forge-gui-desktop-<v>-jar-with-dependencies.jar:forge-bridge.jar etf.bridge.Main
  *        [--port 17280] [--allow-origin http://localhost:5173] [--session-file path] [--parent-pid pid]
+ *        [--engines N]   start N engines (this one plus N-1 worker processes); the app can change it
+ *        [--worker]      internal: a pool worker started by the main bridge
  */
 public final class Main {
     static final String BRIDGE_VERSION = "0.1.0";
     static final int MAX_REQUEST_BYTES = 256 * 1024;
-    static final int MAX_QUEUED_JOBS = 8;
+    static final int MAX_QUEUED_JOBS = 64;
     static final int MAX_KEPT_JOBS = 64;
     static final Pattern JOB_PATH = Pattern.compile("^/v1/jobs/([A-Za-z0-9_-]{1,64})$");
 
@@ -53,19 +55,23 @@ public final class Main {
     private final int port;
     private volatile String state = "loading"; // loading | ready | failed
     private volatile String stateMessage = "Loading Forge card database...";
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+    private final ExecutorService worker = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "forge-bridge-jobs");
         t.setDaemon(true);
         return t;
     });
+    private final boolean workerMode;
+    private final EnginePool pool;
     private final Map<String, Job> jobs = new ConcurrentHashMap<>();
     private final Deque<String> jobOrder = new ArrayDeque<>();
     private final AtomicInteger active = new AtomicInteger();
 
-    Main(int port, Set<String> allowedOrigins, String token) {
+    Main(int port, Set<String> allowedOrigins, String token, boolean workerMode, int engines) {
         this.port = port;
         this.allowedOrigins = allowedOrigins;
         this.token = token;
+        this.workerMode = workerMode;
+        this.pool = workerMode ? null : new EnginePool(engine, engines);
     }
 
     // ── jobs ────────────────────────────────────────────────────────────────
@@ -75,7 +81,7 @@ public final class Main {
         final int total;
         volatile String status = "queued";
         volatile int completed = 0;
-        volatile Map<String, Object> result;
+        volatile Object result;
         volatile Map<String, Object> error;
         volatile boolean cancel;
         volatile Game current;
@@ -85,6 +91,8 @@ public final class Main {
         @Override public boolean cancelled() { return cancel; }
         @Override public void gameFinished(int n) { completed = n; }
         @Override public void currentGame(Game g) { current = g; }
+        /** Set while the job runs on a pool worker, so a cancel can be forwarded. */
+        volatile Runnable remoteCancel;
 
         Map<String, Object> view() {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -97,7 +105,7 @@ public final class Main {
         }
     }
 
-    private static String randomId(int bytes) {
+    static String randomId(int bytes) {
         byte[] b = new byte[bytes];
         new SecureRandom().nextBytes(b);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
@@ -125,7 +133,7 @@ public final class Main {
             try {
                 if (job.cancel) { job.status = "cancelled"; return; }
                 job.status = "running";
-                Map<String, Object> r = engine.runMatchup(req, job);
+                Object r = pool == null ? engine.runMatchup(req, job) : pool.run(req, job);
                 if (job.cancel || r == null) {
                     job.status = "cancelled";
                 } else {
@@ -217,7 +225,7 @@ public final class Main {
                 m.put("engine", "forge");
                 m.put("state", state);
                 m.put("message", stateMessage);
-                m.put("token", token);
+                if (!workerMode) m.put("token", token);
                 send(ex, 200, m);
                 return;
             }
@@ -230,7 +238,17 @@ public final class Main {
             }
 
             if ("GET".equals(method) && "/v1/capabilities".equals(path)) {
-                send(ex, 200, engine.capabilities(BRIDGE_VERSION));
+                send(ex, 200, engine.capabilities(BRIDGE_VERSION, pool == null ? 1 : pool.ready(), pool != null));
+                return;
+            }
+            if (pool != null && "/v1/pool".equals(path) && ("GET".equals(method) || "POST".equals(method))) {
+                if ("POST".equals(method)) {
+                    String body = readBody(ex);
+                    if (body == null) { send(ex, 413, Json.error("payload_too_large", "Request exceeds 256 KiB.")); return; }
+                    JsonObject req = Json.parseObject(body);
+                    pool.resize((int) Json.integer(req, "engines", 1, EnginePool.hardMax()));
+                }
+                send(ex, 200, pool.view());
                 return;
             }
             if ("POST".equals(method) && ("/v1/decks/check".equals(path) || "/v1/matchups".equals(path))) {
@@ -258,6 +276,8 @@ public final class Main {
                 if ("GET".equals(method)) { send(ex, 200, job.view()); return; }
                 if ("DELETE".equals(method)) {
                     job.cancel = true;
+                    Runnable rc = job.remoteCancel;
+                    if (rc != null) rc.run();
                     Game g = job.current;
                     if (g != null) {
                         try { g.setGameOver(GameEndReason.Draw); } catch (RuntimeException ignored) { /* best effort */ }
@@ -295,6 +315,7 @@ public final class Main {
             engine.initialize();
             state = "ready";
             stateMessage = "Forge " + engine.version() + " ready.";
+            if (pool != null) pool.start();
             System.out.println("[forge-bridge] " + stateMessage + " Card database loaded in " + (System.nanoTime() - t0) / 1_000_000 + " ms.");
         } catch (Throwable t) {
             t.printStackTrace();
@@ -324,12 +345,16 @@ public final class Main {
         Set<String> origins = new java.util.LinkedHashSet<>(List.of("http://localhost:5173", "http://127.0.0.1:5173"));
         Path sessionFile = null;
         long parentPid = -1;
+        boolean workerMode = false;
+        int engines = 1;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--port" -> port = Integer.parseInt(args[++i]);
                 case "--allow-origin" -> origins.add(args[++i]);
                 case "--session-file" -> sessionFile = Path.of(args[++i]);
                 case "--parent-pid" -> parentPid = Long.parseLong(args[++i]);
+                case "--worker" -> workerMode = true;
+                case "--engines" -> engines = Integer.parseInt(args[++i]);
                 default -> {
                     System.err.println("Unknown argument: " + args[i]);
                     System.exit(2);
@@ -338,8 +363,12 @@ public final class Main {
         }
         if (parentPid > 0) watchParent(parentPid);
         String token = System.getenv("ETF_ENGINE_TOKEN");
-        if (token == null || token.length() < 16) token = randomId(32);
-        new Main(port, Set.copyOf(origins), token).start(sessionFile);
+        if (token == null || token.length() < 16) {
+            if (workerMode) { System.err.println("Workers need ETF_ENGINE_TOKEN."); System.exit(2); }
+            token = randomId(32);
+        }
+        if (workerMode) origins.clear();
+        new Main(port, Set.copyOf(origins), token, workerMode, engines).start(sessionFile);
         Thread.currentThread().join();
     }
 }

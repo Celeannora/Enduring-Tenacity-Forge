@@ -19,6 +19,7 @@ import {
   parseErrorBody,
   parseJobAccepted,
   parseJobStatus,
+  parsePool,
   parseSession,
   type EngineSession,
   validateDeck,
@@ -29,6 +30,7 @@ import type {
   EngineCapabilities,
   EngineDeck,
   EngineId,
+  EnginePoolStatus,
   EngineSettings,
   EngineSupport,
   MatchupProgress,
@@ -218,6 +220,21 @@ export class SidecarEngine implements SimulationEngine {
     return caps;
   }
 
+  /** Engines running side by side, or null when the bridge has a single engine. */
+  async pool(signal?: AbortSignal): Promise<EnginePoolStatus | null> {
+    const caps = await this.capabilities(signal);
+    if (!caps.features.enginePool) return null;
+    return parsePool(await this.request("GET", "/v1/pool", undefined, signal));
+  }
+
+  /** Ask for `engines` engines; new ones take a few seconds each to load. */
+  async resizePool(engines: number, signal?: AbortSignal): Promise<EnginePoolStatus | null> {
+    const caps = await this.capabilities(signal);
+    if (!caps.features.enginePool) return null;
+    if (!Number.isInteger(engines) || engines < 1 || engines > 64) throw new EngineConfigError("Engine count must be a whole number from 1 to 64.");
+    return parsePool(await this.request("POST", "/v1/pool", { engines }, signal));
+  }
+
   async checkDeck(deck: EngineDeck, signal?: AbortSignal): Promise<EngineSupport[]> {
     validateDeck(deck);
     const caps = await this.capabilities(signal);
@@ -265,7 +282,8 @@ export class SidecarEngine implements SimulationEngine {
           const wire = status.result;
           if (wire.engine !== this.id) throw new EngineProtocolError("$.result.engine", "does not match the configured engine");
           if (wire.seed !== req.seed >>> 0) throw new EngineProtocolError("$.result.seed", "does not match the requested seed");
-          if (wire.games !== req.games) throw new EngineProtocolError("$.result.games", "does not match the requested number of games");
+          const early = req.earlyStop === true && wire.stoppedEarly === true && wire.gamesRequested === req.games && wire.games <= req.games;
+          if (wire.games !== req.games && !early) throw new EngineProtocolError("$.result.games", "does not match the requested number of games");
           return finalizeRun(wire);
         }
         if (status.status === "cancelled") throw abortError();
