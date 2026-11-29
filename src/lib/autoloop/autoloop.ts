@@ -1,0 +1,213 @@
+/**
+ * autoloop.ts — Test the deck, change it, retest, and repeat until it reaches
+ * a win rate the user chose (or runs out of rounds, time or ideas).
+ *
+ * This file is only the decision loop. Playing games, finding candidate swaps
+ * and editing the deck are supplied by the caller, so the loop is testable
+ * without a game engine.
+ *
+ * How a swap is judged (the same rule the manual head-to-head trial uses):
+ *  1. Screen: a few games per opponent for each candidate swap.
+ *  2. Confirm: the best screened swaps get more, fresh games. Only the
+ *     confirm games decide, so a lucky screen cannot get a swap kept.
+ *  3. Keep a swap only when it beats the current list by at least MIN_GAIN
+ *     and the one-sided 90% bound on the gain is above zero.
+ *  4. After a swap is kept and the target looks reached, the list is played
+ *     once more on fresh games. The target counts only if that holds too,
+ *     because the games that picked a swap flatter it.
+ */
+import { compareRates } from "../feedback/evidenceLedger";
+import type { TrialChange } from "../../store/testStore";
+
+export interface Tally { wins: number; losses: number }
+export interface Measurement extends Tally {
+  /** Meta-weighted win rate when available, otherwise the pooled rate. */
+  rate: number | null;
+}
+export interface Candidate { changes: TrialChange[]; label: string }
+
+export interface AutoLoopOptions {
+  /** Win rate to reach, 0-1. */
+  target: number;
+  maxRounds: number;
+  maxMinutes: number;
+  /** Games per opponent. */
+  baselineGames: number;
+  screenGames: number;
+  confirmGames: number;
+  verifyGames: number;
+  /** Swaps screened per round. */
+  candidatesPerRound: number;
+  /** Screened swaps that get confirm games per round. */
+  confirmTop: number;
+  /** Rounds in a row without a kept swap before giving up. */
+  stallRounds: number;
+}
+
+export const DEFAULT_AUTOLOOP: AutoLoopOptions = {
+  target: 0.7,
+  maxRounds: 8,
+  maxMinutes: 90,
+  baselineGames: 12,
+  screenGames: 5,
+  confirmGames: 20,
+  verifyGames: 20,
+  candidatesPerRound: 6,
+  confirmTop: 2,
+  stallRounds: 2,
+};
+
+/** Smallest gain worth keeping, in win-rate points (0-1). */
+export const MIN_GAIN = 0.02;
+/** z for a one-sided 90% bound. */
+const Z90 = 1.2816;
+
+export type StopReason = "target" | "rounds" | "stalled" | "noCandidates" | "time" | "cancelled" | "error";
+
+export interface AutoLoopEvent {
+  kind: "baseline" | "screen" | "confirm" | "kept" | "rejected" | "verify" | "round" | "info";
+  round: number;
+  text: string;
+  /** Latest win rate of the current list, 0-1. */
+  rate: number | null;
+}
+
+export interface AutoLoopResult {
+  reason: StopReason;
+  /** Latest fresh win rate of the final list. */
+  rate: number | null;
+  startRate: number | null;
+  rounds: number;
+  kept: Candidate[];
+  tested: number;
+  error?: string;
+}
+
+export interface AutoLoopDeps {
+  /** Play the current list with `changes` applied on top, `games` per opponent. [] means the current list. */
+  measure(changes: readonly TrialChange[], games: number): Promise<Measurement>;
+  /** Swaps worth trying, best first. `tried` holds keys of swaps already rejected this run. */
+  propose(ctx: { round: number; count: number; tried: ReadonlySet<string> }): Promise<Candidate[]>;
+  /** Apply a kept swap to the real deck. */
+  keep(candidate: Candidate, confirm: Measurement, base: Tally): void | Promise<void>;
+  /** A swap that was confirmed and did not hold up. */
+  reject?(candidate: Candidate, confirm: Measurement, base: Tally): void | Promise<void>;
+  onEvent?(e: AutoLoopEvent): void;
+  now?(): number;
+  signal?: AbortSignal;
+}
+
+export const candidateKey = (c: Candidate) => c.changes.map((x) => `${x.oracleId}:${x.delta}`).sort().join("|");
+const pct = (x: number | null) => (x == null ? "n/a" : `${Math.round(x * 100)}%`);
+
+/** True when the variant is a real improvement over the base record. */
+export function holdsUp(base: Tally, variant: Tally): { ok: boolean; diff: number; low: number } {
+  const { diff, ci95 } = compareRates(base, variant);
+  // compareRates reports a 95% interval; recover the standard error from it.
+  const se = (ci95[1] - ci95[0]) / (2 * 1.96);
+  const low = diff - Z90 * se;
+  return { ok: diff >= MIN_GAIN && low > 0, diff, low };
+}
+
+export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Promise<AutoLoopResult> {
+  const now = deps.now ?? Date.now;
+  const started = now();
+  const tried = new Set<string>();
+  const kept: Candidate[] = [];
+  let tested = 0;
+  let round = 0;
+  let rate: number | null = null;
+  let startRate: number | null = null;
+  let base: Tally = { wins: 0, losses: 0 };
+  const emit = (kind: AutoLoopEvent["kind"], text: string) => deps.onEvent?.({ kind, round, text, rate });
+  const finish = (reason: StopReason, error?: string): AutoLoopResult => ({ reason, rate, startRate, rounds: round, kept, tested, error });
+  const cancelled = () => deps.signal?.aborted === true;
+  const overTime = () => now() - started > opts.maxMinutes * 60_000;
+  const add = (a: Tally, b: Tally): Tally => ({ wins: a.wins + b.wins, losses: a.losses + b.losses });
+
+  try {
+    emit("baseline", "Testing the current list.");
+    const first = await deps.measure([], opts.baselineGames);
+    base = { wins: first.wins, losses: first.losses };
+    rate = startRate = first.rate;
+    emit("baseline", `Current list: ${first.wins}-${first.losses}, ${pct(first.rate)}. Target ${pct(opts.target)}.`);
+    let needsVerify = false;
+    let stalled = 0;
+
+    for (;;) {
+      if (cancelled()) return finish("cancelled");
+      if (rate != null && rate >= opts.target) {
+        if (!needsVerify) return finish("target");
+        emit("verify", "Looks like the target. Playing the list again on fresh games to check.");
+        const v = await deps.measure([], opts.verifyGames);
+        base = add(base, v);
+        rate = v.rate;
+        needsVerify = false;
+        emit("verify", `Fresh games: ${v.wins}-${v.losses}, ${pct(v.rate)}.`);
+        if (rate != null && rate >= opts.target) return finish("target");
+        continue;
+      }
+      if (round >= opts.maxRounds) return finish("rounds");
+      if (overTime()) return finish("time");
+      if (stalled >= opts.stallRounds) return finish("stalled");
+      round++;
+      emit("round", `Round ${round} of ${opts.maxRounds}.`);
+
+      const cands = (await deps.propose({ round, count: opts.candidatesPerRound, tried })).filter((c) => !tried.has(candidateKey(c)));
+      if (cands.length === 0) return finish("noCandidates");
+
+      // Screen.
+      const screened: { c: Candidate; diff: number }[] = [];
+      for (const c of cands) {
+        if (cancelled()) return finish("cancelled");
+        if (overTime()) return finish("time");
+        const m = await deps.measure(c.changes, opts.screenGames);
+        tested++;
+        const { diff } = compareRates(base, m);
+        screened.push({ c, diff });
+        emit("screen", `${c.label}: ${m.wins}-${m.losses} (${diff >= 0 ? "+" : ""}${Math.round(diff * 100)} pts on a short test).`);
+      }
+      screened.sort((a, b) => b.diff - a.diff);
+
+      // Confirm on fresh games.
+      let keptOne = false;
+      for (const s of screened.slice(0, opts.confirmTop)) {
+        if (cancelled()) return finish("cancelled");
+        if (overTime()) return finish("time");
+        if (s.diff <= 0) { tried.add(candidateKey(s.c)); continue; }
+        const m = await deps.measure(s.c.changes, opts.confirmGames);
+        const j = holdsUp(base, m);
+        emit("confirm", `${s.c.label}: ${m.wins}-${m.losses}, ${j.diff >= 0 ? "+" : ""}${Math.round(j.diff * 100)} pts versus the current list.`);
+        if (j.ok) {
+          await deps.keep(s.c, m, base);
+          kept.push(s.c);
+          base = { wins: m.wins, losses: m.losses };
+          rate = m.rate;
+          needsVerify = true;
+          keptOne = true;
+          emit("kept", `Kept ${s.c.label}. New list: ${pct(m.rate)}.`);
+          break;
+        }
+        tried.add(candidateKey(s.c));
+        await deps.reject?.(s.c, m, base);
+        emit("rejected", `Not kept: ${s.c.label} did not clearly beat the current list.`);
+      }
+      // Anything that was not kept is not tried again this run.
+      for (const s of screened) if (!keptOne) tried.add(candidateKey(s.c));
+      stalled = keptOne ? 0 : stalled + 1;
+    }
+  } catch (e) {
+    if (cancelled() || (e as Error).name === "AbortError") return finish("cancelled");
+    return finish("error", (e as Error).message);
+  }
+}
+
+export const STOP_TEXT: Record<StopReason, string> = {
+  target: "Reached the target.",
+  rounds: "Stopped at the round limit.",
+  stalled: "Stopped: the last rounds found no swap that clearly helps.",
+  noCandidates: "Stopped: no new swaps left to try.",
+  time: "Stopped at the time limit.",
+  cancelled: "Stopped by you.",
+  error: "Stopped by an error.",
+};

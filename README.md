@@ -26,6 +26,8 @@ Node.js or Java are needed.
   press **Run**. Forge plays the games AI vs. AI and the panel shows each
   matchup's record, win rate, 95% range and a meta-weighted overall rate.
   Real decks take roughly 15-40 seconds per game.
+- **Auto-improve** (same tab): type a target win rate and it tests, swaps cards
+  and retests until the deck reaches it. See [`docs/auto-improve.md`](docs/auto-improve.md).
 - Closing the terminal stops the app and the engine. Logs are in `.runtime/logs/`.
 - Forge is GPL-3.0 and runs as a separate local program; see
   [`bridges/forge-bridge/README.md`](bridges/forge-bridge/README.md).

@@ -1,4 +1,4 @@
-const CACHE_NAME = "mtg-builder-v3";
+const CACHE_NAME = "mtg-builder-v4";
 const PRECACHE = ["/", "/manifest.webmanifest", "/fonts/Inter.ttf", "/fonts/Cinzel.ttf", "/icons/mark-96.png"];
 
 self.addEventListener("install", (event) => {
@@ -46,6 +46,11 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
+
+  // Never cache anything outside this app, in particular the local Forge bridge:
+  // its session token changes on every launch, and a cached copy makes every
+  // test fail with "wrong bearer token" after the app is restarted.
+  if (url.origin !== self.location.origin) return;
 
   // Cache-first for static assets
   event.respondWith(
