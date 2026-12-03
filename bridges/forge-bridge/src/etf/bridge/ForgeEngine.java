@@ -230,7 +230,6 @@ final class ForgeEngine {
         p1.setPlayer(GamePlayerUtil.createAiPlayer("Ai(1)-" + mine.deck.getName(), 0, profile));
         RegisteredPlayer p2 = new RegisteredPlayer(theirs.deck);
         p2.setPlayer(GamePlayerUtil.createAiPlayer("Ai(2)-" + theirs.deck.getName(), 1, oppProfile));
-        Match match = new Match(rules, List.of(p1, p2), "Enduring-Tenacity-Forge");
 
         int wins = 0, losses = 0, draws = 0, timeouts = 0, played = 0;
         boolean stoppedEarly = false;
@@ -239,6 +238,11 @@ final class ForgeEngine {
 
         for (int i = 0; i < games; i++) {
             if (progress.cancelled()) return null;
+            // A fresh Match per game: inside one Match Forge lets the previous
+            // loser choose play or draw (the AI always plays), which makes
+            // every game after the first seat-dependent and pulls win rates
+            // toward 50%. A new Match tosses a fair coin each game.
+            final Match match = new Match(rules, List.of(p1, p2), "Enduring-Tenacity-Forge");
             final Game g = match.createGame();
             g.setNoGUIUser();
             progress.currentGame(g);

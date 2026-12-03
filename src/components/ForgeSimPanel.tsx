@@ -539,12 +539,15 @@ export function ForgeSimPanel() {
         });
         if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
         const ordered = inOrder(done, chosen);
-        const wins = ordered.reduce((n, o) => n + o.run.wins, 0), losses = ordered.reduce((n, o) => n + o.run.losses, 0);
-        if (wins + losses === 0) throw new Error("No games finished. Check the Forge engine and try again.");
+        // Withheld matchups (unsupported cards, no decided games) never feed a keep decision.
+        const usable = ordered.filter((o) => o.assessment.status !== "withheld" && o.run.winRate !== null);
+        const wins = usable.reduce((n, o) => n + o.run.wins, 0), losses = usable.reduce((n, o) => n + o.run.losses, 0);
         afterRun(deckId, entries, deckSignature(entries), ordered);
         box.last = { entries, done: ordered };
         if (changes.length === 0) box.current = box.last;
-        return { wins, losses, rate: summarizeGauntlet(ordered).weightedWinRate ?? wins / (wins + losses) };
+        const rate = summarizeGauntlet(ordered).weightedWinRate;
+        if (wins + losses === 0 || rate === null) throw new Error("Every matchup was withheld, so there is nothing to compare. Check that Forge supports the deck's cards and try again.");
+        return { wins, losses, rate };
       };
       const result = await runAutoLoop({
         measure,
