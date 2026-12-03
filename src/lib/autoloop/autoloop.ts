@@ -11,7 +11,7 @@
  *  2. Confirm: the best screened swaps get more, fresh games. Only the
  *     confirm games decide, so a lucky screen cannot get a swap kept.
  *  3. Keep a swap only when it beats the current list by at least MIN_GAIN
- *     and the one-sided 90% bound on the gain is above zero.
+ *     and the one-sided 75% bound on the gain (keepZ) is above zero.
  *  4. After a swap is kept and the target looks reached, the list is played
  *     once more on fresh games. The target counts only if that holds too,
  *     because the games that picked a swap flatter it.

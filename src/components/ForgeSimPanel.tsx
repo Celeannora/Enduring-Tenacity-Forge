@@ -1,3 +1,4 @@
+import type { CardRecord } from "../lib/types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import gauntletJson from "../data/meta/standard-gauntlet.json";
 import { lookupCards } from "../lib/cardLookup";
@@ -506,6 +507,7 @@ export function ForgeSimPanel() {
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoRestorable, setAutoRestorable] = useState(false);
   const autoBefore = useRef<DeckEntry[] | null>(null);
+  const noForge = useRef<Set<string>>(new Set());
 
   const runAuto = async (opts: AutoLoopOptions, onEvent: (e: AutoLoopEvent) => void): Promise<AutoLoopResult> => {
     const fail = (message: string): AutoLoopResult => ({ reason: "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: message });
@@ -558,10 +560,20 @@ export function ForgeSimPanel() {
           const ev = useEvidence.getState().decks[deckId];
           const report = reportFromRuns(ev?.runs ?? [], main, { kind: "meta" });
           const st = useDeckStore.getState();
-          return buildCandidates({
+          const cands = await buildCandidates({
             report, main, format: st.format, pins: st.pins, protect: new Set(ev?.seeds ?? []),
-            exclude: failedAdds(ev), tried, count, settings: DEFAULT_TUNER_SETTINGS, includeUntagged: opts.includeUntagged,
+            exclude: new Set([...failedAdds(ev), ...noForge.current]), tried, count, settings: DEFAULT_TUNER_SETTINGS, includeUntagged: opts.includeUntagged,
           });
+          // Never test a swap that adds a card Forge cannot play: the engine would drop it silently.
+          const adds = new Map<string, CardRecord>();
+          for (const c of cands) for (const ch of c.changes) if (ch.delta > 0 && ch.card && !adds.has(ch.oracleId)) adds.set(ch.oracleId, ch.card);
+          if (adds.size === 0) return cands;
+          try {
+            const probe = toEngineDeck({ name: "check", mainboard: [...adds.values()].map((card) => ({ quantity: 1, card })), sideboard: [] });
+            const checked = await engine.checkDeck(probe, ctrl.signal);
+            for (const s of checked) if (!s.supported) noForge.current.add(s.oracleId);
+          } catch { /* if the check fails, keep the candidates */ }
+          return cands.filter((c) => !c.changes.some((ch) => ch.delta > 0 && noForge.current.has(ch.oracleId)));
         },
         keep(c, confirm, base) {
           for (const ch of c.changes) {
