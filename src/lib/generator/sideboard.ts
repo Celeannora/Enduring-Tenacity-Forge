@@ -13,6 +13,13 @@ const META_ARCHETYPES = ["Aggro", "Midrange", "Control", "Tempo", "Combo", "Ramp
  * Heuristic format-sized sideboard. For each meta archetype, pick the top-scoring
  * `rateSideboardCard` candidates from the pool that aren't already maindecked.
  */
+function mainboardUsesWishboard(mainboard: DeckEntry[]): boolean {
+  return mainboard.some(({ card }) => {
+    const text = (card.oracleText ?? "").replace(/\([^)]*\)/g, " ");
+    return /\blearn\b|outside the game/i.test(text);
+  });
+}
+
 export function generateSideboard(
   mainboard: DeckEntry[],
   allCards: CardRecord[],
@@ -20,6 +27,7 @@ export function generateSideboard(
 ): DeckEntry[] {
   const sideboardSize = getFormatRules(options.format).sideboardSize ?? 0;
   if (sideboardSize === 0) return [];
+  if (options.playEnvironment === "bo1" && !mainboardUsesWishboard(mainboard)) return [];
   const slotsPerArchetype = Math.ceil(sideboardSize / META_ARCHETYPES.length);
   const inDeck = new Set(mainboard.map((e) => e.card.oracleId));
   const mainboardCopies = new Map<string, number>();

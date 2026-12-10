@@ -35,14 +35,11 @@ export interface DeckEntry {
   board: "main" | "side";
   /**
    * Per-card "lock quantity" toggle for seed entries. When true, the
-   * generator's seed-overflow guard treats this entry's copy count as
-   * lowest priority to shed -- flexible-quantity seeds are trimmed down to
-   * floor 1 (and, as a last resort, removed entirely) before a
-   * quantity-locked entry's count is ever touched. It is a priority order,
-   * not an absolute guarantee: if the pool truly cannot fit even with every
-   * flexible entry floored, a quantity-locked entry can still be trimmed or
-   * dropped so the deck stays within its target size. Ignored for
-   * non-seed entries. Defaults to false/undefined (flexible).
+   * generator's seed-overflow guard treats this entry as a hard build-around
+   * lock -- every flexible-quantity seed is trimmed down to 1 and then removed
+   * entirely before a quantity-locked entry's count is ever touched. Only if
+   * quantity-locked entries alone exceed the nonland budget can they be trimmed.
+   * Ignored for non-seed entries. Defaults to false/undefined (flexible).
    */
   quantityLocked?: boolean;
 }

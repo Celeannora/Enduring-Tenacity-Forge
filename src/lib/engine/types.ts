@@ -83,6 +83,8 @@ export interface MatchupRequest {
   perGameTimeoutSec?: number;
   /** Stop once the matchup is clearly lopsided (bridge decides; see docs/engine-protocol.md). */
   earlyStop?: boolean;
+  /** Allow running with stripped unsupported cards instead of failing fast (default false). */
+  allowUnsupported?: boolean;
   format?: string;
   /** v1 supports single games only. */
   bestOf?: 1;

@@ -32,22 +32,52 @@ function colorIdentityName(colors: string[]): string {
   return GUILD[key] ?? SHARD[key] ?? `${n}c`;
 }
 
+const NON_CREATURE_TRIBE_HINTS = [
+  "human", "vampire", "zombie", "elf", "goblin", "knight", "wizard", "angel",
+  "dragon", "spirit", "cat", "rat", "bird", "cleric", "warrior", "soldier",
+  "rogue", "dinosaur", "merfolk", "faerie", "phyrexian", "demon", "elemental", "beast",
+];
+
 function dominantTribeFromCards(mainboard: DeckCard[]): string | null {
   const counts = new Map<string, number>();
+  let wildcardCount = 0;
+  let tribeParticipants = 0;
   for (const { card, quantity } of mainboard) {
-    if (!card.typeLine?.includes("Creature")) continue;
-    const parts = card.typeLine.split(/[—-]/);
-    if (parts.length < 2) continue;
-    for (const t of parts[1].trim().split(/\s+/).filter(Boolean)) {
-      if (t.length >= 2) counts.set(t, (counts.get(t) ?? 0) + quantity);
+    if (card.typeLine?.includes("Land")) continue;
+    const text = (card.oracleText ?? "").toLowerCase();
+    const isWildcard = /\bchangeling\b|all creature types/.test(text);
+    if (card.typeLine?.includes("Creature")) {
+      tribeParticipants += quantity;
+      const parts = card.typeLine.split(/[—-]/);
+      if (parts.length >= 2) {
+        for (const t of parts[1].trim().split(/\s+/).filter(Boolean)) {
+          if (t.length >= 2) {
+            const norm = t[0].toUpperCase() + t.slice(1).toLowerCase();
+            counts.set(norm, (counts.get(norm) ?? 0) + quantity);
+          }
+        }
+      }
+      if (isWildcard) wildcardCount += quantity;
+      continue;
+    }
+    if (isWildcard) {
+      wildcardCount += quantity;
+      tribeParticipants += quantity;
+      continue;
+    }
+    for (const tribe of NON_CREATURE_TRIBE_HINTS) {
+      const rx = new RegExp(`(?:if you control (?:a |an )?${tribe}s?\\b|create[^.]*?\\b${tribe}\\b[^.]*?creature token)`, "i");
+      if (rx.test(text)) {
+        const norm = tribe[0].toUpperCase() + tribe.slice(1);
+        counts.set(norm, (counts.get(norm) ?? 0) + quantity);
+        tribeParticipants += quantity;
+      }
     }
   }
-  const total = mainboard
-    .filter((e) => e.card.typeLine?.includes("Creature"))
-    .reduce((s, e) => s + e.quantity, 0);
   const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-  if (!best || best[1] < 4 || best[1] / Math.max(1, total) < 0.28) return null;
-  return best[0][0].toUpperCase() + best[0].slice(1).toLowerCase();
+  const effectiveBest = best ? best[1] + wildcardCount : 0;
+  if (!best || effectiveBest < 4 || effectiveBest / Math.max(1, tribeParticipants) < 0.28) return null;
+  return best[0];
 }
 
 function archetypeHintFromCards(mainboard: DeckCard[]): string {
@@ -146,15 +176,46 @@ export function generateDeckName(
   return keyFocus ? `${core} - ${keyFocus}` : core;
 }
 
+/** Layouts that require full "Left // Right" names in MTG Arena and MTGO (Split spells and Duskmourn Rooms). */
+const FULL_NAME_EXPORT_LAYOUTS = new Set(["split", "aftermath"]);
+
 /**
  * Return the display name for a card as used by Arena and MTGO.
- * Double-faced cards, adventure cards, and split cards store both faces in
- * `name` joined by " // " (e.g. "Commit // Memory", "Delver of Secrets // Insectile Aberration").
- * Arena and MTGO only accept the front-face name when importing decklists, so
- * we strip everything from " // " onward.
+ * Split and Room cards (`layout === "split"` or `"aftermath"`, e.g.
+ * "Unholy Annex // Ritual Chamber", "Fire // Ice") require the full
+ * "Left // Right" name, whereas Adventure, Transform/Modal DFC, Omen,
+ * and Prepare cards only accept the front-face name.
  */
-function displayName(card: import("./types").CardRecord): string {
-  return card.name.split(" // ")[0];
+export function displayName(card: Pick<CardRecord, "name" | "layout">): string {
+  if (card.layout && FULL_NAME_EXPORT_LAYOUTS.has(card.layout)) {
+    return card.name.trim();
+  }
+  return card.name.split(" // ")[0].trim();
+}
+
+function hasVerifiedArenaPrinting(card: CardRecord): boolean {
+  if (!card.gamesJson || !card.setCode || !card.collectorNumber) return false;
+  if (card.arenaId === null) return false;
+  if (card.releasedAt) {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (card.releasedAt > todayIso) return false;
+  }
+  if (!/^[A-Za-z0-9]{2,6}$/.test(card.setCode)) return false;
+  if (!/^\d+$/.test(card.collectorNumber.trim())) return false;
+  try {
+    const games = JSON.parse(card.gamesJson) as unknown;
+    return Array.isArray(games) && games.includes("arena");
+  } catch {
+    return false;
+  }
+}
+
+function formatArenaLine(quantity: number, card: CardRecord): string {
+  const name = displayName(card);
+  if (hasVerifiedArenaPrinting(card)) {
+    return `${quantity} ${name} (${card.setCode.trim().toUpperCase()}) ${card.collectorNumber!.trim()}`;
+  }
+  return `${quantity} ${name}`;
 }
 
 export function exportMTGO(deck: ExportDeck): string {
@@ -170,25 +231,26 @@ export function exportMTGO(deck: ExportDeck): string {
 
 export function exportArena(deck: ExportDeck): string {
   const lines: string[] = [];
-  // Prepend Arena's "About" block when the deck has a meaningful name.
-  const name = deck.name?.trim();
-  if (name && name !== "New Deck") {
+  // Always include Arena's official "About" / "Name" block, falling back to
+  // generateDeckName when the deck still carries the placeholder title.
+  const trimmed = deck.name?.trim();
+  const resolvedName = trimmed && trimmed !== "New Deck" ? trimmed : generateDeckName(deck);
+  if (resolvedName) {
     lines.push("About");
-    lines.push(`Name ${name}`);
+    lines.push(`Name ${resolvedName}`);
     lines.push("");
   }
   lines.push("Deck");
-  // Name-only lines: the stored printing is often a paper-only product
-  // (Commander decks, promos, The List) that Arena rejects. Arena resolves
-  // a bare name to a printing the player can use.
+  // Emit verified Arena "(SET) collectorNumber" printings when available in the
+  // card record, falling back to bare names when the stored row is paper-only.
   for (const { quantity, card } of deck.mainboard) {
-    lines.push(`${quantity} ${displayName(card)}`);
+    lines.push(formatArenaLine(quantity, card));
   }
   if (deck.sideboard.length) {
     lines.push("");
     lines.push("Sideboard");
     for (const { quantity, card } of deck.sideboard) {
-      lines.push(`${quantity} ${displayName(card)}`);
+      lines.push(formatArenaLine(quantity, card));
     }
   }
   return lines.join("\n");

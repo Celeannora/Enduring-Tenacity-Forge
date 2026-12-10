@@ -212,6 +212,7 @@ final class ForgeEngine {
         int timeout = (int) Json.optInteger(req, "perGameTimeoutSec", 10, 3600, 120);
         int reviewGames = (int) Json.optInteger(req, "reviewGames", 0, MAX_REVIEW_GAMES, DEFAULT_REVIEW_GAMES);
         boolean earlyStop = Json.optBool(req, "earlyStop", false);
+        boolean allowUnsupported = Json.optBool(req, "allowUnsupported", false);
         if (!hasProfile(profile) || !hasProfile(oppProfile)) {
             throw new Json.BadRequest("unknown AI profile; available: " + String.join(", ", aiProfiles));
         }
@@ -220,6 +221,9 @@ final class ForgeEngine {
         Set<String> poor = new LinkedHashSet<>();
         BuiltDeck mine = buildDeck(Json.obj(req, "deck"), "Deck", unsupported, poor);
         BuiltDeck theirs = buildDeck(Json.obj(req, "opponent"), "Opponent", unsupported, poor);
+        if (!unsupported.isEmpty() && !allowUnsupported) {
+            throw new Json.BadRequest("unsupported cards in matchup (" + unsupported.size() + "): " + String.join(", ", unsupported));
+        }
 
         MyRandom.setRandom(new Random(seed));
         GameRules rules = new GameRules(GameType.Constructed);

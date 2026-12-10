@@ -7,8 +7,15 @@
  * only if it wins on fresh games.
  */
 import type { CardRecord } from "../types";
+import {
+  axisLinks,
+  axisPhrase,
+  buildSynergyProfile,
+  type CardSynergyProfile,
+  type MechanicAxis,
+} from "../generator/synergyModel";
 
-export type SynergyTag = "lifegain" | "lifeloss";
+export type SynergyTag = "lifegain" | "lifeloss" | Exclude<MechanicAxis, "lifegain">;
 
 const GAIN_PAYOFF = /whenever you gain life|when you gain life|each time you gain life/i;
 const LOSS_PAYOFF = /whenever an opponent loses life|whenever a player loses life|whenever (?:one or more )?opponents? lose/i;
@@ -17,11 +24,26 @@ const LOSS_SOURCE = /each opponent loses \d+ life|each opponent loses life|targe
 
 const text = (c: CardRecord) => (c.oracleText ?? "").replace(/\([^)]*\)/g, " ");
 
+function safeProfile(card: CardRecord): CardSynergyProfile {
+  return buildSynergyProfile({
+    ...card,
+    oracleText: text(card),
+    typeLine: card.typeLine ?? "",
+    cmc: card.cmc ?? 0,
+    keywordsJson: card.keywordsJson ?? "[]",
+  });
+}
+
 /** What a card needs from the rest of the deck. */
 export function needsOf(card: CardRecord): Set<SynergyTag> {
   const t = text(card), out = new Set<SynergyTag>();
   if (GAIN_PAYOFF.test(t)) out.add("lifegain");
   if (LOSS_PAYOFF.test(t)) out.add("lifeloss");
+  const profile = safeProfile(card);
+  for (const axis of profile.payoffTags) {
+    if (axis === "lifegain") continue;
+    out.add(axis);
+  }
   return out;
 }
 
@@ -30,25 +52,55 @@ export function givesOf(card: CardRecord): Set<SynergyTag> {
   const t = text(card), out = new Set<SynergyTag>();
   if (GAIN_SOURCE.test(t)) out.add("lifegain");
   if (LOSS_SOURCE.test(t)) out.add("lifeloss");
+  const profile = safeProfile(card);
+  for (const axis of profile.sourceTags) {
+    if (axis === "lifegain") continue;
+    out.add(axis);
+  }
   return out;
 }
 
 export interface SynergyMatch { tags: SynergyTag[]; reason: string }
+
+function describeTagReason(tag: SynergyTag, seedName: string, reverse = false): string {
+  if (tag === "lifegain") return `gains life for ${seedName}`;
+  if (tag === "lifeloss") return `makes opponents lose life for ${seedName}`;
+  if (tag === "donate") {
+    return reverse ? `gives ${seedName} a punishing permanent to donate` : `donates permanents for ${seedName}`;
+  }
+  return `supplies ${axisPhrase(tag)} for ${seedName}`;
+}
 
 /**
  * Does `card` supply something the engine cards (the seeds) need?
  * Returns null when it does not.
  */
 export function feedsEngine(card: CardRecord, seeds: readonly CardRecord[]): SynergyMatch | null {
-  const needs = new Map<SynergyTag, string>();
-  for (const s of seeds) for (const n of needsOf(s)) if (!needs.has(n)) needs.set(n, s.name);
+  const cardProfile = safeProfile(card);
+  const seedProfiles = seeds.map((s) => ({ seed: s, profile: safeProfile(s), needs: needsOf(s), gives: givesOf(s) }));
   const hits: SynergyTag[] = [];
   const bits: string[] = [];
+
   for (const g of givesOf(card)) {
-    const by = needs.get(g);
-    if (!by) continue;
+    const match = seedProfiles.find(({ needs, profile }) => {
+      if (!needs.has(g)) return false;
+      if (g === "typal") return axisLinks("typal", cardProfile, profile);
+      return true;
+    });
+    if (!match) continue;
     hits.push(g);
-    bits.push(g === "lifegain" ? `gains life for ${by}` : `makes opponents lose life for ${by}`);
+    bits.push(describeTagReason(g, match.seed.name, false));
   }
+
+  // Bidirectional donate check: a donate seed (e.g. Iroh, Tea Master) needs
+  // self-punishing permanents (Demonic Pact, Greed's Gambit) to hand away.
+  if (!hits.includes("donate") && needsOf(card).has("donate")) {
+    const donorSeed = seedProfiles.find(({ gives }) => gives.has("donate"));
+    if (donorSeed) {
+      hits.push("donate");
+      bits.push(describeTagReason("donate", donorSeed.seed.name, true));
+    }
+  }
+
   return hits.length ? { tags: hits, reason: bits.join(" and ") } : null;
 }

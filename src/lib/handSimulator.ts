@@ -74,20 +74,153 @@ export function isKeepable(
   return lands >= minLands && lands <= maxLands;
 }
 
+export interface HandSimOptions {
+  /** Emulate MTG Arena Best-of-One hand smoothing (draws candidate hands and favors land ratio closest to deck). */
+  bo1Smooth?: boolean;
+}
+
+const WUBRG_SET = new Set<string>(["W", "U", "B", "R", "G"]);
+
+interface ParsedFaceCost {
+  generic: number;
+  /** Each pip requirement is the set of colors that can satisfy it (1 color for hard pips, 2 for hybrid). */
+  pips: ColourKey[][];
+  mv: number;
+}
+
+function parseSingleCost(cost: string | null, fallbackCmc: number): ParsedFaceCost {
+  if (!cost) return { generic: Math.max(0, fallbackCmc), pips: [], mv: Math.max(0, fallbackCmc) };
+  const symbols = cost.match(/\{[^}]+\}/g) ?? [];
+  if (symbols.length === 0) return { generic: Math.max(0, fallbackCmc), pips: [], mv: Math.max(0, fallbackCmc) };
+  let generic = 0;
+  const pips: ColourKey[][] = [];
+  for (const sym of symbols) {
+    const inner = sym.slice(1, -1).toUpperCase();
+    if (/^\d+$/.test(inner)) {
+      generic += Number(inner);
+    } else if (inner === "X" || inner === "Y" || inner === "Z") {
+      // X defaults to 0 for minimum castability check
+    } else if (WUBRG_SET.has(inner)) {
+      pips.push([inner as ColourKey]);
+    } else if (inner.includes("/")) {
+      const parts = inner.split("/");
+      if (parts.includes("P")) {
+        // Phyrexian mana can be paid with 2 life if color is missing, so 0 mana floor
+        continue;
+      }
+      const colors = parts.filter((p): p is ColourKey => WUBRG_SET.has(p));
+      if (colors.length > 0) {
+        if (parts.some((p) => /^\d+$/.test(p))) {
+          // Twobrid like {2/W}: treat as color pip if available, else 2 generic — approximate via color pip when checking pip-first
+          pips.push(colors);
+        } else {
+          pips.push(colors);
+        }
+      } else {
+        generic += 1;
+      }
+    } else if (inner === "C") {
+      generic += 1;
+    }
+  }
+  return { generic, pips, mv: generic + pips.length };
+}
+
+function parseCardCosts(card: SimCard): ParsedFaceCost[] {
+  if (card.manaCost && card.manaCost.includes("//")) {
+    const halves = card.manaCost.split("//").map((s) => s.trim()).filter(Boolean);
+    if (halves.length > 0) {
+      return halves.map((h) => parseSingleCost(h, card.cmc)).sort((a, b) => a.mv - b.mv);
+    }
+  }
+  return [parseSingleCost(card.manaCost, card.cmc)];
+}
+
+/**
+ * Backtracking check: can `sources` (each either `undefined` = any-color wildcard
+ * for legacy fixtures, or `ColourKey[]` where `[]` = colorless-only) pay `cost`?
+ */
+export function canPayCostWithLands(cost: ParsedFaceCost, lands: SimCard[], maxMana = lands.length): boolean {
+  const usableCount = Math.min(lands.length, maxMana);
+  if (usableCount < cost.mv) return false;
+  if (cost.pips.length === 0) return true;
+
+  // Order most-constrained pips first and least-flexible lands first
+  const pips = [...cost.pips].sort((a, b) => a.length - b.length);
+  const sources: Array<Set<ColourKey> | null> = lands.slice(0, usableCount).map((l) =>
+    l.producesColors === undefined ? null : new Set(l.producesColors)
+  );
+  // If we have more lands than maxMana, allow choosing ANY `usableCount` subset of `lands`
+  const allSources: Array<Set<ColourKey> | null> = lands.map((l) =>
+    l.producesColors === undefined ? null : new Set(l.producesColors)
+  );
+  if (allSources.length < cost.mv) return false;
+
+  const used = new Array<boolean>(allSources.length).fill(false);
+  function assignPip(idx: number): boolean {
+    if (idx >= pips.length) return true;
+    const allowed = pips[idx];
+    for (let s = 0; s < allSources.length; s++) {
+      if (used[s]) continue;
+      const src = allSources[s];
+      const matches = src === null || allowed.some((c) => src.has(c));
+      if (!matches) continue;
+      used[s] = true;
+      if (assignPip(idx + 1)) return true;
+      used[s] = false;
+    }
+    return false;
+  }
+  void sources;
+  return assignPip(0);
+}
+
+/** Draw an opening hand, optionally applying MTG Arena's Best-of-One hand smoother. */
+function drawOpeningHand(
+  deck: SimCard[],
+  handSize: number,
+  rand: () => number,
+  bo1Smooth = false
+): { hand: SimCard[]; rest: SimCard[] } {
+  if (!bo1Smooth || deck.length === 0) {
+    const shuffled = shuffle(deck, rand);
+    return { hand: shuffled.slice(0, handSize), rest: shuffled.slice(handSize) };
+  }
+  const totalLands = deck.filter((c) => c.isLand).length;
+  const targetLands = (handSize * totalLands) / deck.length;
+  let bestDiff = Infinity;
+  let bestHand: SimCard[] = [];
+  let bestRest: SimCard[] = [];
+  // Arena Bo1 draws candidate hands and leans toward the deck's expected land ratio
+  for (let k = 0; k < 2; k++) {
+    const shuffled = shuffle(deck, rand);
+    const hand = shuffled.slice(0, handSize);
+    const lc = hand.filter((c) => c.isLand).length;
+    const diff = Math.abs(lc - targetLands) + rand() * 0.25;
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestHand = hand;
+      bestRest = shuffled.slice(handSize);
+    }
+  }
+  return { hand: bestHand, rest: bestRest };
+}
+
 /**
  * Checks which non-land cards in the hand are castable by their natural turn
- * given the lands drawn, assuming all lands tap for the right color.
+ * given the lands drawn, enforcing both total mana AND colored mana pips.
  */
 function onCurveMap(
   hand: SimCard[],
-  landsInHand: number
+  landsInHand: SimCard[]
 ): Record<number, string[]> {
   const result: Record<number, string[]> = {};
   for (const card of hand) {
     if (card.isLand) continue;
-    const idealTurn = Math.max(1, card.cmc);
-    // Can cast if we have >= cmc lands in hand (simplification: ignore color)
-    if (landsInHand >= card.cmc) {
+    const costs = parseCardCosts(card);
+    const playableFace = costs.find((cost) => canPayCostWithLands(cost, landsInHand, landsInHand.length));
+    if (playableFace) {
+      const idealTurn = Math.max(1, playableFace.mv);
       if (!result[idealTurn]) result[idealTurn] = [];
       result[idealTurn].push(card.name);
     }
@@ -111,9 +244,11 @@ export function simulateHands(
   handSize = 7,
   seed?: number,
   minLands = 2,
-  maxLands = 5
+  maxLands = 5,
+  options?: HandSimOptions
 ): SimulationSummary {
   const rand = mulberry32(seed ?? Date.now());
+  const bo1Smooth = options?.bo1Smooth === true;
 
   let totalLands = 0;
   let totalKeep = 0;
@@ -124,9 +259,9 @@ export function simulateHands(
   const storeDetail = trials <= 1000;
 
   for (let t = 0; t < trials; t++) {
-    const shuffled = shuffle(deck, rand);
-    const hand = shuffled.slice(0, handSize);
-    const landCount = hand.filter(c => c.isLand).length;
+    const { hand } = drawOpeningHand(deck, handSize, rand, bo1Smooth);
+    const lands = hand.filter(c => c.isLand);
+    const landCount = lands.length;
 
     totalLands += landCount;
     if (landCount <= 1) totalScrew++;
@@ -135,7 +270,7 @@ export function simulateHands(
     const keepable = isKeepable(hand, minLands, maxLands);
     if (keepable) totalKeep++;
 
-    const onCurve = onCurveMap(hand, landCount);
+    const onCurve = onCurveMap(hand, lands);
     for (const [turnStr, cards] of Object.entries(onCurve)) {
       const turn = Number(turnStr);
       if (cards.length > 0) {
@@ -148,9 +283,9 @@ export function simulateHands(
     }
   }
 
-  // Collect all CMC values present among non-land cards
+  // Collect all effective minimum-face CMC values present among non-land cards
   const nonLands = deck.filter(c => !c.isLand);
-  const cmcValues = [...new Set(nonLands.map(c => Math.max(1, c.cmc)))];
+  const cmcValues = [...new Set(nonLands.map(c => Math.max(1, parseCardCosts(c)[0]?.mv ?? c.cmc)))];
   const onCurveRates: Record<number, number> = {};
   for (const cmc of cmcValues) {
     onCurveRates[cmc] = parseFloat(((onCurveHits[cmc] ?? 0) / trials).toFixed(4));
@@ -191,39 +326,41 @@ export function goldfishCard(
   maxTurns = 10,
   trials = 10_000,
   onDraw = true,
-  seed?: number
+  seed?: number,
+  options?: HandSimOptions
 ): GoldfishResult {
   const rand = mulberry32(seed ?? Date.now());
+  const bo1Smooth = options?.bo1Smooth === true;
+  const targetTemplate = deck.find(c => c.name === targetName);
+  const targetCosts = targetTemplate ? parseCardCosts(targetTemplate) : [];
   const turnHits: Record<number, number> = {};
   let neverCount = 0;
   let totalFirstTurn = 0;
   let foundCount = 0;
 
   for (let t = 0; t < trials; t++) {
-    const shuffled = shuffle(deck, rand);
-    // Draw opening hand + draw steps
-    let cardsSeen = 7;
-    let landsInHand = shuffled.slice(0, 7).filter(c => c.isLand).length;
-    const handSet = new Set(shuffled.slice(0, 7).map(c => c.name));
+    const { hand, rest } = drawOpeningHand(deck, 7, rand, bo1Smooth);
+    let drawIdx = 0;
+    const landsDrawn = hand.filter(c => c.isLand);
+    const handSet = new Set(hand.map(c => c.name));
     let firstCastable: number | null = null;
 
     for (let turn = 1; turn <= maxTurns; turn++) {
       // Draw for turn (skip turn 1 on the play)
       if (turn > 1 || onDraw) {
-        const drawn = shuffled[cardsSeen];
+        const drawn = rest[drawIdx];
         if (drawn) {
-          cardsSeen++;
-          if (drawn.isLand) landsInHand++;
+          drawIdx++;
+          if (drawn.isLand) landsDrawn.push(drawn);
           handSet.add(drawn.name);
         }
       }
 
-      // Land drop assumed every turn up to available lands
-      const manaAvailable = Math.min(landsInHand, turn);
+      // Land drop assumed every turn up to available lands, enforcing colored pips
+      const manaAvailable = Math.min(landsDrawn.length, turn);
 
-      if (handSet.has(targetName)) {
-        const card = deck.find(c => c.name === targetName)!;
-        if (manaAvailable >= card.cmc) {
+      if (targetTemplate && handSet.has(targetName)) {
+        if (targetCosts.some(cost => canPayCostWithLands(cost, landsDrawn, manaAvailable))) {
           firstCastable = turn;
           break;
         }

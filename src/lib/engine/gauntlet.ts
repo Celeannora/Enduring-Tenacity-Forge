@@ -174,6 +174,8 @@ export interface RunGauntletOptions {
   /** Matchups to run at once; the engine's limits.maxConcurrentJobs caps it. Default 1. */
   concurrency?: number;
   earlyStop?: boolean;
+  /** Allow running with stripped unsupported cards instead of failing fast on preflight check. */
+  allowUnsupported?: boolean;
   perGameTimeoutSec?: number;
   signal?: AbortSignal;
   onProgress?: (p: GauntletProgress) => void;
@@ -191,6 +193,14 @@ export async function runGauntlet(
   opponents: readonly { archetype: GauntletArchetype; deck: EngineDeck }[],
   opts: RunGauntletOptions,
 ): Promise<MatchupOutcome[]> {
+  if (!opts.allowUnsupported) {
+    const check = await engine.checkDeck(deck);
+    const unsupported = check.filter((c) => !c.supported);
+    if (unsupported.length > 0) {
+      const detail = unsupported.map((c) => c.reason ?? c.oracleId).join("; ");
+      throw new Error(`Deck contains ${unsupported.length} unsupported engine card(s): ${detail}`);
+    }
+  }
   const out: (MatchupOutcome | undefined)[] = new Array(opponents.length);
   const width = Math.max(1, Math.min(opponents.length, Math.floor(opts.concurrency ?? 1)));
   const live = new Map<number, { done: number; total: number }>();
@@ -219,6 +229,7 @@ export async function runGauntlet(
         seed: (opts.seed + i * 7919) >>> 0,
         aiProfile: opts.aiProfile,
         ...(opts.earlyStop !== undefined ? { earlyStop: opts.earlyStop } : {}),
+        ...(opts.allowUnsupported !== undefined ? { allowUnsupported: opts.allowUnsupported } : {}),
         ...(opts.perGameTimeoutSec !== undefined ? { perGameTimeoutSec: opts.perGameTimeoutSec } : {}),
       };
       live.set(i, { done: 0, total: opts.games });

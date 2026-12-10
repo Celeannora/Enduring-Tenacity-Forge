@@ -382,36 +382,35 @@ function generateOne(
       // count too. Within each tier, lowest-scoring cards still go first.
       const flexible = scoredAll.filter((s) => !s.entry.quantityLocked);
       const quantityLockedTier = scoredAll.filter((s) => s.entry.quantityLocked);
-      const shedOrder = [...flexible, ...quantityLockedTier];
 
       // Clone so we can mutate quantities without touching the original array.
       const working = seedEntries.map((e) => ({ ...e }));
       const byOracle = new Map(working.map((e) => [e.card.oracleId, e]));
       let remaining = totalSeedQty - maxNonlandSeeds;
 
-      // Shed copies from lowest-scoring cards first (floor: 1 copy each),
-      // exhausting the flexible tier before ever touching a locked quantity.
-      for (const { entry } of shedOrder) {
-        if (remaining <= 0) break;
-        const live = byOracle.get(entry.card.oracleId);
-        if (!live || live.quantity <= 1) continue;
-        const shed = Math.min(live.quantity - 1, remaining);
-        live.quantity -= shed;
-        remaining -= shed;
-      }
-
-      // Safety valve: if we still need to shed (all entries are at 1 copy,
-      // meaning unique-card count alone exceeds the budget), remove entire
-      // lowest-scoring entries until we fit -- again preferring flexible
-      // (non-quantity-locked) cards before quantity-locked ones.
-      if (remaining > 0) {
-        for (const { entry } of shedOrder) {
+      // Hard build-around protection: exhaust BOTH passes (trim to 1, then
+      // remove entirely) across flexible seeds BEFORE ever touching a
+      // quantity-locked entry. A quantity-locked card only loses copies if
+      // locked entries alone exceed maxNonlandSeeds.
+      for (const tier of [flexible, quantityLockedTier]) {
+        for (const { entry } of tier) {
           if (remaining <= 0) break;
           const live = byOracle.get(entry.card.oracleId);
-          if (!live || live.quantity <= 0) continue;
-          remaining -= live.quantity;
-          live.quantity = 0;
+          if (!live || live.quantity <= 1) continue;
+          const shed = Math.min(live.quantity - 1, remaining);
+          live.quantity -= shed;
+          remaining -= shed;
         }
+        if (remaining > 0) {
+          for (const { entry } of tier) {
+            if (remaining <= 0) break;
+            const live = byOracle.get(entry.card.oracleId);
+            if (!live || live.quantity <= 0) continue;
+            remaining -= live.quantity;
+            live.quantity = 0;
+          }
+        }
+        if (remaining <= 0) break;
       }
 
       seedEntries = working.filter((e) => e.quantity > 0);

@@ -200,14 +200,36 @@ function ladderBo1Score(card: CardRecord, roles: CardRole[], options: GenerateOp
   const text = (card.oracleText ?? "").toLowerCase();
   if (roles.some((r) => ["Removal", "Counterspell", "Discard", "Bounce", "BoardWipe"].includes(r))) score += card.cmc <= 3 ? 2.5 : 1;
   if (roles.includes("Lifegain") && (options.archetype === "Control" || options.archetype === "Midrange")) score += 1;
-  if (roles.includes("GraveyardHate") && !text.includes("draw a card")) score -= 1.5;
+  if (roles.includes("GraveyardHate")) {
+    if (roles.some((r) => r === "Removal" || r === "Discard" || r === "CardDraw") || text.includes("draw a card")) {
+      score += 1.5;
+    } else {
+      score -= 1.5;
+    }
+  }
+  if (card.cmc <= 2 && /creatures your opponents control enter tapped/i.test(text)) score += 1.5;
   if (card.cmc >= 5 && options.archetype !== "Ramp" && options.archetype !== "Control") score -= 2;
   return score;
 }
 
-function deadCardPenalty(card: CardRecord, roles: CardRole[], options: GenerateOptions): number {
+export function redundantCopyPenalty(card: CardRecord, deckSoFar: DeckEntry[]): number {
   if (card.typeLine.includes("Land")) return 0;
-  let penalty = 0;
+  const text = (card.oracleText ?? "").toLowerCase();
+  const isParadigm = /\bparadigm\b/i.test(card.typeLine) || /\bparadigm\b/i.test(text);
+  const isStaticTapTax =
+    card.typeLine.includes("Enchantment") &&
+    /creatures your opponents control enter tapped/i.test(text);
+  if (!isParadigm && !isStaticTapTax) return 0;
+  const existing = deckSoFar
+    .filter((e) => e.card.oracleId === card.oracleId)
+    .reduce((sum, e) => sum + e.quantity, 0);
+  if (existing < 2) return 0;
+  return (existing - 1) * 4;
+}
+
+function deadCardPenalty(card: CardRecord, roles: CardRole[], options: GenerateOptions, deckSoFar: DeckEntry[] = []): number {
+  if (card.typeLine.includes("Land")) return 0;
+  let penalty = redundantCopyPenalty(card, deckSoFar);
   if (card.cmc >= 6 && options.archetype !== "Ramp" && options.archetype !== "Control") penalty += 3;
   if (roles.includes("BoardWipe") && (options.archetype === "Aggro" || options.archetype === "Tempo")) penalty += 5;
   if (options.playEnvironment === "bo1" && roles.includes("GraveyardHate") && roles.length === 1) penalty += 2;
@@ -328,7 +350,7 @@ export function cardScoreDetail(
   const efficiency = efficiencyScore(card, roles, options.archetype);
   const flexibility = flexibilityScore(card, roles);
   const ladder = ladderBo1Score(card, roles, options);
-  const deadCardPen = deadCardPenalty(card, roles, options);
+  const deadCardPen = deadCardPenalty(card, roles, options, deckSoFar);
   const comboContribution = comboCandidateBonus(card, deckSoFar, options);
   // Load config for current format/environment
   const cardCfg = getCardConfig(options.format, options.playEnvironment);

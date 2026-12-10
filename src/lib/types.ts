@@ -44,6 +44,9 @@ export interface ScryfallCard {
     future?: string;
     [key: string]: string | undefined;
   };
+  games?: string[];
+  arena_id?: number | null;
+  released_at?: string;
 
   set: string;
   set_name: string;
@@ -97,6 +100,12 @@ export interface CardRecord {
   bannedInStandard: number;
   /** Full Scryfall legalities object for format-aware filtering. Older DB rows may omit this. */
   legalitiesJson?: string;
+  /** Platforms this printing exists on (e.g. ["paper", "arena", "mtgo"]). Older DB rows may omit this. */
+  gamesJson?: string;
+  /** Numeric MTG Arena ID from Scryfall when verified on Arena (`null` when absent on Arena). */
+  arenaId?: number | null;
+  /** ISO release date (`YYYY-MM-DD`) used to avoid exporting unreleased future printings to Arena. */
+  releasedAt?: string | null;
 
   setCode: string;
   setName: string;
