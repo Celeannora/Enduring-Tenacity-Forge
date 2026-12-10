@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import gauntletJson from "../../../data/meta/standard-gauntlet.json";
+import bo1GauntletJson from "../../../data/meta/standard-bo1-gauntlet.json";
 import { finalizeRun } from "../evidence";
 import {
   defaultOpponents, nameOnlyCardRef, resolveGauntletDecks, runGauntlet, summarizeGauntlet,
   type GauntletArchetype, type GauntletSnapshot, type MatchupOutcome,
 } from "../gauntlet";
+import { allKnownMetaArchetypeNames, getGauntletSnapshot, resolveGauntletMode } from "../gauntletField";
 import type { SimulationEngine, SimulationRun } from "../types";
 import { card, faces } from "./fixtures";
 
@@ -32,6 +34,31 @@ describe("committed gauntlet", () => {
       expect(a.metaShare).toBeGreaterThan(0);
     }
     expect(new Set(g.archetypes.map((a) => a.id)).size).toBe(g.archetypes.length);
+  });
+
+  it("ships a valid 60-card Best-of-One gauntlet snapshot and auto-routes by sideboard count", () => {
+    const bo1 = bo1GauntletJson as GauntletSnapshot;
+    expect(bo1.schemaVersion).toBe(1);
+    expect(bo1.archetypes.length).toBeGreaterThanOrEqual(8);
+    for (const a of bo1.archetypes) {
+      expect(a.main.reduce((n, c) => n + c.qty, 0)).toBe(60);
+      expect(a.side).toHaveLength(0);
+      expect(a.metaShare).toBeGreaterThan(0);
+    }
+    expect(new Set(bo1.archetypes.map((a) => a.id)).size).toBe(bo1.archetypes.length);
+
+    expect(resolveGauntletMode("auto", false)).toBe("bo1");
+    expect(resolveGauntletMode("auto", true)).toBe("bo3");
+    expect(resolveGauntletMode("bo1", true)).toBe("bo1");
+    expect(resolveGauntletMode("bo3", false)).toBe("bo3");
+
+    expect(getGauntletSnapshot("bo1").archetypes[0].id).toBe(bo1.archetypes[0].id);
+    expect(getGauntletSnapshot("bo3").archetypes[0].id).toBe((gauntletJson as GauntletSnapshot).archetypes[0].id);
+
+    const names = allKnownMetaArchetypeNames();
+    expect(names).toContain(bo1.archetypes[0].name);
+    expect(names).toContain((gauntletJson as GauntletSnapshot).archetypes[0].name);
+    expect(new Set(names).size).toBe(names.length);
   });
 });
 

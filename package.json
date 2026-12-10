@@ -15,7 +15,8 @@
     "test:ui": "vitest --ui",
     "refresh-meta": "tsx scripts/refreshMetaSnapshot.ts",
     "refresh-gauntlet": "tsx scripts/refreshMetaSnapshot.ts --gauntlet-only",
-    "engine:forge-editions": "tsx scripts/buildForgeEditionMap.ts"
+    "engine:forge-editions": "tsx scripts/buildForgeEditionMap.ts",
+    "championship": "tsx scripts/championship.ts"
   },
   "dependencies": {
     "dexie": "^4.0.10",

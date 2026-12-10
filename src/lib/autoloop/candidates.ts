@@ -15,6 +15,12 @@ import { db } from "../db";
 import { isCardLegalInFormat } from "../formats";
 import type { SynergyCandidate } from "../analysis/synergyRecommender";
 import { feedsEngine, givesOf, needsOf } from "./synergy";
+import {
+  analyzeFieldHazards,
+  discoverCoupledPackages,
+  discoverMetaCounterSwaps,
+  type OpponentArchetypeSummary,
+} from "./packages";
 import type { TrialChange } from "../../store/testStore";
 import { candidateKey, type Candidate } from "./autoloop";
 
@@ -88,6 +94,12 @@ export async function buildCandidates(args: {
   settings: TunerSettings;
   /** Also try swaps that do not feed the engine, as a control group. Off by default. */
   includeUntagged?: boolean;
+  /** Opponent gauntlet summaries used to detect active metagame hazards (ward, O-ring punish, swarm, lifegain, graveyard). */
+  opponents?: readonly OpponentArchetypeSummary[];
+  /** Enable multi-card coupled packages and 2-copy meta-counter swaps (default true). */
+  enablePackages?: boolean;
+  /** Optional preloaded legal card pool for headless/CLI execution outside IndexedDB. */
+  cardPool?: readonly CardRecord[];
 }): Promise<Candidate[]> {
   const { report, main, format, pins, protect, exclude, tried, count } = args;
   const byId = new Map(main.map((e) => [e.card.oracleId, e]));
@@ -100,11 +112,12 @@ export async function buildCandidates(args: {
     .map((c, i) => ({ c, i, feeds: feedsEngine(c, seedCards) ? 1 : 0 }))
     .sort((a, b) => a.feeds - b.feeds || a.i - b.i).map((x) => x.c);
   if (cuts.length === 0) return [];
+  const maxCutCmc = Math.max(...cuts.map((c) => c.cmc ?? 0)) + 1;
   const reps = await findReplacements(cuts, main, { format, exclude, limit: 6 });
-  const pool = await synergyPool(seedCards, main, format, exclude, Math.max(...cuts.map((c) => c.cmc ?? 0)) + 1);
+  const pool = await synergyPool(seedCards, main, format, exclude, maxCutCmc);
   const synFor = (card: CardRecord) => feedsEngine(card, seedCards)?.reason;
   const hasEngine = seedCards.some((c) => needsOf(c).size > 0);
-  const rnd = args.includeUntagged && hasEngine ? await untaggedPool(seedCards, main, format, exclude, Math.max(...cuts.map((c) => c.cmc ?? 0)) + 1) : [];
+  const rnd = args.includeUntagged && hasEngine ? await untaggedPool(seedCards, main, format, exclude, maxCutCmc) : [];
   const rndPicks = new Map<string, Replacement[]>();
   const usedRnd = new Set<string>();
   for (const cut of cuts) {
@@ -129,6 +142,36 @@ export async function buildCandidates(args: {
     seen.add(k);
     out.push(c);
   };
+
+  // Propose coupled 2-card synergy packages and metagame-hazard counter swaps first so multi-card combos are reachable.
+  if (args.enablePackages !== false) {
+    const broadPool = args.cardPool ?? (await db.cards.where("cmc").belowOrEqual(Math.max(4, maxCutCmc)).toArray());
+    const hazards = analyzeFieldHazards(args.opponents ?? []);
+    const coupled = discoverCoupledPackages({
+      pool: broadPool,
+      main,
+      cuts,
+      format,
+      pins,
+      exclude,
+      hazards,
+    });
+    const counters = args.opponents && args.opponents.length > 0
+      ? discoverMetaCounterSwaps({
+          pool: broadPool,
+          main,
+          cuts,
+          format,
+          pins,
+          exclude,
+          hazards,
+          limit: 3,
+        })
+      : [];
+    for (const pkg of coupled.slice(0, 2)) push(pkg.changes, pkg.label, pkg.synergy);
+    for (const ctr of counters.slice(0, 2)) push(ctr.changes, ctr.label, ctr.synergy);
+  }
+
   const swap = (cut: CardRecord, r: Replacement) => {
     const synergy = synFor(r.card);
     // With an engine in the deck, untagged swaps are only tried when the control group is switched on.
