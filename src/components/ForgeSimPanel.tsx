@@ -40,8 +40,16 @@ import { DEFAULT_TUNER_SETTINGS, extractGames, reportFromRuns, type EvidenceRun 
 import { compareRates, failedAdds, useEvidence } from "../lib/feedback/evidenceLedger";
 import { DEFAULT_AUTOLOOP, runAutoLoop, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult, type Measurement } from "../lib/autoloop/autoloop";
 import { buildCandidates } from "../lib/autoloop/candidates";
+import { optimizeDeckChampionship, runMultiSeedChampionship } from "../lib/autoloop/championship";
 import type { OpponentArchetypeSummary } from "../lib/autoloop/packages";
+import { parseDecklistText } from "../lib/deckParser";
 import { AutoImprovePanel } from "./AutoImprovePanel";
+import {
+  ChampionshipPanel,
+  type ChampionshipOptimizeConfig,
+  type ChampionshipRunConfig,
+  type ResolvedVariantExport,
+} from "./ChampionshipPanel";
 import type { DeckEntry } from "../lib/legality";
 
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
@@ -657,6 +665,217 @@ export function ForgeSimPanel() {
     appLog.info("deck", "Restored the list from before auto-improve.");
   };
 
+  const [champBusy, setChampBusy] = useState(false);
+  const [champRestorable, setChampRestorable] = useState(false);
+  const champBefore = useRef<DeckEntry[] | null>(null);
+
+  const fallbackCardRecord = (name: string, setCode?: string, collectorNumber?: string): CardRecord => ({
+    id: `syn-${name}`,
+    oracleId: `name:${name.toLowerCase()}`,
+    name,
+    lang: "en",
+    layout: "normal",
+    cardFacesJson: null,
+    manaCost: "",
+    cmc: 0,
+    colorsJson: "[]",
+    colorIdentityJson: "[]",
+    typeLine: "Card",
+    oracleText: "",
+    keywordsJson: "[]",
+    power: null,
+    toughness: null,
+    loyalty: null,
+    producedManaJson: "[]",
+    legalityStandard: "legal",
+    legalityFuture: null,
+    bannedInStandard: 0,
+    legalitiesJson: '{"standard":"legal"}',
+    gamesJson: setCode && collectorNumber ? '["arena","paper"]' : undefined,
+    arenaId: setCode && collectorNumber ? 1 : null,
+    releasedAt: null,
+    setCode: (setCode ?? "").toUpperCase(),
+    setName: (setCode ?? "").toUpperCase(),
+    setType: null,
+    collectorNumber: collectorNumber ?? null,
+    rarity: "common",
+    imageNormal: null,
+    priceUsd: null,
+    priceUsdFoil: null,
+    priceEur: null,
+    edhrecRank: null,
+    gameChanger: 0,
+    flavorText: null,
+    artist: null,
+    searchText: name.toLowerCase(),
+    importedAt: "",
+  });
+
+  const runChampBenchmark = async (cfg: ChampionshipRunConfig, onLog: (line: string) => void) => {
+    if (!engine || running) throw new Error("Forge is busy or offline.");
+    const { selected: pickedIds } = useTestStore.getState();
+    const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
+    if (chosen.length === 0) throw new Error("Choose at least one opponent above.");
+
+    const ctrl = new AbortController();
+    setChampBusy(true); setRunning(true); setError(null); setAbort(ctrl);
+    try {
+      const oppDecks = await resolveGauntletDecks(chosen, lookupCards);
+      const opponents = chosen.map((a) => ({ archetype: a, deck: oppDecks.get(a.id)! }));
+
+      const curEntries = useDeckStore.getState().entries;
+      const activeMain = curEntries.filter((e) => e.board === "main");
+      const activeSide = curEntries.filter((e) => e.board === "side");
+      const activeName = deckName || "Active Deck";
+
+      const exports: Record<string, ResolvedVariantExport> = {
+        "active-deck": { id: "active-deck", name: activeName, main: activeMain, side: activeSide },
+      };
+      const entrants = [
+        {
+          id: "active-deck",
+          name: activeName,
+          deck: toEngineDeck({
+            name: activeName,
+            mainboard: activeMain.map((e) => ({ quantity: e.quantity, card: e.card })),
+            sideboard: activeSide.map((e) => ({ quantity: e.quantity, card: e.card })),
+          }),
+        },
+      ];
+
+      for (const v of cfg.variants) {
+        const parsed = parseDecklistText(v.rawText);
+        if (parsed.mainboard.length === 0) throw new Error(`Variant "${v.name}" has no mainboard cards.`);
+        const wantedNames = [...new Set([...parsed.mainboard, ...parsed.sideboard].map((r) => r.cardName))];
+        const found = await lookupCards(wantedNames);
+        const byName = new Map<string, CardRecord>();
+        for (const c of found) {
+          if (!byName.has(c.name)) byName.set(c.name, c);
+          const front = c.name.split(" // ")[0];
+          if (!byName.has(front)) byName.set(front, c);
+        }
+        const toBoard = (rows: typeof parsed.mainboard, board: "main" | "side"): DeckEntry[] =>
+          rows.map((r) => ({
+            quantity: r.quantity,
+            board,
+            card: byName.get(r.cardName) ?? byName.get(r.cardName.split(" // ")[0]) ?? fallbackCardRecord(r.cardName, r.setCode, r.collectorNumber),
+          }));
+        const vMain = toBoard(parsed.mainboard, "main");
+        const vSide = toBoard(parsed.sideboard, "side");
+        exports[v.id] = { id: v.id, name: v.name, main: vMain, side: vSide };
+        entrants.push({
+          id: v.id,
+          name: v.name,
+          deck: toEngineDeck({
+            name: v.name,
+            mainboard: vMain.map((e) => ({ quantity: e.quantity, card: e.card })),
+            sideboard: vSide.map((e) => ({ quantity: e.quantity, card: e.card })),
+          }),
+        });
+      }
+
+      onLog(`Starting ${cfg.seeds.length}-seed championship (${entrants.length} deck${entrants.length === 1 ? "" : "s"} vs ${opponents.length} opponents)...`);
+      const standings = await runMultiSeedChampionship(engine, entrants, opponents, {
+        seeds: cfg.seeds,
+        gamesPerOpponentPerSeed: cfg.gamesPerSeed,
+        aiProfile,
+        concurrency: runOptions().concurrency,
+        perGameTimeoutSec: runOptions().perGameTimeoutSec,
+        signal: ctrl.signal,
+        onSeedComplete: (ev) => {
+          onLog(`[${ev.entrantName}] seed ${ev.seedIndex + 1}/${ev.totalSeeds} (${ev.seed}): ${ev.wins}-${ev.losses}`);
+        },
+      });
+      appLog.success("test", `Championship finished: #1 ${standings[0]?.name ?? activeName}.`);
+      return { standings, exports };
+    } finally {
+      setChampBusy(false); setRunning(false); setProgress(null); setAbort(null);
+    }
+  };
+
+  const runChampOptimize = async (cfg: ChampionshipOptimizeConfig, onLog: (line: string) => void) => {
+    if (!engine || running) throw new Error("Forge is busy or offline.");
+    const { selected: pickedIds } = useTestStore.getState();
+    const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
+    if (chosen.length === 0) throw new Error("Choose at least one opponent above.");
+
+    const ctrl = new AbortController();
+    const st = useDeckStore.getState();
+    champBefore.current = st.entries.map((e) => ({ ...e }));
+    setChampRestorable(false);
+    setChampBusy(true); setRunning(true); setError(null); setAbort(ctrl);
+    try {
+      const oppDecks = await resolveGauntletDecks(chosen, lookupCards);
+      const allOppNames = [...new Set(chosen.flatMap((a) => a.main.map((c) => c.name)))];
+      const oppRecords = await lookupCards(allOppNames);
+      const oppByName = new Map<string, CardRecord>();
+      for (const r of oppRecords) {
+        if (!oppByName.has(r.name)) oppByName.set(r.name, r);
+        const front = r.name.split(" // ")[0];
+        if (!oppByName.has(front)) oppByName.set(front, r);
+      }
+      const opponents = chosen.map((a) => ({
+        archetype: a,
+        deck: oppDecks.get(a.id)!,
+        cards: a.main.map((c) => oppByName.get(c.name)).filter((x): x is CardRecord => Boolean(x)),
+      }));
+
+      const activeMain = st.entries.filter((e) => e.board === "main");
+      const activeSide = st.entries.filter((e) => e.board === "side");
+      const activeName = deckName || "Active Deck";
+      const ev = useEvidence.getState().decks[activeDeckId];
+
+      const result = await optimizeDeckChampionship({
+        engine,
+        deckName: activeName,
+        main: activeMain,
+        side: activeSide,
+        format: st.format,
+        pins: st.pins,
+        protect: new Set(ev?.seeds ?? []),
+        opponents,
+        maxRounds: cfg.maxRounds,
+        candidatesPerRound: cfg.candidatesPerRound,
+        confirmSeeds: cfg.seeds,
+        gamesPerOpponentPerSeed: cfg.gamesPerSeed,
+        concurrency: runOptions().concurrency,
+        signal: ctrl.signal,
+        onProgress: onLog,
+        onPromotion: (_promo, nextMain) => {
+          useDeckStore.getState().importEntries([...nextMain, ...activeSide], true);
+          setChampRestorable(true);
+        },
+      });
+
+      const championExport: ResolvedVariantExport = {
+        id: result.championStanding.id,
+        name: activeName,
+        main: result.championMain,
+        side: activeSide,
+      };
+      appLog.success("test", `Championship optimize finished: ${result.promotions.length} promotion${result.promotions.length === 1 ? "" : "s"}.`);
+      return { result, championExport };
+    } finally {
+      setChampBusy(false); setRunning(false); setProgress(null); setAbort(null);
+    }
+  };
+
+  const applyChampVariant = (variant: ResolvedVariantExport) => {
+    champBefore.current = useDeckStore.getState().entries.map((e) => ({ ...e }));
+    useDeckStore.getState().importEntries([...variant.main, ...variant.side], true);
+    if (variant.name) useDeckStore.getState().setDeckName(variant.name);
+    setChampRestorable(true);
+    appLog.info("deck", `Loaded "${variant.name}" from Championship standings.`);
+  };
+
+  const restoreChamp = () => {
+    const before = champBefore.current;
+    if (!before) return;
+    try { useDeckStore.getState().importEntries(before, true); } catch (e) { appLog.error("deck", "Could not restore pre-championship deck.", e); return; }
+    setChampRestorable(false);
+    appLog.info("deck", "Restored the decklist from before the Championship run.");
+  };
+
   // Matchups that stopped early played fewer games than planned.
   const skippedGames = results.reduce((n, o) => n + (o.run.stoppedEarly && o.run.gamesRequested ? o.run.gamesRequested - o.run.games : 0), 0);
   const totalGames = Math.max(0, selected.length * games - skippedGames);
@@ -892,7 +1111,7 @@ export function ForgeSimPanel() {
               </p>
             </div>
 
-            {running && !autoBusy && (
+            {running && !autoBusy && !champBusy && (
               <div className="space-y-1.5" aria-live="polite">
                 <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={totalGames} aria-valuenow={doneGames} aria-label="Games completed">
                   <div className="h-full bg-flame transition-all" style={{ width: `${totalGames ? (doneGames / totalGames) * 100 : 0}%` }} />
@@ -921,6 +1140,23 @@ export function ForgeSimPanel() {
               onStop={() => abortCtrl?.abort()}
               onRestore={restoreAuto}
               canRestore={autoRestorable}
+            />
+          )}
+
+          {ready && (
+            <ChampionshipPanel
+              blockedReason={selected.length === 0 ? "Choose at least one opponent above." : mainCount < 40 ? "Add at least 40 cards to the main deck first." : null}
+              busy={champBusy}
+              otherRunning={running && !champBusy}
+              opponents={selected.length}
+              fieldLabel={resolvedMode === "bo1" ? "MTG Arena Bo1" : "Tournament Bo3"}
+              minutesFor={(n) => minutesFor(n, selected.length)}
+              onRunBenchmark={runChampBenchmark}
+              onRunOptimize={runChampOptimize}
+              onStop={() => abortCtrl?.abort()}
+              onApplyVariant={applyChampVariant}
+              onRestore={restoreChamp}
+              canRestore={champRestorable}
             />
           )}
 

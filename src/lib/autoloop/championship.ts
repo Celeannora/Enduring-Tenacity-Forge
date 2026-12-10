@@ -240,6 +240,7 @@ export interface ChampionshipOptimizeInput {
   concurrency?: number;
   signal?: AbortSignal;
   onProgress?: (msg: string) => void;
+  onPromotion?: (promotion: ChampionshipPromotion, nextMain: DeckEntry[]) => void;
 }
 
 export interface ChampionshipPromotion {
@@ -298,12 +299,16 @@ export async function optimizeDeckChampionship(
   const promotions: ChampionshipPromotion[] = [];
   let testedCandidates = 0;
 
+  const seedHook = (ev: { entrantName: string; seedIndex: number; totalSeeds: number; wins: number; losses: number }) => {
+    input.onProgress?.(`${ev.entrantName} · seed ${ev.seedIndex + 1}/${ev.totalSeeds}: ${ev.wins}-${ev.losses}`);
+  };
+
   input.onProgress?.(`Benchmarking baseline "${input.deckName}" across ${confirmSeeds.length} seeds...`);
   const [initialStanding] = await runMultiSeedChampionship(
     input.engine,
     [{ id: "baseline", name: input.deckName, deck: toDeck(input.deckName, currentMain) }],
     input.opponents,
-    { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal },
+    { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal, onSeedComplete: seedHook },
   );
   let championStanding = initialStanding;
 
@@ -389,7 +394,7 @@ export async function optimizeDeckChampionship(
         input.engine,
         [{ id: key, name: cand.label, deck: toDeck(cand.label, nextEntries) }],
         input.opponents,
-        { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal },
+        { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal, onSeedComplete: seedHook },
       );
       const wr = screened.weightedWinRate ?? 0;
       if (wr >= screenBaseWr + minScreenLift && (!bestCandidate || wr > bestCandidate.screenWr)) {
@@ -405,22 +410,27 @@ export async function optimizeDeckChampionship(
       input.engine,
       [{ id: confirmKey, name: bestCandidate.cand.label, deck: toDeck(bestCandidate.cand.label, bestCandidate.entries) }],
       input.opponents,
-      { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal },
+      { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal, onSeedComplete: seedHook },
     );
 
     const prevWr = championStanding.weightedWinRate ?? 0;
     const nextWr = confirmed.weightedWinRate ?? 0;
     if (nextWr >= prevWr + minConfirmLift) {
-      promotions.push({
+      const promotion: ChampionshipPromotion = {
         round,
         label: bestCandidate.cand.label,
         changes: bestCandidate.cand.changes,
         previousWeightedWinRate: prevWr,
         newWeightedWinRate: nextWr,
         standing: confirmed,
-      });
+      };
+      promotions.push(promotion);
       currentMain = bestCandidate.entries;
       championStanding = confirmed;
+      input.onProgress?.(
+        `Round ${round}: promoted [${promotion.label}] (${(prevWr * 100).toFixed(1)}% -> ${(nextWr * 100).toFixed(1)}% weighted)`,
+      );
+      input.onPromotion?.(promotion, currentMain);
     } else {
       break;
     }
