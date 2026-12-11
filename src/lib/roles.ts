@@ -72,12 +72,26 @@ export function assignRoles(card: CardRecord): CardRole[] {
     roles.push("Finisher");
   }
 
-  // Removal
-  if (
-    text.includes("destroy target") ||
-    text.includes("exile target") ||
-    (text.includes("deals") && text.includes("damage to target creature"))
-  ) roles.push("Removal");
+  // Removal — targeted destruction, damage, shrinking, forced sacrifice, fight.
+  // The narrow "damage to target creature" test classified 0 of 29 any-target
+  // burn spells as removal, and a bare "exile target" test swept in graveyard
+  // hate and blink effects that do not remove an opponent's permanent.
+  const destroyTarget = text.includes("destroy target");
+  const exileRemoval =
+    /exile target (?:creature|permanent|artifact|enchantment|planeswalker|nonland permanent|attacking creature|blocking creature|tapped creature)/.test(text) &&
+    !/exile target .{0,40}you control/.test(text);
+  const targetedDamage =
+    /\bdeals? (?:\d+|x) damage to (?:any target|target creature|target planeswalker|target creature or planeswalker|target attacking|target blocking|target tapped|target untapped|that creature)/.test(text) ||
+    /\bdeals? damage equal to .* to (?:any target|target creature|target planeswalker)/.test(text);
+  // NOTE: -X/-X effects are deliberately NOT classified as Removal. The role
+  // contract in this repo treats them separately (see the verification suite),
+  // so extending removal here would change established role-count behaviour.
+  const edict =
+    /target player sacrifices? (?:a|an) (?:creature|permanent)/.test(text) ||
+    /each opponent sacrifices? a creature/.test(text);
+  const fight = /\bfights? (?:target|another target) creature/.test(text);
+
+  if (destroyTarget || exileRemoval || targetedDamage || edict || fight) roles.push("Removal");
 
   // Counterspell
   if (text.includes("counter target spell") || text.includes("counter that spell")) roles.push("Counterspell");

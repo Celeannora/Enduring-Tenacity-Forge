@@ -380,17 +380,24 @@ const CONDITIONAL_UNTAPPED_PATTERNS = [
   "as long as",
   "if you control",
   "if a player controls",
+  "pay 2 life",
   "reveal"
 ];
 
 function getDualTier(card: CardRecord): DualLandTier {
   const text = (card.oracleText ?? "").toLowerCase();
 
-  const tapped = ENTERS_TAPPED_PATTERNS.some(p => text.includes(p));
-  if (tapped) return 3;
-
+  // Conditionally-untapped lands must be tested FIRST. Shocklands ("As Watery
+  // Grave enters, you may pay 2 life. If you don't, it enters tapped"),
+  // fastlands ("enters tapped unless you control two or fewer other lands") and
+  // checklands all contain the literal phrase "enters tapped", so testing the
+  // tapped patterns first demoted every one of them to the tapland tier and
+  // recommended 2 copies alongside actual Temples.
   const conditional = CONDITIONAL_UNTAPPED_PATTERNS.some(p => text.includes(p));
   if (conditional) return 2;
+
+  const tapped = ENTERS_TAPPED_PATTERNS.some(p => text.includes(p));
+  if (tapped) return 3;
 
   return 1;
 }

@@ -69,13 +69,23 @@ let index: Map<string, CompetitiveCardEntry> = buildIndex(activeSnapshot);
 
 /**
  * Convert a competitive entry into a 0–40 power signal.
+ *
+ * `copiesAvg` is only trusted when it is plausible. The bundled snapshot has an
+ * average of ~1 copy for ~96% of entries because the refresh parser dropped
+ * decklist quantities, so a value at or below 1 is treated as "unknown" and its
+ * weight is redistributed across the two presence signals rather than silently
+ * dragging every real staple toward zero.
  */
 export function entryToPower(entry: CompetitiveCardEntry): number {
-  const copiesNorm = Math.max(0, Math.min(1, entry.copiesAvg / 4));
-  const raw =
+  const presence =
     SIGNAL_WEIGHTS.topDeckPresence * clamp01(entry.topDeckPresence) +
-    SIGNAL_WEIGHTS.playRate * clamp01(entry.playRate) +
-    SIGNAL_WEIGHTS.copiesAvgNorm * copiesNorm;
+    SIGNAL_WEIGHTS.playRate * clamp01(entry.playRate);
+
+  const copiesTrusted = Number.isFinite(entry.copiesAvg) && entry.copiesAvg > 1.05;
+  const raw = copiesTrusted
+    ? presence + SIGNAL_WEIGHTS.copiesAvgNorm * Math.max(0, Math.min(1, entry.copiesAvg / 4))
+    : presence / (SIGNAL_WEIGHTS.topDeckPresence + SIGNAL_WEIGHTS.playRate);
+
   return Math.round(COMPETITIVE_POWER_MAX * clamp01(raw) * 10) / 10;
 }
 

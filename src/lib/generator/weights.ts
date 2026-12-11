@@ -4,7 +4,8 @@ import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
 import type { Archetype } from "../archetype";
 import { assignRoles, isThreat, type CardRole } from "../roles";
-import { computePowerScore } from "../powerScore";
+import { computePowerScore, isSingletonFormat } from "../powerScore";
+import type { ConstructedFormat } from "../formats";
 import { IDEAL_CURVES, recommendColorSources, parsePips, type ArchetypeCurveProfile } from "../manaBase";
 import type { DeckScenarioCoverage, GenerateOptions, KeywordFocus, ScoreBreakdown } from "./types";
 import { axisScore, buildSynergyProfile, crossAxisCompositionBonus, keywordFocusToAxes, summarizeSynergyConnections, synergyDensityMultiplier, tribalCardBonus } from "./synergyModel";
@@ -324,7 +325,7 @@ export function cardScoreDetail(
   targetAvgCmc: number
 ): CardScoreDetail {
   const roles = assignRoles(card);
-  const power = computePowerScore(card, getCompetitivePower(card));
+  const power = computePowerScore(card, getCompetitivePower(card), options.format);
   const role = roleMultiplier(card, options.archetype);
   const pieStrength = options.colorPieStrength ?? 1.0;
   const colorAff = colorAffinity(card, pieStrength);
@@ -883,11 +884,21 @@ export function targetAvgCmcFor(options: GenerateOptions, defaultAvg: number): n
   return defaultAvg;
 }
 
-/** Used by the pool builder to pre-rank by simple heuristic before deeper scoring. */
-export function quickRank(card: CardRecord, archetype: Archetype): number {
-  return roleMultiplier(card, archetype) * computePowerScore(card, getCompetitivePower(card))
-    - (card.edhrecRank ? card.edhrecRank / 1000 : 5)
-    + (card.gameChanger ? 5 : 0);
+/**
+ * Used by the pool builder to pre-rank by simple heuristic before deeper scoring.
+ *
+ * In 60-card constructed the EDHREC penalty and game-changer bonus are dropped:
+ * both measure Commander popularity, and subtracting them ranked the most
+ * popular Commander cards *above* real constructed staples. They remain active
+ * in singleton formats, where EDHREC rank is genuinely the best available
+ * popularity signal.
+ */
+export function quickRank(card: CardRecord, archetype: Archetype, format?: ConstructedFormat): number {
+  const base = roleMultiplier(card, archetype) * computePowerScore(card, getCompetitivePower(card), format);
+  if (isSingletonFormat(format)) {
+    return base - (card.edhrecRank ? card.edhrecRank / 1000 : 5) + (card.gameChanger ? 5 : 0);
+  }
+  return base;
 }
 
 /** Pip parser re-export so the optimizer can use it for color-source counting. */

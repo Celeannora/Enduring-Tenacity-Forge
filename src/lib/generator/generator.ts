@@ -1,6 +1,7 @@
 import type { CardRecord, ManaColor } from "../types";
 import type { DeckEntry } from "../legality";
 import { BASIC_LAND_NAMES, maxCopiesForCard } from "../legality";
+import { isSingletonFormat } from "../powerScore";
 import { validateGenerationResult, generationMainboardSize } from "./validation";
 import { isComboPackagePresent } from './comboRequirements';
 import { getFormatRules } from "../formats";
@@ -1517,21 +1518,32 @@ function recommendedCopyCount(card: CardRecord, role: RoleSlot, remainingNeed: n
   // Preserve special "any number" cards when the database/card text allows it.
   if (cap > 4) return Math.min(cap, remainingNeed);
 
-  // Legendary and high-impact singleton-style effects are poor blind 4-of defaults.
-  if (card.typeLine.includes("Legendary") || card.gameChanger) {
-    return Math.min(cap, remainingNeed, 2);
+  // Singleton formats (Commander/Brawl): one copy per card, always. Their
+  // deckbuilding constraint is variety, not redundancy.
+  if (isSingletonFormat(format)) {
+    return Math.min(cap, remainingNeed, 1);
   }
+
+  // 60-card constructed: playsets first. Consistency is the dominant property
+  // of a constructed deck, and capping every role at 1-3 copies produced decks
+  // of 17-19 distinct two-ofs that never resembled a real list. Real lists put
+  // roughly 70% of their nonland copies into four-ofs across ~12 distinct
+  // cards. Legendary and sweepers stay below four because redundancy is
+  // genuinely wasted there.
+  const legendary = card.typeLine.includes("Legendary");
 
   switch (role) {
     case "boardWipes":
-      return Math.min(cap, remainingNeed, 1);
+      return Math.min(cap, remainingNeed, legendary ? 1 : 2);
     case "removal":
     case "counterspells":
+      return Math.min(cap, remainingNeed, legendary ? 3 : 4);
     case "cardDraw":
+      return Math.min(cap, remainingNeed, legendary ? 2 : 3);
     case "ramp":
-      return Math.min(cap, remainingNeed, 2);
+      return Math.min(cap, remainingNeed, card.cmc <= 2 ? 4 : legendary ? 2 : 3);
     case "threats":
-      return Math.min(cap, remainingNeed, card.cmc <= 2 ? 3 : 2);
+      return Math.min(cap, remainingNeed, legendary ? 3 : card.cmc <= 4 ? 4 : 3);
   }
 }
 

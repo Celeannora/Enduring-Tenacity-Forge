@@ -4,6 +4,7 @@ import { maxCopiesForCard } from "../legality";
 import { isCardLegalInFormat } from "../formats";
 import type { GenerateOptions } from "./types";
 import { deckScore, quickRank } from "./weights";
+import { assignRoles, isThreat } from "../roles";
 
 export interface OptimizeResult {
   entries: DeckEntry[];
@@ -76,7 +77,7 @@ function rankPool(
   // Sort each bucket by rank descending
   for (const s of slots) {
     buckets.get(s)!.sort((a, b) => {
-      return quickRank(b, options.archetype) - quickRank(a, options.archetype);
+      return quickRank(b, options.archetype, options.format) - quickRank(a, options.archetype, options.format);
     });
     // Keep only top 30 per role slot for performance
     const arr = buckets.get(s)!;
@@ -87,51 +88,39 @@ function rankPool(
 }
 
 /**
- * Detect which role a card belongs to (lightweight version without importing roles.ts).
+ * Map a card to the optimizer's role buckets.
+ *
+ * This delegates to the single canonical classifier in `roles.ts` instead of
+ * maintaining a second, divergent implementation. The old "lightweight version"
+ * disagreed with the classifier used by the post-optimizer role guard (it used
+ * a different threat rule and a different removal rule), so the optimizer could
+ * make a swap that looked like a score improvement, have the guard count it as a
+ * role regression, and get the entire annealing run thrown away.
  */
-function _getRoles(card: CardRecord): string[] {
-  const roles: string[] = [];
-  const tl = card.typeLine;
+function _getRoles(card: CardRecord): RoleSlot[] {
+  const roles = assignRoles(card);
+  const slots: RoleSlot[] = [];
   const text = (card.oracleText ?? "").toLowerCase();
-  const isCreature = tl.includes("Creature");
-  const isLand = tl.includes("Land");
-  if (isLand) return roles;
 
-  // Synergy glue must not fall through to the generic threat bucket. During
-  // optimization that bucket is the broad fallback candidate pool, so treating
-  // tribal lords, anthems, cost reducers, and static setup pieces as threats
-  // made them especially easy to replace with standalone beaters.
-  const isSupport =
+  // Synergy glue (tribal lords, anthems, cost reducers, token makers) is kept
+  // out of the generic threat bucket so it is not the first thing replaced by a
+  // standalone beater. Text patterns cover the static anthems and reducers that
+  // role tagging alone does not mark as enabler/payoff.
+  const glue =
+    roles.includes("Enabler") ||
+    roles.includes("Payoff") ||
     /other [a-z]+s? you control (?:get \+\d+\/\+\d+|have )/.test(text) ||
     /(?:spells?|creature spells?|artifact spells?|instant and sorcery spells?) you cast cost .* less/.test(text) ||
     /create .* token|whenever .* (?:token|artifact|creature) .* enters/.test(text);
-  if (isSupport) roles.push("support");
+  if (glue) slots.push("support");
+  if (isThreat(roles) && !glue) slots.push("threats");
+  if (roles.includes("Removal")) slots.push("removal");
+  if (roles.includes("BoardWipe")) slots.push("boardWipes");
+  if (roles.includes("Counterspell")) slots.push("counterspells");
+  if (roles.includes("CardDraw")) slots.push("cardDraw");
+  if (roles.includes("Ramp")) slots.push("ramp");
 
-  // Threats
-  if (isCreature && !isSupport) {
-    const power = parseInt(card.power ?? "0", 10);
-    if (!isNaN(power) && power >= 3) roles.push("threats");
-  }
-  // Removal
-  if (
-    text.includes("destroy target") ||
-    text.includes("exile target") ||
-    (text.includes("deals") && text.includes("damage to target creature"))
-  ) roles.push("removal");
-  // Board wipe
-  if (
-    text.includes("destroy all") ||
-    text.includes("exile all") ||
-    (text.includes("each creature") && text.includes("-"))
-  ) roles.push("boardWipes");
-  // Counterspell
-  if (text.includes("counter target spell")) roles.push("counterspells");
-  // Card draw
-  if (/draw (a|[2-9]|\d+) card/.test(text)) roles.push("cardDraw");
-  // Ramp
-  if (text.includes("add {") || (card.producedManaJson && card.producedManaJson !== "[]")) roles.push("ramp");
-
-  return roles;
+  return slots;
 }
 
 function _matchesSlot(slot: RoleSlot, roles: string[]): boolean {
@@ -185,13 +174,11 @@ export function optimize(
 
     // Determine which role bucket(s) the target card fits, pick one at random
     const tgtRoles = _getRoles(target.card);
-    const validSlots: RoleSlot[] = tgtRoles.length > 0
-      ? tgtRoles as RoleSlot[]
-      : ["threats"];
+    const validSlots: RoleSlot[] = tgtRoles.length > 0 ? tgtRoles : ["threats"];
     const selectedSlot = validSlots[Math.floor(ctx.rng() * validSlots.length)];
     const bucket = roleBuckets.get(selectedSlot) ?? [];
 
-    // Filter to candidates not already in deck
+    // Filter to candidates not already in deck.
     const inDeck = new Set(entries.map((e) => e.card.oracleId));
     const candidates = bucket.filter((c) => !inDeck.has(c.oracleId)
       && canInheritQuantity(c, target.quantity, ctx.options));
