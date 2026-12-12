@@ -43,7 +43,9 @@ describe("interaction model", () => {
       { card: card("J", "Destroy target creature.", 2), quantity: 3, board: "main" as const },
       { card: card("K", "Target opponent sacrifices a creature.", 4, "Sorcery"), quantity: 2, board: "main" as const },
     ];
-    expect(countInteraction(entries)).toEqual({ total: 5, cheap: 3 });
+    expect(countInteraction(entries)).toEqual({ total: 5, cheap: 3, instant: 3, sweeper: 0 });
+    expect(interactionTarget(profile)).toMatchObject({ instant: 5, sweeper: 2 });
+    expect(interactionTarget({ ...profile, lowToughnessShare: 0.3 })?.sweeper).toBe(0);
   });
 
   it("builds a field profile from gauntlet lists and ignores unresolved fields", () => {
@@ -56,5 +58,16 @@ describe("interaction model", () => {
     expect(p?.pressure).toBe(1);
     expect(p?.protectedShare).toBeCloseTo(0.8);
     expect(buildMetaProfile({ archetypes: [{ metaShare: 1, main: [{ name: "Unknown", qty: 40 }] }] }, cards)).toBeNull();
+  });
+});
+
+describe("speed classes", () => {
+  it("separates instant-speed answers, edicts and early sweepers by oracle text", async () => {
+    const { isInstantInteraction, isEarlySweeper } = await import("../interaction");
+    expect(isInstantInteraction(card("L", "Destroy target creature.", 2))).toBe(true);
+    expect(isInstantInteraction(card("M", "Destroy target creature.", 2, "Sorcery"))).toBe(false);
+    expect(isInstantInteraction(card("N", "Target opponent sacrifices a creature.", 2, "Instant"))).toBe(false);
+    expect(isEarlySweeper(card("O", "Creatures your opponents control get -2/-2 until end of turn.", 3))).toBe(true);
+    expect(isEarlySweeper(card("P", "Destroy all creatures.", 5, "Sorcery"))).toBe(false);
   });
 });

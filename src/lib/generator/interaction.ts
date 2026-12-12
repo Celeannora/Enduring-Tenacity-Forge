@@ -79,22 +79,53 @@ export function interactionScoreTerm(card: CardRecord, profile?: MetaProfile): n
   return term;
 }
 
-/** Total copies of interaction cards and of cheap interaction in a deck. */
-export function countInteraction(entries: DeckEntry[]): { total: number; cheap: number } {
-  let total = 0;
-  let cheap = 0;
-  for (const e of entries) {
-    if (e.board !== "main" || interactionValue(e.card) <= 0) continue;
-    total += e.quantity;
-    if (isCheapInteraction(e.card)) cheap += e.quantity;
-  }
-  return { total, cheap };
+export function isInstantInteraction(card: CardRecord): boolean {
+  const info = classifyInteraction(card);
+  return info.kind !== "none" && info.kind !== "edict" && info.instant;
 }
 
-/** Interaction copies a deck should hold given how hard the field pressures it (8 at low pressure, 14 at maximum). */
-export function interactionTarget(profile?: MetaProfile): { total: number; cheap: number } | null {
+export function isEarlySweeper(card: CardRecord): boolean {
+  const info = classifyInteraction(card);
+  return info.kind === "sweeper" && info.cmc <= 4;
+}
+
+export interface InteractionCounts {
+  total: number;
+  cheap: number;
+  /** Copies of instant-speed (or flash) removal that can answer a creature on the opponent's turn. */
+  instant: number;
+  /** Copies of sweepers castable by turn 4. */
+  sweeper: number;
+}
+
+/** Copies of interaction cards, cheap interaction, instant-speed answers and early sweepers in a deck. */
+export function countInteraction(entries: DeckEntry[]): InteractionCounts {
+  const out: InteractionCounts = { total: 0, cheap: 0, instant: 0, sweeper: 0 };
+  for (const e of entries) {
+    if (e.board !== "main" || interactionValue(e.card) <= 0) continue;
+    out.total += e.quantity;
+    if (isCheapInteraction(e.card)) out.cheap += e.quantity;
+    if (isInstantInteraction(e.card)) out.instant += e.quantity;
+    if (isEarlySweeper(e.card)) out.sweeper += e.quantity;
+  }
+  return out;
+}
+
+/**
+ * Interaction copies a deck should hold given how hard the field pressures it.
+ * Total 8-14 and cheap 5-8 by pressure; instant-speed share is 40% of the total
+ * (answers that trade on the opponent's turn); early sweepers are wanted only
+ * when most of the field's creatures have toughness <= 2.
+ */
+export function interactionTarget(profile?: MetaProfile): InteractionCounts | null {
   if (!profile || profile.resolvedShare < 0.5) return null;
   const pressure = Math.min(1, profile.pressure);
   if (pressure < 0.15) return null;
-  return { total: Math.round(8 + 6 * pressure), cheap: Math.round(5 + 3 * pressure) };
+  const total = Math.round(8 + 6 * pressure);
+  return {
+    total,
+    cheap: Math.round(5 + 3 * pressure),
+    instant: Math.round(total * 0.4),
+    sweeper: profile.lowToughnessShare >= 0.5 ? 2 : 0,
+  };
 }

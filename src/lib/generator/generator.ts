@@ -17,7 +17,7 @@ import { blendRoleTargets, type RoleTarget } from "./roleTargets";
 import { normalizeCompositionTargets, fitInitialCurve, compositionWarnings } from "./compositionTargets";
 import { buildPool } from "./pool";
 import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCmcFor } from "./weights";
-import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction } from "./interaction";
+import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction, isEarlySweeper, isInstantInteraction } from "./interaction";
 import { buildMetaProfile } from "../meta/metaProfile";
 import { getGauntletSnapshot } from "../engine/gauntletField";
 import { compileComboGroups, planAssemblyProbability, producesEvent, type ComboPlan } from "./comboPlan";
@@ -2450,9 +2450,15 @@ export function enforceInteractionFloor(
   let swapped = 0;
   for (let guard = 0; guard < 24; guard++) {
     const now = countInteraction(entries);
-    if (now.total >= target.total && now.cheap >= target.cheap) break;
     const needCheap = now.cheap < target.cheap;
-    const pick = candidates.find((c) => (!needCheap || isCheapInteraction(c)) && (inDeck(c.oracleId)?.quantity ?? 0) < cap(c));
+    const needInstant = now.instant < target.instant;
+    const needSweeper = now.sweeper < target.sweeper;
+    if (now.total >= target.total && !needCheap && !needInstant && !needSweeper) break;
+    const wants = (c: CardRecord) =>
+      needSweeper ? isEarlySweeper(c) : needInstant ? isInstantInteraction(c) && (!needCheap || isCheapInteraction(c)) : !needCheap || isCheapInteraction(c);
+    const open = (c: CardRecord) => (inDeck(c.oracleId)?.quantity ?? 0) < cap(c);
+    // Fall back to any answer when the pool lacks the wanted kind so total still rises.
+    const pick = candidates.find((c) => wants(c) && open(c)) ?? (now.total < target.total ? candidates.find(open) : undefined);
     if (!pick) break;
     const victim = entries
       .filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId) && interactionValue(e.card) === 0)
@@ -2468,6 +2474,6 @@ export function enforceInteractionFloor(
   }
   const after = countInteraction(entries);
   reasoning.push(
-    `Interaction floor (field pressure ${(Math.min(1, options.metaProfile?.pressure ?? 0) * 100).toFixed(0)}%): target ${target.total} total / ${target.cheap} cheap; had ${before.total}/${before.cheap}, now ${after.total}/${after.cheap} after ${swapped} swap(s)`,
+    `Interaction floor (field pressure ${(Math.min(1, options.metaProfile?.pressure ?? 0) * 100).toFixed(0)}%): target ${target.total} total / ${target.cheap} cheap / ${target.instant} instant / ${target.sweeper} sweeper; had ${before.total}/${before.cheap}/${before.instant}/${before.sweeper}, now ${after.total}/${after.cheap}/${after.instant}/${after.sweeper} after ${swapped} swap(s)`,
   );
 }
