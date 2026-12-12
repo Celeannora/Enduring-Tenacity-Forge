@@ -39,8 +39,8 @@ function fullVariant(overrides: Record<string, unknown> = {}): object {
     id: "5755-6191",
     description: "Gain life. Repeat.",
     uses: [
-      { card: { name: "Enduring Tenacity", oracleId: "tenacity-oracle" }, quantity: 1 },
-      { card: { name: "Bloodthirsty Conqueror", oracleId: "conqueror-oracle" }, quantity: 1 },
+      { card: { name: "Test Lifedrain Engine", oracleId: "tenacity-oracle" }, quantity: 1 },
+      { card: { name: "Test Lifegain Engine", oracleId: "conqueror-oracle" }, quantity: 1 },
     ],
     produces: [{ feature: { name: "Infinite lifeloss" } }],
     legalities: { standard: true, commander: true, modern: true },
@@ -88,8 +88,8 @@ describe("parseSpellbookVariants", () => {
 
 describe("searchCombos verified path", () => {
   it("reports a complete two-card combo with per-piece counts", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN, "tenacity-oracle");
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror], 4), {
       allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
@@ -102,27 +102,27 @@ describe("searchCombos verified path", () => {
     expect(combo.cardCount).toBe(2);
     expect(combo.complete).toBe(true);
     expect(combo.pieces.map((piece) => [piece.name, piece.required, piece.present])).toEqual([
-      ["Enduring Tenacity", 1, 4],
-      ["Bloodthirsty Conqueror", 1, 4],
+      ["Test Lifedrain Engine", 1, 4],
+      ["Test Lifegain Engine", 1, 4],
     ]);
     expect(combo.produces).toEqual(["Infinite lifeloss"]);
   });
 
   it("marks combos the deck cannot assemble as incomplete", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN, "tenacity-oracle");
     const report = await searchCombos(deckEntries([tenacity], 4), {
       allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
     });
     const [combo] = report.combos;
     expect(combo.complete).toBe(false);
-    expect(combo.missing).toEqual(["Bloodthirsty Conqueror"]);
-    expect(combo.pieces.find((piece) => piece.name === "Bloodthirsty Conqueror")?.present).toBe(0);
+    expect(combo.missing).toEqual(["Test Lifegain Engine"]);
+    expect(combo.pieces.find((piece) => piece.name === "Test Lifegain Engine")?.present).toBe(0);
   });
 
   it("filters out variants that are not legal in the requested format", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN, "tenacity-oracle");
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
       allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant({ legalities: { standard: false } })])),
@@ -134,8 +134,8 @@ describe("searchCombos verified path", () => {
 
 describe("searchCombos fallback behaviour", () => {
   it("falls back to heuristic detection when the network fails, without throwing", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
       allowNetwork: true,
       fetchImpl: offlineFetch,
@@ -149,8 +149,8 @@ describe("searchCombos fallback behaviour", () => {
   });
 
   it("does not duplicate a pair that the verified source already reported", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN, "tenacity-oracle");
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
       allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
@@ -160,8 +160,8 @@ describe("searchCombos fallback behaviour", () => {
   });
 
   it("skips the network entirely when asked", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const report = await searchCombosForCards([tenacity, conqueror], { allowNetwork: false });
     expect(report.status).toBe("heuristic-only");
     expect(report.combos[0].source).toBe("heuristic");
@@ -178,14 +178,14 @@ describe("heuristic loop detection", () => {
   });
 
   it("does not treat a life-loss trigger as a life-loss effect", async () => {
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const report = await searchCombosForCards([conqueror], { allowNetwork: false });
     expect(report.combos).toEqual([]);
   });
 
   it("detects the loop regardless of which card was indexed first", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const forward = await searchCombosForCards([tenacity, conqueror], { allowNetwork: false });
     const reverse = await searchCombosForCards([conqueror, tenacity], { allowNetwork: false });
     expect(forward.combos).toHaveLength(1);
@@ -198,14 +198,14 @@ describe("heuristic loop detection", () => {
 
 describe("ranking and conversion", () => {
   it("ranks fewer-card combos ahead of larger ones", async () => {
-    const a = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "a");
-    const b = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "b");
+    const a = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN, "a");
+    const b = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN, "b");
     const c = makeCard("Third Piece", "Whenever you gain life, draw a card.", "c");
     const threeCard = fullVariant({
       id: "three-card",
       uses: [
-        { card: { name: "Enduring Tenacity", oracleId: "a" }, quantity: 1 },
-        { card: { name: "Bloodthirsty Conqueror", oracleId: "b" }, quantity: 1 },
+        { card: { name: "Test Lifedrain Engine", oracleId: "a" }, quantity: 1 },
+        { card: { name: "Test Lifegain Engine", oracleId: "b" }, quantity: 1 },
         { card: { name: "Third Piece", oracleId: "c" }, quantity: 1 },
       ],
     });
@@ -218,8 +218,8 @@ describe("ranking and conversion", () => {
   });
 
   it("converts verified results into the generator's combo context shape", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN, "tenacity-oracle");
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
       allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
@@ -228,12 +228,12 @@ describe("ranking and conversion", () => {
     expect(verified).toHaveLength(1);
     expect(verified[0].source).toBe("Commander Spellbook");
     expect(verified[0].requiredQuantities).toEqual({ "tenacity-oracle": 1, "conqueror-oracle": 1 });
-    expect(verified[0].cardNames).toEqual(["Enduring Tenacity", "Bloodthirsty Conqueror"]);
+    expect(verified[0].cardNames).toEqual(["Test Lifedrain Engine", "Test Lifegain Engine"]);
   });
 
   it("never promotes heuristic matches into the verified context", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const report = await searchCombosForCards([tenacity, conqueror], { allowNetwork: false });
     expect(report.combos).toHaveLength(1);
     expect(toVerifiedCombos(report.combos)).toEqual([]);
@@ -243,8 +243,8 @@ describe("ranking and conversion", () => {
 describe("offline-first behaviour", () => {
   it("does not touch the network unless explicitly asked", async () => {
     let calls = 0;
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const report = await searchCombosForCards([tenacity, conqueror], {
       fetchImpl: (async () => {
         calls += 1;
@@ -258,8 +258,8 @@ describe("offline-first behaviour", () => {
   });
 
   it("labels locally detected packages by provenance without claiming curation", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const report = await searchCombosForCards([tenacity, conqueror], { allowNetwork: false });
     const packages = toComboPackages(report.combos);
     expect(packages).toHaveLength(1);

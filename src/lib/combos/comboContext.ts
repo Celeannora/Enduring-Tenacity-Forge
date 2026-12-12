@@ -34,6 +34,12 @@ import {
   type ComboSearchReport,
 } from "./comboSearch";
 
+/**
+ * Upper bound on packages handed to the generator. The bundled dataset holds
+ * fewer variants than this, so nothing relevant is truncated by ranking.
+ */
+const PACKAGE_LIMIT = 600;
+
 export interface ComboContextResult {
   verifiedCombos: VerifiedCombo[];
   /** Null when the caller already supplied a context and no search was run. */
@@ -99,6 +105,10 @@ export async function buildComboSynergyContext(
   ];
   const report = await searchCombosForCards(candidates, {
     format: (searchOptions.format ?? options.format ?? "standard"),
+    // Ranking is truncating, and the generator needs every package that touches
+    // a pool card, not just the shortest ones. The bundled dataset is small
+    // enough to hand over whole.
+    limit: PACKAGE_LIMIT,
     ...searchOptions,
     anchorOracleIds,
   });

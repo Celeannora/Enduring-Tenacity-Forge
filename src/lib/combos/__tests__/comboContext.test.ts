@@ -56,8 +56,8 @@ describe("comboCandidateCards", () => {
 
 describe("buildComboSynergyContext", () => {
   it("discovers packages offline without calling the network", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
-    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Test Lifegain Engine", DRAIN_THEN_GAIN);
     const options = baseOptions({ seedEntries: [{ card: tenacity, quantity: 1, board: "main" }] });
 
     const context = await buildComboSynergyContext(options, [tenacity, conqueror], {
@@ -73,7 +73,7 @@ describe("buildComboSynergyContext", () => {
   });
 
   it("respects a caller-supplied context and does not search", async () => {
-    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
+    const tenacity = makeCard("Test Lifedrain Engine", GAIN_THEN_DRAIN);
     const supplied = [{
       id: "supplied",
       cardOracleIds: [tenacity.oracleId],

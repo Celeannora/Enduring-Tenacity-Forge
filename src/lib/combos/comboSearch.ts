@@ -28,6 +28,7 @@ import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
 import type { ConstructedFormat } from "../formats";
 import { getFormatRules } from "../formats";
+import { snapshotVariantsForFormat } from "./comboSnapshot";
 import type { VerifiedCombo } from "../generator/comboLookup";
 
 const FIND_MY_COMBOS_URL = "https://backend.commanderspellbook.com/find-my-combos/";
@@ -134,8 +135,21 @@ export async function searchCombos(
   if (mainboard.length === 0) return { combos: [], status: "heuristic-only", warnings };
 
   const index = buildDeckIndex(mainboard);
-  const results: ComboResult[] = [];
-  let status: ComboSearchStatus = "verified";
+  const byId = new Map<string, ComboResult>();
+  const addVerified = (variant: SpellbookVariant) => {
+    if (byId.has(variant.id)) return;
+    const combo = toComboResult(variant, index);
+    // A combo holding none of the supplied cards is not "in" this deck; it
+    // would only dilute ranking with packages the caller cannot assemble.
+    if (!combo.pieces.some((piece) => piece.present > 0)) return;
+    byId.set(variant.id, combo);
+  };
+
+  // Bundled curated data is the primary source: a synchronous local read, so
+  // verified combos are available with no network at all.
+  const bundled = snapshotVariantsForFormat(format);
+  for (const variant of bundled) addVerified(variant);
+  let status: ComboSearchStatus = byId.size > 0 ? "verified" : "heuristic-only";
 
   if (options.allowNetwork === true) {
     const remote = await queryCommanderSpellbook(
@@ -145,16 +159,17 @@ export async function searchCombos(
       options.anchorOracleIds ?? [],
     );
     if (remote === null) {
-      status = "network-failed";
+      if (byId.size === 0) status = "network-failed";
       warnings.push(
-        "Commander Spellbook lookup failed; results are local heuristic matches only and may be incomplete.",
+        "Commander Spellbook lookup failed; results come from the bundled snapshot and local detection.",
       );
     } else {
-      results.push(...remote.map((variant) => toComboResult(variant, index)));
+      for (const variant of remote) addVerified(variant);
+      status = "verified";
     }
-  } else {
-    status = "heuristic-only";
   }
+
+  const results: ComboResult[] = [...byId.values()];
 
   if (options.includeHeuristic !== false) {
     const verifiedSets = new Set(

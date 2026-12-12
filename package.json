@@ -13,6 +13,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
+    "combos": "tsx scripts/combos.ts",
+    "refresh-combos": "tsx scripts/harvestCombos.ts",
     "refresh-meta": "tsx scripts/refreshMetaSnapshot.ts",
     "refresh-gauntlet": "tsx scripts/refreshMetaSnapshot.ts --gauntlet-only",
     "engine:forge-editions": "tsx scripts/buildForgeEditionMap.ts",
