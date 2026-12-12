@@ -27,7 +27,12 @@ export interface VerifiedCombo {
   cardNames: string[];
   description: string;
   explanation: string;
-  source: "Commander Spellbook";
+  /**
+   * Provenance of the package. "Commander Spellbook" is a curated external
+   * record; "Oracle text" is a locally detected structural loop. Both are
+   * package definitions for scoring; only the former is community-verified.
+   */
+  source: "Commander Spellbook" | "Oracle text";
   /** Required copies by Oracle identity; legacy records imply one each. */
   requiredQuantities?: Record<string, number>;
   /** Additional game-state conditions, not established by deck membership. */

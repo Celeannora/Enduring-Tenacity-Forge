@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { CardRecord } from "../../types";
 import type { DeckEntry } from "../../legality";
 import {
+  batchEntries,
   parseSpellbookVariants,
   searchCombos,
   searchCombosForCards,
+  toComboPackages,
   toVerifiedCombos,
 } from "../comboSearch";
 
@@ -89,6 +91,7 @@ describe("searchCombos verified path", () => {
     const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
     const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror], 4), {
+      allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
     });
 
@@ -108,6 +111,7 @@ describe("searchCombos verified path", () => {
   it("marks combos the deck cannot assemble as incomplete", async () => {
     const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
     const report = await searchCombos(deckEntries([tenacity], 4), {
+      allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
     });
     const [combo] = report.combos;
@@ -120,6 +124,7 @@ describe("searchCombos verified path", () => {
     const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
     const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
+      allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant({ legalities: { standard: false } })])),
       includeHeuristic: false,
     });
@@ -132,6 +137,7 @@ describe("searchCombos fallback behaviour", () => {
     const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
     const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
+      allowNetwork: true,
       fetchImpl: offlineFetch,
     });
 
@@ -146,6 +152,7 @@ describe("searchCombos fallback behaviour", () => {
     const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
     const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
+      allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
     });
     expect(report.combos).toHaveLength(1);
@@ -203,6 +210,7 @@ describe("ranking and conversion", () => {
       ],
     });
     const report = await searchCombos(deckEntries([a, b, c]), {
+      allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([threeCard, fullVariant()])),
       includeHeuristic: false,
     });
@@ -213,6 +221,7 @@ describe("ranking and conversion", () => {
     const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN, "tenacity-oracle");
     const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN, "conqueror-oracle");
     const report = await searchCombos(deckEntries([tenacity, conqueror]), {
+      allowNetwork: true,
       fetchImpl: mockFetch(variantResponse([fullVariant()])),
     });
     const verified = toVerifiedCombos(report.combos);
@@ -228,5 +237,61 @@ describe("ranking and conversion", () => {
     const report = await searchCombosForCards([tenacity, conqueror], { allowNetwork: false });
     expect(report.combos).toHaveLength(1);
     expect(toVerifiedCombos(report.combos)).toEqual([]);
+  });
+});
+
+describe("offline-first behaviour", () => {
+  it("does not touch the network unless explicitly asked", async () => {
+    let calls = 0;
+    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const report = await searchCombosForCards([tenacity, conqueror], {
+      fetchImpl: (async () => {
+        calls += 1;
+        throw new Error("should not be called");
+      }) as unknown as typeof fetch,
+    });
+    expect(calls).toBe(0);
+    expect(report.status).toBe("heuristic-only");
+    expect(report.combos).toHaveLength(1);
+    expect(report.combos[0].confidence).toBe("heuristic");
+  });
+
+  it("labels locally detected packages by provenance without claiming curation", async () => {
+    const tenacity = makeCard("Enduring Tenacity", GAIN_THEN_DRAIN);
+    const conqueror = makeCard("Bloodthirsty Conqueror", DRAIN_THEN_GAIN);
+    const report = await searchCombosForCards([tenacity, conqueror], { allowNetwork: false });
+    const packages = toComboPackages(report.combos);
+    expect(packages).toHaveLength(1);
+    expect(packages[0].source).toBe("Oracle text");
+    // The curated-only helper must not promote a detected loop.
+    expect(toVerifiedCombos(report.combos)).toEqual([]);
+  });
+
+  it("drops packages whose pieces never resolved to an Oracle identity", async () => {
+    const report = await searchCombosForCards([], { allowNetwork: false });
+    expect(toComboPackages(report.combos)).toEqual([]);
+  });
+});
+
+describe("request batching", () => {
+  it("keeps every request within the server limit and repeats anchors", () => {
+    const cards = Array.from({ length: 1300 }, (_, i) => makeCard(`Card ${i}`, "", `id-${i}`));
+    const entries = deckEntries(cards);
+    const anchor = entries[0];
+    const batches = batchEntries(entries, new Set([anchor.card.oracleId]));
+
+    expect(batches.length).toBeGreaterThan(1);
+    for (const batch of batches) {
+      expect(batch.length).toBeLessThanOrEqual(600);
+      expect(batch[0].card.oracleId).toBe(anchor.card.oracleId);
+    }
+    const covered = new Set(batches.flat().map((entry) => entry.card.oracleId));
+    expect(covered.size).toBe(cards.length);
+  });
+
+  it("sends a single request when the set already fits", () => {
+    const entries = deckEntries([makeCard("A", ""), makeCard("B", "")]);
+    expect(batchEntries(entries, new Set())).toHaveLength(1);
   });
 });

@@ -34,8 +34,7 @@ import { generateDeckName } from "../lib/deckExporter";
 import { rememberSeeds } from "../lib/feedback/evidenceLedger";
 import { getLiveWinRateData } from "../lib/meta/liveWinRate";
 import { buildCardBreakdowns, topSynergyPairs } from "../lib/analysis/reasoningView";
-import { buildPool } from "../lib/generator/pool";
-import { getCommanderSpellbookCombos } from "../lib/generator/comboLookup";
+import { buildComboSynergyContext } from "../lib/combos/comboContext";
 import { ManaPip } from "./ui/brand";
 import { COLOR_NAMES } from "../lib/colorNames";
 import { IconAlert, IconChevron } from "./ui/icons";
@@ -655,16 +654,11 @@ export function GeneratorPanel() {
       // The lookup itself is cache-first and failure-safe; it contributes plain
       // data to scoring rather than causing network work inside the optimizer.
       if (format === "standard") {
-        const comboCandidates = [...new Map(
-          [
-            ...buildPool(allCards, opts).filter((card) => !card.typeLine.includes("Land")),
-            ...(opts.seedEntries ?? []).map((entry) => entry.card),
-            ...(opts.focusEntries ?? []).map((entry) => entry.card),
-          ].map((card) => [card.oracleId, card]),
-        ).values()];
-        const verifiedCombos = await getCommanderSpellbookCombos(comboCandidates).catch(() => []);
+        const comboContext = await buildComboSynergyContext(opts, allCards, { format }).catch(
+          () => ({ verifiedCombos: [], report: null, candidateCount: 0 }),
+        );
         if (!isCurrent()) return;
-        opts.comboSynergyContext = { chains: [], verifiedCombos };
+        opts.comboSynergyContext = { chains: [], verifiedCombos: comboContext.verifiedCombos };
       }
 
       if (engine === "ai") {

@@ -694,9 +694,11 @@ function generateOne(
     },
   };
   if (candidateChains.length > 0 || verifiedCombosForContext.length > 0) {
+    const curatedCombos = verifiedCombosForContext.filter((combo) => combo.source === "Commander Spellbook").length;
+    const localCombos = verifiedCombosForContext.length - curatedCombos;
     reasoning.push(
       `Combo pre-pass: ${candidateChains.length} heuristic chain(s)/loop(s), ` +
-      `${verifiedCombosForContext.length} verified Commander Spellbook combo(s) available for scoring`,
+      `${localCombos} locally detected package(s), ${curatedCombos} curated package(s) available for scoring`,
     );
   }
 
@@ -720,6 +722,20 @@ function generateOne(
   }
   const used = new Set<string>(entries.map((e) => e.card.oracleId));
   const seedRoleCounts = countSeedRoles(seedEntries);
+
+  // A deck built around a pinned card should contain the detected combo that
+  // card belongs to. Relying on a scoring bonus alone did not achieve this:
+  // role-slot competition outranked the bonus, so the package was never
+  // completed. Completing it here is deterministic and explainable, and it
+  // runs before role targets are budgeted so the extra slots are accounted for.
+  const anchoredComboAdded = completeAnchoredComboPackages(entries, pool, used, effectiveOptions, targetAvgCmc, reasoning);
+  if (anchoredComboAdded.length > 0) {
+    // Treat completed package pieces like locked cards for later budget steps:
+    // the mana-base reserve sheds the highest-CMC unlocked nonland first, which
+    // otherwise deletes exactly the expensive combo payoff it just added.
+    for (const oracleId of anchoredComboAdded) lockedIds.add(oracleId);
+    reasoning.push(`Combo completion added ${anchoredComboAdded.length} card(s) before role filling`);
+  }
 
   // If the sum of role targets plus already-locked nonland copies (seed +
   // focus) can't fit alongside the archetype's land target, Phase 1 would
@@ -1426,7 +1442,12 @@ function generateOne(
   const verifiedCombos = (effectiveOptions.comboSynergyContext?.verifiedCombos ?? [])
     .filter((combo) => isComboPackagePresent(combo, finalEntries));
   if (comboChains.length > 0 || verifiedCombos.length > 0) {
-    reasoning.push(`Combo signals: ${comboChains.length} heuristic chain(s)/cycle(s), ${verifiedCombos.length} external package(s) meeting recorded requirements; not a gameplay proof`);
+    const curatedComplete = verifiedCombos.filter((combo) => combo.source === "Commander Spellbook").length;
+    const localComplete = verifiedCombos.length - curatedComplete;
+    reasoning.push(
+      `Combo signals: ${comboChains.length} heuristic chain(s)/cycle(s), ` +
+      `${localComplete} locally detected and ${curatedComplete} curated package(s) present in the final deck; not a gameplay proof`,
+    );
   }
 
   const validation = validateGenerationResult(finalEntries, options);
@@ -2176,4 +2197,72 @@ function trimMainboardToSize(entries: DeckEntry[], targetSize: number, lockedIds
   for (let i = entries.length - 1; i >= 0; i--) {
     if (entries[i].quantity <= 0) entries.splice(i, 1);
   }
+}
+
+/**
+ * Maximum cards inserted to complete pinned-card packages. Bounded so a seed
+ * card with many detected partners cannot reshape the whole deck.
+ */
+const MAX_ANCHORED_COMBO_ADDITIONS = 4;
+
+/**
+ * Complete detected combo packages that contain a card the caller pinned.
+ *
+ * A package qualifies only when every missing piece is available in the
+ * candidate pool, so the deck is never credited with a combo it cannot
+ * actually assemble. A piece that the seed-role model hard-rejects (a
+ * non-finite score, i.e. it fills zero seed roles) is never inserted: the
+ * seed-role veto outranks combo completion. Packages needing fewer cards are completed first, and
+ * each added card is marked used so role filling cannot duplicate it.
+ *
+ * Works from `comboSynergyContext` alone: locally detected packages and
+ * curated records are treated identically here, and provenance is reported in
+ * the reasoning trace rather than silently flattened.
+ */
+export function completeAnchoredComboPackages(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  used: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+): string[] {
+  const packages = options.comboSynergyContext?.verifiedCombos ?? [];
+  if (packages.length === 0) return [];
+  const pinned = new Set([
+    ...(options.seedEntries ?? []).map((entry) => entry.card.oracleId),
+    ...(options.focusEntries ?? []).map((entry) => entry.card.oracleId),
+  ]);
+  if (pinned.size === 0) return [];
+
+  const poolById = new Map(pool.map((card) => [card.oracleId, card]));
+  const planned = packages
+    .filter((pkg) => pkg.prerequisitesSatisfied !== false)
+    .filter((pkg) => pkg.cardOracleIds.some((id) => pinned.has(id)))
+    .map((pkg) => ({ pkg, missing: pkg.cardOracleIds.filter((id) => !used.has(id)) }))
+    .filter(({ missing }) => missing.length > 0 && missing.every((id) => poolById.has(id)))
+    .sort((a, b) => a.missing.length - b.missing.length || a.pkg.id.localeCompare(b.pkg.id));
+
+  const added: string[] = [];
+  for (const { pkg, missing } of planned) {
+    if (added.length >= MAX_ANCHORED_COMBO_ADDITIONS) break;
+    const names: string[] = [];
+    for (const id of missing) {
+      if (added.length >= MAX_ANCHORED_COMBO_ADDITIONS) break;
+      if (used.has(id)) continue;
+      const card = poolById.get(id);
+      if (!card) continue;
+      if (!Number.isFinite(cardScore(card, entries, options, targetAvgCmc))) continue;
+      entries.push({ card, quantity: 1, board: "main" });
+      used.add(id);
+      added.push(id);
+      names.push(card.name);
+    }
+    if (names.length > 0) {
+      reasoning.push(
+        `Combo completion: added ${names.join(", ")} to finish a detected ${pkg.cardOracleIds.length}-card package containing a pinned card (source: ${pkg.source})`,
+      );
+    }
+  }
+  return added;
 }

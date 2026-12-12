@@ -829,15 +829,34 @@ export function buildScoreBreakdown(
 }
 
 /**
- * Candidate-level bonus is intentionally conservative: it only appears when
- * adding `card` completes every other piece of a precomputed chain or verified
- * combo. The seed-role veto still runs after this addition and remains final.
+ * How much completing a verified package is worth at candidate level.
+ *
+ * A package anchored to a card the caller pinned — a seed or focus entry — is
+ * the deck's stated purpose, so completing it is worth a card slot outright.
+ * An unanchored package is a bonus on top of an otherwise good card; it stays
+ * conservative so unrelated combos in a large pool cannot reshape a deck.
+ *
+ * Both values were calibrated against observed scores rather than guessed:
+ * unanchored pool candidates routinely score 55-70 while a combo piece scores
+ * around 20, so the previous flat +8 could never change a selection.
+ */
+const PINNED_COMBO_BONUS = 40;
+const UNPINNED_COMBO_BONUS = 8;
+const PINNED_COMBO_CAP = 60;
+const UNPINNED_COMBO_CAP = 14;
+
+/**
+ * Candidate-level bonus appears when adding `card` completes every other piece
+ * of a precomputed chain or verified combo. The seed-role veto still runs after
+ * this addition and remains final.
  */
 export function comboCandidateBonus(card: CardRecord, deckSoFar: DeckEntry[], options: GenerateOptions): number {
   const context = options.comboSynergyContext;
   if (!context) return 0;
   const present = mainOracleIds(deckSoFar);
+  const pinned = pinnedOracleIds(options);
   let bonus = 0;
+  let pinnedMatched = false;
   for (const chain of context.chains) {
     if (chain.oracleIds.includes(card.oracleId) && chain.oracleIds.every((id) => id === card.oracleId || present.has(id))) {
       bonus += Math.min(6, chain.chainScore);
@@ -846,10 +865,20 @@ export function comboCandidateBonus(card: CardRecord, deckSoFar: DeckEntry[], op
   for (const combo of context.verifiedCombos) {
     const withCandidate: DeckEntry[] = present.has(card.oracleId) ? deckSoFar : [...deckSoFar, { card, quantity: 1, board: "main" }];
     if (combo.cardOracleIds.includes(card.oracleId) && isComboPackagePresent(combo, withCandidate)) {
-      bonus += 8;
+      const anchored = combo.cardOracleIds.some((id) => pinned.has(id));
+      if (anchored) pinnedMatched = true;
+      bonus += anchored ? PINNED_COMBO_BONUS : UNPINNED_COMBO_BONUS;
     }
   }
-  return Math.min(14, bonus);
+  return Math.min(pinnedMatched ? PINNED_COMBO_CAP : UNPINNED_COMBO_CAP, bonus);
+}
+
+/** Oracle identities the caller pinned as seed or focus entries. */
+function pinnedOracleIds(options: GenerateOptions): Set<string> {
+  return new Set([
+    ...(options.seedEntries ?? []).map((entry) => entry.card.oracleId),
+    ...(options.focusEntries ?? []).map((entry) => entry.card.oracleId),
+  ]);
 }
 
 /** Whole-deck bonus complements the completion bonus used while choosing cards. */

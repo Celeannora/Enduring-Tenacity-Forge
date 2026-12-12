@@ -32,6 +32,13 @@ import type { VerifiedCombo } from "../generator/comboLookup";
 
 const FIND_MY_COMBOS_URL = "https://backend.commanderspellbook.com/find-my-combos/";
 const REQUEST_TIMEOUT_MS = 15_000;
+/**
+ * Hard server-side limit, confirmed against the live endpoint: posting more
+ * than 600 `main` entries returns HTTP 400 with "Ensure this field has no more
+ * than 600 elements." A whole candidate pool routinely exceeds this, so the
+ * request is batched rather than sent once and rejected.
+ */
+const MAX_ENTRIES_PER_REQUEST = 600;
 
 export type ComboSource = "commander-spellbook" | "heuristic";
 
@@ -71,12 +78,22 @@ export interface ComboSearchOptions {
   format?: ConstructedFormat;
   /** Injected for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
-  /** Set false to skip the network entirely and return heuristic results only. */
+  /**
+   * Network lookup is opt-in. Combo discovery is offline by default: the local
+   * Oracle-text detector answers without a third-party service, so generation
+   * never depends on one being reachable.
+   */
   allowNetwork?: boolean;
   /** Set false to skip local detection. Defaults to true. */
   includeHeuristic?: boolean;
   /** Hard cap on returned results after ranking. Defaults to 50. */
   limit?: number;
+  /**
+   * Cards that must appear in every batched request. Passing the deck's pinned
+   * or seeded pieces keeps combos that involve them discoverable even when the
+   * candidate set has to be split across multiple requests.
+   */
+  anchorOracleIds?: string[];
 }
 
 export type ComboSearchStatus = "verified" | "heuristic-only" | "network-failed";
@@ -120,8 +137,13 @@ export async function searchCombos(
   const results: ComboResult[] = [];
   let status: ComboSearchStatus = "verified";
 
-  if (options.allowNetwork !== false) {
-    const remote = await queryCommanderSpellbook(mainboard, format, options.fetchImpl ?? fetch);
+  if (options.allowNetwork === true) {
+    const remote = await queryCommanderSpellbook(
+      mainboard,
+      format,
+      options.fetchImpl ?? fetch,
+      options.anchorOracleIds ?? [],
+    );
     if (remote === null) {
       status = "network-failed";
       warnings.push(
@@ -154,14 +176,17 @@ export async function searchCombos(
 }
 
 /**
- * Convert search results into the shape the generator's combo scoring already
- * consumes (`GenerateOptions.comboSynergyContext.verifiedCombos`). Only
- * verified entries are converted: the generator treats that list as proven
- * packages, so heuristic matches must not be smuggled in.
+ * Convert search results into the package shape the generator's combo scoring
+ * consumes (`GenerateOptions.comboSynergyContext.verifiedCombos`).
+ *
+ * Every entry keeps its provenance in `source`, so a locally detected loop is
+ * never presented as a curated database record. Entries whose pieces did not
+ * resolve to a local Oracle identity are dropped: the generator matches
+ * packages by Oracle identity, so an unresolvable piece can never complete.
  */
-export function toVerifiedCombos(combos: ComboResult[]): VerifiedCombo[] {
+export function toComboPackages(combos: ComboResult[]): VerifiedCombo[] {
   return combos
-    .filter((combo) => combo.confidence === "verified")
+    .filter((combo) => combo.pieces.every((piece) => piece.oracleId !== null))
     .map((combo) => {
       const requiredQuantities: Record<string, number> = {};
       for (const piece of combo.pieces) {
@@ -176,12 +201,20 @@ export function toVerifiedCombos(combos: ComboResult[]): VerifiedCombo[] {
         explanation: combo.prerequisites
           ? `${combo.pieces.map((p) => p.name).join(" + ")} — ${combo.description} Prerequisites: ${combo.prerequisites}`
           : `${combo.pieces.map((p) => p.name).join(" + ")} — ${combo.description}`,
-        source: "Commander Spellbook" as const,
+        source: combo.confidence === "verified" ? "Commander Spellbook" as const : "Oracle text" as const,
         requiredQuantities,
         prerequisites: combo.prerequisites,
         prerequisitesSatisfied: true,
       };
     });
+}
+
+/**
+ * Curated-record subset of `toComboPackages`. Retained for callers that must
+ * distinguish community-verified packages from locally detected ones.
+ */
+export function toVerifiedCombos(combos: ComboResult[]): VerifiedCombo[] {
+  return toComboPackages(combos.filter((combo) => combo.confidence === "verified"));
 }
 
 // ── Commander Spellbook ────────────────────────────────────────────────────
@@ -238,7 +271,50 @@ async function queryCommanderSpellbook(
   entries: DeckEntry[],
   format: ConstructedFormat,
   fetchImpl: typeof fetch,
+  anchorOracleIds: string[] = [],
 ): Promise<SpellbookVariant[] | null> {
+  const batches = batchEntries(entries, new Set(anchorOracleIds));
+  const merged = new Map<string, SpellbookVariant>();
+  for (const batch of batches) {
+    const variants = await requestBatch(batch, fetchImpl);
+    // A partial answer would be reported as a complete verified one, so any
+    // failed batch degrades the whole lookup to the documented failure path.
+    if (variants === null) return null;
+    for (const variant of variants) {
+      if (isLegalForFormat(variant, format)) merged.set(variant.id, variant);
+    }
+  }
+  return [...merged.values()];
+}
+
+/**
+ * Split entries into request-sized batches. Anchors are repeated in every
+ * batch so a combo pairing an anchor with any candidate stays discoverable.
+ */
+export function batchEntries(entries: DeckEntry[], anchorOracleIds: Set<string>): DeckEntry[][] {
+  if (entries.length <= MAX_ENTRIES_PER_REQUEST) return [entries];
+
+  const anchors = entries.filter((entry) => anchorOracleIds.has(entry.card.oracleId));
+  // Without usable anchors, plain sequential batching is the only option.
+  if (anchors.length === 0 || anchors.length >= MAX_ENTRIES_PER_REQUEST) {
+    const batches: DeckEntry[][] = [];
+    for (let start = 0; start < entries.length; start += MAX_ENTRIES_PER_REQUEST) {
+      batches.push(entries.slice(start, start + MAX_ENTRIES_PER_REQUEST));
+    }
+    return batches;
+  }
+
+  const anchorIds = new Set(anchors.map((entry) => entry.card.oracleId));
+  const rest = entries.filter((entry) => !anchorIds.has(entry.card.oracleId));
+  const capacity = MAX_ENTRIES_PER_REQUEST - anchors.length;
+  const batches: DeckEntry[][] = [];
+  for (let start = 0; start < rest.length; start += capacity) {
+    batches.push([...anchors, ...rest.slice(start, start + capacity)]);
+  }
+  return batches.length > 0 ? batches : [anchors];
+}
+
+async function requestBatch(entries: DeckEntry[], fetchImpl: typeof fetch): Promise<SpellbookVariant[] | null> {
   const controller = typeof AbortController === "undefined" ? null : new AbortController();
   const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
   try {
@@ -252,9 +328,7 @@ async function queryCommanderSpellbook(
     });
     if (!response.ok) return null;
     const payload: unknown = await response.json();
-    return parseSpellbookVariants(payload).filter((variant) =>
-      isLegalForFormat(variant, format),
-    );
+    return parseSpellbookVariants(payload);
   } catch {
     return null;
   } finally {
