@@ -11,7 +11,9 @@ const piece = (name: string) => ({ id: name, oracleId: name, name, typeLine: 'Cr
   cmc: 2, colorIdentityJson: '[]', keywordsJson: '[]', legalityStandard: 'legal', legalitiesJson: '{"standard":"legal"}' } as CardRecord);
 const a = piece('A');
 const b = piece('B');
-const entries = (quantity: number): DeckEntry[] => [{ card: a, quantity, board: 'main' }, { card: b, quantity: 1, board: 'main' }];
+const filler = piece('F');
+// Padded to a legal 60 so assembly odds are computed; credit now scales with them.
+const entries = (quantity: number): DeckEntry[] => [{ card: a, quantity, board: 'main' }, { card: b, quantity: 1, board: 'main' }, { card: filler, quantity: 59 - quantity, board: 'main' }];
 const combo: VerifiedCombo = { id: 'two-a', cardOracleIds: ['A','B'], cardNames: ['A','B'], description: 'Package', explanation: 'Package', source: 'Commander Spellbook', requiredQuantities: { A: 2, B: 1 } };
 const options = (value: VerifiedCombo): GenerateOptions => ({ engine: 'offline', archetype: 'Combo', colors: [], comboSynergyContext: { chains: [], verifiedCombos: [value] } });
 
@@ -44,11 +46,11 @@ describe('quantity-aware combo packages', () => {
   });
   it('does not assume written game-state prerequisites are satisfied by card membership', () => {
     const conditional = { ...combo, prerequisites: 'Ten mana available.' };
-    expect(deckComboBonus(entries(2), options({ ...conditional, prerequisitesSatisfied: true }))).toBe(12);
+    expect(deckComboBonus(entries(2), options({ ...conditional, prerequisitesSatisfied: true }))).toBeGreaterThan(0);
     expect(deckComboBonus(entries(2), options(conditional))).toBe(0);
   });
   it('requires all requested copies rather than identity presence alone', () => {
-    expect(deckComboBonus(entries(2), options(combo))).toBe(12);
+    expect(deckComboBonus(entries(2), options(combo))).toBeGreaterThan(0);
     expect(deckComboBonus(entries(1), options(combo))).toBe(0);
   });
 });

@@ -1,3 +1,4 @@
+import type { ComboPlan } from "./comboPlan";
 import type { Archetype } from "../archetype";
 import type { ThemeId } from "../archetypeVocab";
 import type { ManaColor, CardRecord } from "../types";
@@ -229,6 +230,12 @@ export interface GenerateOptions {
     chains: ComboChain[];
     verifiedCombos: VerifiedCombo[];
   };
+  /**
+   * Compiled combo plan (hub / partner / starter classes). Set by the
+   * generator after combo completion; scoring then values assembly
+   * probability and exempts plan pieces from the seed-role veto.
+   */
+  comboPlan?: ComboPlan;
 }
 
 

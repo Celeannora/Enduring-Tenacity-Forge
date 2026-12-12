@@ -3,7 +3,7 @@ import type { CardRecord } from "../../types";
 import type { DeckEntry } from "../../legality";
 import type { GenerateOptions } from "../types";
 import type { VerifiedCombo } from "../comboLookup";
-import { completeAnchoredComboPackages } from "../generator";
+import { buildAnchoredComboPlan, completeAnchoredComboPackages } from "../generator";
 
 function makeCard(name: string, oracleId = `${name}-oracle`): CardRecord {
   return {
@@ -153,5 +153,43 @@ describe("completeAnchoredComboPackages", () => {
     const base = { engine: "offline", format: "standard", archetype: "Midrange", colors: ["B"] } as GenerateOptions;
     const added = completeAnchoredComboPackages(entries, [seed], new Set([seed.oracleId]), base, 3.0, []);
     expect(added).toEqual([]);
+  });
+});
+
+describe("buildAnchoredComboPlan", () => {
+  it("builds a playset hub, a shared partner class and a starter class instead of singletons", () => {
+    const hub = { ...makeCard("Hub"), cmc: 5, manaCost: "{3}{B}{B}", oracleText: "Whenever an opponent loses life, you gain that much life." };
+    const pinned = { ...makeCard("Pinned Partner"), oracleText: "Whenever you gain life, target opponent loses that much life." };
+    const otherA = { ...makeCard("Cheap Partner A"), cmc: 1, manaCost: "{B}" };
+    const otherB = { ...makeCard("Cheap Partner B"), cmc: 2 };
+    const starter = { ...makeCard("Lifegain Starter"), oracleText: "When this enters, you gain 3 life." };
+    const prerequisites = "You have a way to gain life.";
+    const packages = [hub, pinned, otherA, otherB].slice(1).map((partner, i) => ({
+      ...pkg(`p${i}`, [hub, partner], "Commander Spellbook"), prerequisites,
+    }));
+    const entries: DeckEntry[] = [{ card: pinned, quantity: 1, board: "main" }];
+    const used = new Set([pinned.oracleId]);
+    const reasoning: string[] = [];
+    const result = buildAnchoredComboPlan(
+      entries, [hub, otherA, otherB, starter], used, options(packages, [pinned]), 3.0, reasoning,
+    );
+    const qty = (name: string) => entries.find((e) => e.card.name === name)?.quantity ?? 0;
+    expect(result.plan?.hubIds).toEqual([hub.oracleId]);
+    expect(qty("Hub")).toBe(4);
+    // The pinned card sits in the focus list, so its copies may rise to the class budget.
+    expect(qty("Pinned Partner") + qty("Cheap Partner A") + qty("Cheap Partner B")).toBeGreaterThanOrEqual(8);
+    expect(qty("Lifegain Starter")).toBeGreaterThan(0);
+    expect(result.plan?.requireStarter).toBe(true);
+  });
+
+  it("does not build a plan for packages whose prerequisite is unknown", () => {
+    const a = makeCard("Piece A");
+    const b = makeCard("Piece B");
+    const entries: DeckEntry[] = [{ card: a, quantity: 1, board: "main" }];
+    const result = buildAnchoredComboPlan(
+      entries, [a, b], new Set([a.oracleId]),
+      options([{ ...pkg("u", [a, b], "Commander Spellbook"), prerequisites: "A bespoke board state." }], [a]), 3.0, [],
+    );
+    expect(result.plan).toBeUndefined();
   });
 });

@@ -127,9 +127,11 @@ export function assignRoles(card: CardRecord): CardRole[] {
   if (text.includes("search your library for a card") || text.includes("search your library for an")) roles.push("Tutor");
 
   // Ramp
+  // Ramp must pay for itself: a seven-mana planeswalker that can add mana is a
+  // top-end threat, not acceleration.
   if (
-    text.includes("add {") ||
-    (card.producedManaJson && card.producedManaJson !== "[]")
+    (text.includes("add {") || (card.producedManaJson && card.producedManaJson !== "[]")) &&
+    (card.typeLine.includes("Land") || card.cmc <= 4)
   ) roles.push("Ramp");
 
   // Land Fetch

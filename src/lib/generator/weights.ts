@@ -1,5 +1,6 @@
 import { countLandSources } from '../landSources';
 import { isComboPackagePresent } from './comboRequirements';
+import { classCoverageProbability, comboPlanIds, planAssemblyProbability } from "./comboPlan";
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
 import type { Archetype } from "../archetype";
@@ -231,6 +232,11 @@ export function redundantCopyPenalty(card: CardRecord, deckSoFar: DeckEntry[]): 
 function deadCardPenalty(card: CardRecord, roles: CardRole[], options: GenerateOptions, deckSoFar: DeckEntry[] = []): number {
   if (card.typeLine.includes("Land")) return 0;
   let penalty = redundantCopyPenalty(card, deckSoFar);
+  // Cards that can make the controller lose the game on their own (deferred
+  // costs, pacts) carry a standing risk the base power score does not price.
+  if (/\byou lose the game\b/i.test(card.oracleText ?? "")) penalty += 60;
+  // A combo plan already supplies its own top end; extra six-plus drops only slow the assembly turn.
+  if (card.cmc >= 6 && options.comboPlan) penalty += 25;
   if (card.cmc >= 6 && options.archetype !== "Ramp" && options.archetype !== "Control") penalty += 3;
   if (roles.includes("BoardWipe") && (options.archetype === "Aggro" || options.archetype === "Tempo")) penalty += 5;
   if (options.playEnvironment === "bo1" && roles.includes("GraveyardHate") && roles.length === 1) penalty += 2;
@@ -423,6 +429,12 @@ export function cardScoreDetail(
     );
     total = seedResult.final;
     seedSynergyNote = seedResult.note;
+    // Pinned cards and compiled combo-plan pieces are the deck's purpose; the
+    // zero-seed-role veto must never reject the very cards that define it.
+    if (!Number.isFinite(total) && (pinnedOracleIds(options).has(card.oracleId) || comboPlanIds(options.comboPlan).has(card.oracleId))) {
+      total = genericTotal;
+      seedSynergyNote = "Exempt from seed-role veto: pinned or combo-plan piece";
+    }
   }
 
   return {
@@ -881,7 +893,18 @@ function pinnedOracleIds(options: GenerateOptions): Set<string> {
   ]);
 }
 
-/** Whole-deck bonus complements the completion bonus used while choosing cards. */
+/** Weight on the deck-level probability that the combo plan is assembled by turn 6. */
+const PLAN_ASSEMBLY_WEIGHT = 240;
+/** Package presence only counts in full when the pieces are drawn together this often. */
+const FULL_CREDIT_PAIR_PROBABILITY = 0.25;
+
+/**
+ * Whole-deck combo value. Presence alone no longer earns credit: a package of
+ * single copies is almost never assembled, so each package is scaled by the
+ * hypergeometric chance of drawing all its pieces by turn 6, and the compiled
+ * plan adds a term for the chance of drawing every class (hub, partner,
+ * starter). Adding a copy of a bottleneck class therefore always helps.
+ */
 export function deckComboBonus(entries: DeckEntry[], options: GenerateOptions): number {
   const context = options.comboSynergyContext;
   if (!context) return 0;
@@ -889,10 +912,23 @@ export function deckComboBonus(entries: DeckEntry[], options: GenerateOptions): 
   const chainBonus = context.chains
     .filter((chain) => containsAll(present, chain.oracleIds))
     .reduce((sum, chain) => sum + Math.min(8, chain.chainScore * 1.5), 0);
+  const counts = new Map<string, number>();
+  let size = 0;
+  for (const e of entries) {
+    if (e.board !== "main") continue;
+    counts.set(e.card.oracleId, (counts.get(e.card.oracleId) ?? 0) + e.quantity);
+    size += e.quantity;
+  }
+  const planIds = comboPlanIds(options.comboPlan);
   const verifiedBonus = context.verifiedCombos
     .filter((combo) => isComboPackagePresent(combo, entries))
-    .length * 12;
-  return Math.min(32, chainBonus + verifiedBonus);
+    .filter((combo) => !combo.cardOracleIds.every((id) => planIds.has(id)))
+    .reduce((sum, combo) => {
+      const p = size >= 40 ? classCoverageProbability(size, combo.cardOracleIds.map((id) => counts.get(id) ?? 0), 12) : 0;
+      return sum + 12 * Math.min(1, p / FULL_CREDIT_PAIR_PROBABILITY);
+    }, 0);
+  const planBonus = options.comboPlan ? PLAN_ASSEMBLY_WEIGHT * planAssemblyProbability(entries, options.comboPlan) : 0;
+  return Math.min(32, chainBonus + verifiedBonus) + planBonus;
 }
 
 function mainOracleIds(entries: DeckEntry[]): Set<string> {

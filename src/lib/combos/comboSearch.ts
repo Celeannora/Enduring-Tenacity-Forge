@@ -219,7 +219,9 @@ export function toComboPackages(combos: ComboResult[]): VerifiedCombo[] {
         source: combo.confidence === "verified" ? "Commander Spellbook" as const : "Oracle text" as const,
         requiredQuantities,
         prerequisites: combo.prerequisites,
-        prerequisitesSatisfied: true,
+        // Unknown prerequisites are unknown, not satisfied; the combo plan compiles
+        // recognised ones into a starter class.
+        prerequisitesSatisfied: combo.prerequisites?.trim() ? undefined : true,
       };
     });
 }

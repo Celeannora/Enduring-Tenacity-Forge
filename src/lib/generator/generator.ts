@@ -16,7 +16,8 @@ import {
 import { blendRoleTargets, type RoleTarget } from "./roleTargets";
 import { normalizeCompositionTargets, fitInitialCurve, compositionWarnings } from "./compositionTargets";
 import { buildPool } from "./pool";
-import { buildScoreBreakdown, cardScore, deckScore, targetAvgCmcFor } from "./weights";
+import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCmcFor } from "./weights";
+import { compileComboGroups, planAssemblyProbability, producesEvent, type ComboPlan } from "./comboPlan";
 import { optimize, makeRng } from "./optimizer";
 import { generateSideboard } from "./sideboard";
 import { generateColorPieReasons } from "./colorWeights";
@@ -642,7 +643,7 @@ function generateOne(
 
   // ── Phase 1: greedy baseline by role slot, accounting for seed/focus entries ──
   const tentativeAvg = approxAvgCmcForArchetype(target);
-  const targetAvgCmc = targetAvgCmcFor({ ...options, colors: effectiveColors }, tentativeAvg);
+  let targetAvgCmc = targetAvgCmcFor({ ...options, colors: effectiveColors }, tentativeAvg);
   const focusEntries = buildFocusEntries(focusSourceEntries, options, target, targetAvgCmc, reasoning);
   const focusedCards = focusEntries.map((e) => e.card);
 
@@ -728,7 +729,20 @@ function generateOne(
   // role-slot competition outranked the bonus, so the package was never
   // completed. Completing it here is deterministic and explainable, and it
   // runs before role targets are budgeted so the extra slots are accounted for.
-  const anchoredComboAdded = completeAnchoredComboPackages(entries, pool, used, effectiveOptions, targetAvgCmc, reasoning);
+  const comboPlanResult = buildAnchoredComboPlan(entries, pool, used, effectiveOptions, targetAvgCmc, reasoning);
+  if (comboPlanResult.plan) {
+    effectiveOptions = { ...effectiveOptions, comboPlan: comboPlanResult.plan };
+    // A combo plan fixes its own expensive pieces; the filler must stay cheap so
+    // the deck keeps a healthy land-to-spell ratio and early plays.
+    if (options.speed === undefined && targetAvgCmc > 2.9) {
+      reasoning.push(`Combo plan: lowering filler target mana value from ${targetAvgCmc.toFixed(2)} to 2.90`);
+      targetAvgCmc = 2.9;
+    }
+  }
+  const anchoredComboAdded = [
+    ...comboPlanResult.locked,
+    ...completeAnchoredComboPackages(entries, pool, used, effectiveOptions, targetAvgCmc, reasoning),
+  ];
   if (anchoredComboAdded.length > 0) {
     // Treat completed package pieces like locked cards for later budget steps:
     // the mana-base reserve sheds the highest-CMC unlocked nonland first, which
@@ -893,7 +907,11 @@ function generateOne(
   // ── Phase 2: mana base ──
   // Seed lands count toward the total; add dual/nonbasic fixing first, then basics.
   const seedLandTotal = seedLands.reduce((s, e) => s + e.quantity, 0);
-  const landBudget = options.landCountTarget === undefined ? recommendLandCount(entries).recommended : Math.max(seedLandTotal, options.landCountTarget);
+  // Constructed 60-card decks stay inside the stable 23-25 land band unless the
+  // caller asked for a specific count; a higher formula result is capped, not shipped.
+  const landBudget = options.landCountTarget === undefined
+    ? Math.min(recommendLandCount(entries).recommended, isSingletonFormat(options.format) ? 99 : 25)
+    : Math.max(seedLandTotal, options.landCountTarget);
   const idealGeneratedLands = Math.max(0, landBudget - seedLandTotal);
 
   // Guarantee the mana base has room. Without this guard, if locked/seed nonlands already
@@ -1122,7 +1140,11 @@ function generateOne(
   const baselineRoleCounts = roleCountsIn(entries);
   const optimizedRoleCounts = roleCountsIn(finalEntries);
   const regressedRoles = ROLE_ORDER.filter(
-    (slot) => (target[slot] ?? 0) > 0 && (optimizedRoleCounts[slot] ?? 0) < (baselineRoleCounts[slot] ?? 0)
+    // A role only counts as regressed when it fell below BOTH the Phase 1 count
+    // and its target; trimming an oversupplied role is the optimizer working.
+    (slot) =>
+      (target[slot] ?? 0) > 0 &&
+      (optimizedRoleCounts[slot] ?? 0) < Math.min(baselineRoleCounts[slot] ?? 0, target[slot] ?? 0)
   );
   if (regressedRoles.length > 0) {
     reasoning.push(
@@ -1441,6 +1463,10 @@ function generateOne(
   const comboChains = detectComboChains(finalDeckSynergyGraph);
   const verifiedCombos = (effectiveOptions.comboSynergyContext?.verifiedCombos ?? [])
     .filter((combo) => isComboPackagePresent(combo, finalEntries));
+  if (effectiveOptions.comboPlan) {
+    const planProbability = planAssemblyProbability(finalEntries, effectiveOptions.comboPlan);
+    reasoning.push(`Combo plan: ${(planProbability * 100).toFixed(1)}% chance the hub, a partner${effectiveOptions.comboPlan.requireStarter ? " and a starter" : ""} are all in hand by turn 6 on the play (hypergeometric, final deck)`);
+  }
   if (comboChains.length > 0 || verifiedCombos.length > 0) {
     const curatedComplete = verifiedCombos.filter((combo) => combo.source === "Commander Spellbook").length;
     const localComplete = verifiedCombos.length - curatedComplete;
@@ -2239,6 +2265,8 @@ export function completeAnchoredComboPackages(
   const planned = packages
     .filter((pkg) => pkg.prerequisitesSatisfied !== false)
     .filter((pkg) => pkg.cardOracleIds.some((id) => pinned.has(id)))
+    // Two-card packages sharing a plan hub are already covered, at playset depth, by the combo plan.
+    .filter((pkg) => !pkg.cardOracleIds.some((id) => options.comboPlan?.hubIds.includes(id)))
     .map((pkg) => ({ pkg, missing: pkg.cardOracleIds.filter((id) => !used.has(id)) }))
     .filter(({ missing }) => missing.length > 0 && missing.every((id) => poolById.has(id)))
     .sort((a, b) => a.missing.length - b.missing.length || a.pkg.id.localeCompare(b.pkg.id));
@@ -2265,4 +2293,114 @@ export function completeAnchoredComboPackages(
     }
   }
   return added;
+}
+
+
+const PLAN_PARTNER_COPIES = 8;
+const PLAN_STARTER_COPIES = 6;
+
+/**
+ * Copy-aware combo completion. Two-card packages are grouped around their
+ * shared (hub) card; every card completing a package with the hub is a
+ * substitutable partner. The hub gets a full playset, partners share a class
+ * budget (cheapest and best-scoring first), and when the packages declare a
+ * prerequisite a cheap starter class is added. Copies are raised on focus
+ * cards (and on seeds only under "strong-preference"); a locked-core seed
+ * keeps its imported quantity and the plan reports the resulting odds.
+ */
+export function buildAnchoredComboPlan(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  used: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+): { plan?: ComboPlan; locked: string[] } {
+  const packages = options.comboSynergyContext?.verifiedCombos ?? [];
+  const seedIds = new Set((options.seedEntries ?? []).map((e) => e.card.oracleId));
+  const focusIds = new Set((options.focusEntries ?? []).map((e) => e.card.oracleId));
+  const pinned = new Set([...seedIds, ...focusIds]);
+  if (packages.length === 0 || pinned.size === 0) return { locked: [] };
+
+  const cards = new Map<string, CardRecord>(pool.map((c) => [c.oracleId, c]));
+  for (const e of entries) cards.set(e.card.oracleId, e.card);
+  for (const e of [...(options.seedEntries ?? []), ...(options.focusEntries ?? [])]) cards.set(e.card.oracleId, e.card);
+  const groups = compileComboGroups(packages, pinned, (id) => cards.has(id), 2, (id) => cards.get(id)?.oracleText ?? "");
+  if (groups.length === 0) return { locked: [] };
+
+  const raisable = (id: string) => focusIds.has(id) || (seedIds.has(id) && options.seedPolicy === "strong-preference");
+  const generic = (card: CardRecord) => {
+    const d = cardScoreDetail(card, entries, options, targetAvgCmc);
+    return Number.isFinite(d.genericTotal ?? NaN) ? (d.genericTotal as number) : -Infinity;
+  };
+  const capFor = (card: CardRecord) => {
+    const cap = Math.min(maxCopiesForCard(card, options.format), 4);
+    return card.typeLine.includes("Legendary") ? Math.min(cap, 2) : cap;
+  };
+  const setQuantity = (card: CardRecord, target: number): number => {
+    const existing = entries.find((e) => e.board === "main" && e.card.oracleId === card.oracleId);
+    if (existing) {
+      if (raisable(card.oracleId) && existing.quantity < target) existing.quantity = target;
+      return existing.quantity;
+    }
+    entries.push({ card, quantity: target, board: "main" });
+    used.add(card.oracleId);
+    return target;
+  };
+
+  const plan: ComboPlan = { hubIds: [], partnerIds: [], starterIds: [], requireStarter: false };
+  const locked: string[] = [];
+  for (const group of groups) {
+    const hub = cards.get(group.hubId);
+    if (!hub) continue;
+    const hubQty = setQuantity(hub, capFor(hub));
+    plan.hubIds.push(hub.oracleId);
+    locked.push(hub.oracleId);
+
+    const ranked = group.partnerIds
+      .map((id) => cards.get(id))
+      .filter((c): c is CardRecord => !!c)
+      .filter((c) => pinned.has(c.oracleId) || Number.isFinite(generic(c)))
+      .sort((a, b) =>
+        Number(pinned.has(b.oracleId)) - Number(pinned.has(a.oracleId)) ||
+        a.cmc - b.cmc || generic(b) - generic(a) || a.name.localeCompare(b.name));
+    let partnerCopies = 0;
+    const partnerNames: string[] = [];
+    const budget = Math.min(PLAN_PARTNER_COPIES, Math.max(hubQty * 2, 4));
+    for (const partner of ranked) {
+      if (partnerCopies >= budget) break;
+      const qty = setQuantity(partner, Math.min(capFor(partner), budget - partnerCopies));
+      partnerCopies += qty;
+      plan.partnerIds.push(partner.oracleId);
+      locked.push(partner.oracleId);
+      partnerNames.push(`${qty} ${partner.name}`);
+    }
+
+    if (group.requireStarter && group.events.length > 0) {
+      plan.requireStarter = true;
+      const planned = new Set([...plan.hubIds, ...plan.partnerIds]);
+      const starters = pool
+        .filter((c) => !planned.has(c.oracleId) && !used.has(c.oracleId))
+        .filter((c) => !c.typeLine.includes("Land") && c.cmc <= 3)
+        .filter((c) => group.events.some((ev) => producesEvent(c.oracleText ?? "", ev)))
+        .filter((c) => Number.isFinite(generic(c)))
+        .sort((a, b) => generic(b) - generic(a) || a.cmc - b.cmc || a.name.localeCompare(b.name));
+      let starterCopies = 0;
+      const starterNames: string[] = [];
+      for (const starter of starters) {
+        if (starterCopies >= PLAN_STARTER_COPIES) break;
+        const qty = setQuantity(starter, Math.min(3, capFor(starter), PLAN_STARTER_COPIES - starterCopies));
+        starterCopies += qty;
+        plan.starterIds.push(starter.oracleId);
+        locked.push(starter.oracleId);
+        starterNames.push(`${qty} ${starter.name}`);
+      }
+      reasoning.push(`Combo plan starters (${group.events.join("/")} producers, MV <= 3): ${starterNames.join(", ") || "none available in pool"}`);
+    }
+    reasoning.push(
+      `Combo plan: hub ${hubQty} ${hub.name}; ${partnerCopies} interchangeable partner cop${partnerCopies === 1 ? "y" : "ies"} (${partnerNames.join(", ")}) across ${group.packageIds.length} package(s)`,
+    );
+  }
+  if (plan.requireStarter && plan.starterIds.length === 0) reasoning.push("Combo plan: no starter available in the pool; the loop cannot be started");
+  return { plan, locked };
 }
