@@ -4,6 +4,7 @@
  */
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
+import { answerCoverage, isNarrowAnswer } from "./playability";
 
 export type InteractionKind = "spot" | "edict" | "sweeper" | "counter" | "none";
 
@@ -64,7 +65,7 @@ export function interactionValue(card: CardRecord, profile?: MetaProfile): numbe
   const speed = info.cmc <= 2 ? 1.25 : info.cmc === 3 ? 1 : info.cmc === 4 ? 0.75 : 0.45;
   const instant = info.instant ? 1.15 : 1;
   const wardDiscount = info.kind === "spot" ? 1 - 0.5 * (profile?.protectedShare ?? 0) : 1;
-  return base * speed * instant * wardDiscount;
+  return base * speed * instant * wardDiscount * answerCoverage(card);
 }
 
 export function isCheapInteraction(card: CardRecord): boolean {
@@ -109,7 +110,10 @@ export interface InteractionCounts {
 export function countInteraction(entries: DeckEntry[]): InteractionCounts {
   const out: InteractionCounts = { total: 0, cheap: 0, instant: 0, sweeper: 0 };
   for (const e of entries) {
-    if (e.board !== "main" || interactionValue(e.card) <= 0) continue;
+    // Answers that reach under 60% of a generic threat distribution (for example
+    // "mana value 2 or less") do not count toward the floors: they are dead cards
+    // against anything bigger, however cheap they look on paper.
+    if (e.board !== "main" || interactionValue(e.card) <= 0 || isNarrowAnswer(e.card)) continue;
     out.total += e.quantity;
     if (isCheapInteraction(e.card)) out.cheap += e.quantity;
     if (isInstantInteraction(e.card)) out.instant += e.quantity;

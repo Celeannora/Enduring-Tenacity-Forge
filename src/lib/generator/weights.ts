@@ -1,3 +1,4 @@
+import { isCardFlow, isConditional, isManaSink, standaloneValue, STANDALONE_FLOOR } from "./playability";
 import { countLandSources } from '../landSources';
 import { isComboPackagePresent } from './comboRequirements';
 import { interactionScoreTerm, interactionValue } from "./interaction";
@@ -325,6 +326,34 @@ export interface CardScoreDetail {
   seedAdjustment?: number;
 }
 
+/**
+ * Human-playability adjustment, name-free. Bodies that do little alone, cards
+ * whose text needs another event, and decks short on card flow are all things a
+ * win-rate gauntlet hides but a player feels every game.
+ */
+export function playabilityScoreTerm(card: CardRecord, deckSoFar: DeckEntry[]): number {
+  if (card.typeLine.includes("Land")) return 0;
+  let term = 0;
+  const isBody = /creature/i.test(card.typeLine.split("//")[0]);
+  const flow = isCardFlow(card);
+  const answer = interactionValue(card) > 0;
+  const v = standaloneValue(card);
+  if (isBody && !flow && !answer && v < STANDALONE_FLOOR) term -= (STANDALONE_FLOOR - v) * 30;
+  if (isConditional(card)) {
+    const condCopies = deckSoFar.reduce((n, e) => n + (e.board === "main" && isConditional(e.card) ? e.quantity : 0), 0);
+    term -= Math.min(18, 5 + 1.5 * condCopies);
+  }
+  if (flow) {
+    const flowCopies = deckSoFar.reduce((n, e) => n + (e.board === "main" && isCardFlow(e.card) ? e.quantity : 0), 0);
+    if (flowCopies < 6) term += 10;
+  }
+  if (isManaSink(card)) {
+    const sinks = deckSoFar.reduce((n, e) => n + (e.board === "main" && isManaSink(e.card) ? e.quantity : 0), 0);
+    if (sinks < 3) term += 5;
+  }
+  return term;
+}
+
 export function cardScoreDetail(
   card: CardRecord,
   deckSoFar: DeckEntry[],
@@ -389,7 +418,9 @@ export function cardScoreDetail(
     : 0;
   const scenarioZeroCoverageWarning = scenarioRobustness?.zeroCoverage ?? false;
 
+  const playabilityTerm = playabilityScoreTerm(card, deckSoFar);
   const genericTotal =
+    playabilityTerm +
     rolePowerContribution +
     directionalContribution +
     compositionBonus +

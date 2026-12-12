@@ -1,3 +1,4 @@
+import { isCardFlow, isConditional, isManaSink, isNarrowAnswer, playabilityReport, standaloneValue, STANDALONE_FLOOR } from "./playability";
 import type { CardRecord, ManaColor } from "../types";
 import type { DeckEntry } from "../legality";
 import { BASIC_LAND_NAMES, maxCopiesForCard } from "../legality";
@@ -1387,6 +1388,8 @@ function generateOne(
   // Copy passes above can undo the floors; restore them and measure the result.
   finalEntries = reconcileFloors(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
     enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
+  finalEntries = repairPlayability(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
+    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
   const surrogate = surrogateMetrics(finalEntries, { trials: 1500, plan: effectiveOptions.comboPlan });
   reasoning.push(
     `Early-game surrogate (${surrogate.trials} games): play by T2 ${(surrogate.playByTurn2 * 100).toFixed(0)}%, mana used T1-5 ${(surrogate.manaEfficiency * 100).toFixed(0)}%, land stumble ${(surrogate.stumbleRate * 100).toFixed(0)}%, answer by T4 ${(surrogate.answerByTurn4 * 100).toFixed(0)}%, two answers by T5 ${(surrogate.twoAnswersByTurn5 * 100).toFixed(0)}%` +
@@ -2539,4 +2542,134 @@ export function enforceInteractionFloor(
   reasoning.push(
     `Interaction floor (field pressure ${(Math.min(1, options.metaProfile?.pressure ?? 0) * 100).toFixed(0)}%): target ${target.total} total / ${target.cheap} cheap / ${target.instant} instant / ${target.sweeper} sweeper; had ${before.total}/${before.cheap}/${before.instant}/${before.sweeper}, now ${after.total}/${after.cheap}/${after.instant}/${after.sweeper} after ${swapped} swap(s)`,
   );
+}
+
+
+/**
+ * Final human-playability gate. Trades the worst offenders (narrow answers over
+ * the cap, gated cards beyond the conditional budget, bodies that do nothing
+ * alone, orphan one-ofs) for the best-scoring cards that do not share the flaw,
+ * preferring card flow and mana sinks while the deck is short of them. Locked
+ * cards are never touched. Bounded, deterministic, and name-free.
+ */
+export function repairPlayability(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  lockedIds: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+  landFloor: (list: DeckEntry[]) => void,
+): DeckEntry[] {
+  const size = generationMainboardSize(options);
+  const isAnswer = (c: CardRecord) => interactionValue(c) > 0;
+  const rep = () => playabilityReport(entries, { archetype: options.archetype, deckSize: size, isAnswer, locked: lockedIds });
+  const before = rep();
+  if (before.issues.length === 0) {
+    reasoning.push("Playability gate: no issues");
+    return entries;
+  }
+  const inDeck = (id: string) => entries.find((e) => e.board === "main" && e.card.oracleId === id);
+  const cap = (card: CardRecord) => Math.min(maxCopiesForCard(card, options.format), 4);
+  const scoreOf = (c: CardRecord) => {
+    const s = cardScore(c, entries, options, targetAvgCmc);
+    return Number.isFinite(s) ? s : -1e9;
+  };
+  let swaps = 0;
+  for (let step = 0; step < 16; step++) {
+    const r = rep();
+    if (r.issues.length === 0) break;
+    const scale = size / 60;
+    const flowNeed = Math.round((options.archetype === "Aggro" ? 3 : options.archetype === "Control" ? 8 : 6) * scale);
+    const needFlow = r.flowCopies < flowNeed;
+    const narrowOver = r.narrowAnswerCopies > Math.max(2, Math.round(4 * scale));
+    const condOver = r.conditionalShare > 0.4;
+    const chaffOver = r.chaffShare > 0.1;
+    const needSink = r.sinkCopies < 3;
+    const main = entries.filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId));
+    const flaw = (e: DeckEntry): number => {
+      const c = e.card;
+      let f = 0;
+      if (narrowOver && isAnswer(c) && isNarrowAnswer(c)) f += 3;
+      if (condOver && isConditional(c)) f += 2;
+      if (chaffOver && /creature/i.test(c.typeLine.split("//")[0]) && !isAnswer(c) && !isCardFlow(c) && standaloneValue(c) < STANDALONE_FLOOR) f += 2;
+      if (r.orphanOneOfs > 0 && e.quantity === 1 && !isCardFlow(c) && !isAnswer(c)) f += 1;
+      return f;
+    };
+    const victims = main
+      .map((e) => ({ e, f: flaw(e), s: scoreOf(e.card) }))
+      .filter((x) => x.f > 0 || (needFlow || needSink) && x.s < 0)
+      .sort((a, b) => b.f - a.f || a.s - b.s || a.e.card.oracleId.localeCompare(b.e.card.oracleId));
+    const victim = victims[0]?.e;
+    if (!victim) break;
+    const ok = (c: CardRecord) =>
+      !c.typeLine.includes("Land") &&
+      c.oracleId !== victim.card.oracleId &&
+      (inDeck(c.oracleId)?.quantity ?? 0) < cap(c) &&
+      !isConditional(c) &&
+      !(isAnswer(c) && isNarrowAnswer(c)) &&
+      standaloneValue(c) >= STANDALONE_FLOOR &&
+      Number.isFinite(cardScore(c, entries, options, targetAvgCmc));
+    const wanted = (c: CardRecord) => (needFlow && isCardFlow(c)) || (needSink && isManaSink(c)) || (narrowOver && isAnswer(c));
+    const candidates = pool.filter(ok).sort((a, b) => scoreOf(b) - scoreOf(a) || a.oracleId.localeCompare(b.oracleId));
+    const pick = candidates.find(wanted) ?? candidates[0];
+    if (!pick) break;
+    victim.quantity -= 1;
+    if (victim.quantity <= 0) entries.splice(entries.indexOf(victim), 1);
+    const existing = inDeck(pick.oracleId);
+    if (existing) existing.quantity += 1;
+    else entries.push({ card: pick, quantity: 1, board: "main" });
+    swaps++;
+  }
+  landFloor(entries);
+  const after = rep();
+  reasoning.push(
+    `Playability gate: ${swaps} swap(s); narrow answers ${before.narrowAnswerCopies}->${after.narrowAnswerCopies}, conditional ${(before.conditionalShare * 100).toFixed(0)}%->${(after.conditionalShare * 100).toFixed(0)}%, chaff ${(before.chaffShare * 100).toFixed(0)}%->${(after.chaffShare * 100).toFixed(0)}%, card flow ${before.flowCopies}->${after.flowCopies}, mana sinks ${before.sinkCopies}->${after.sinkCopies}` +
+      (after.issues.length ? `; unresolved: ${after.issues.join(", ")}` : ""),
+  );
+  return entries;
+}
+
+export interface ColorExploration {
+  colors: string[];
+  issues: number;
+  deckScore: number;
+  chosen: boolean;
+}
+
+/**
+ * Seeds often sit in one or two colours whose Standard pool is too shallow for a
+ * playable deck (few unrestricted answers, little card flow). Build the seed
+ * colours and every single-colour extension, then keep the build with the fewest
+ * playability issues, breaking ties by deck score. Deterministic and name-free.
+ */
+export function generateDeckExploringColors(
+  options: GenerateOptions,
+  allCards: CardRecord[],
+): { result: GenerateResult; explored: ColorExploration[] } {
+  const baseColors = (options.colors ?? []) as ManaColor[];
+  const all: ManaColor[] = ["W", "U", "B", "R", "G"];
+  const variants: ManaColor[][] = [baseColors];
+  if (baseColors.length > 0 && baseColors.length < 3) {
+    for (const c of all) if (!baseColors.includes(c)) variants.push([...baseColors, c]);
+  }
+  const size = generationMainboardSize(options);
+  const scored = variants.map((colors) => {
+    const result = generateDeck({ ...options, colors }, allCards);
+    const report = playabilityReport(result.entries, {
+      archetype: options.archetype,
+      deckSize: size,
+      isAnswer: (c) => interactionValue(c) > 0,
+      locked: new Set(options.focusEntries?.map((e) => e.card.oracleId) ?? options.seedEntries?.map((e) => e.card.oracleId) ?? []),
+    });
+    return { colors, result, issues: report.issues.length, deckScore: result.diagnostics.deckScore };
+  });
+  const best = [...scored].sort((a, b) => a.issues - b.issues || b.deckScore - a.deckScore || a.colors.join("").localeCompare(b.colors.join("")))[0];
+  best.result.diagnostics.reasoning.push(
+    `Color exploration: ${scored.map((s) => `${s.colors.join("")} ${s.issues} issue(s)/score ${s.deckScore.toFixed(0)}`).join("; ")}; chose ${best.colors.join("")}`,
+  );
+  return {
+    result: best.result,
+    explored: scored.map((s) => ({ colors: s.colors, issues: s.issues, deckScore: s.deckScore, chosen: s === best })),
+  };
 }
