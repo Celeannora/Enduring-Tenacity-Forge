@@ -92,7 +92,8 @@ export function isCheapDrawOrRamp(card: Pick<CardRecord, "cmc" | "typeLine" | "o
  */
 export type LandCountInput = ReadonlyArray<{ quantity: number; card: Pick<CardRecord, "cmc" | "typeLine" | "oracleText" | "producedManaJson" | "layout"> }>;
 
-export function recommendLandCount(entries: LandCountInput): LandRecommendation {
+export function recommendLandCount(entries: LandCountInput, deckSize = 60): LandRecommendation {
+  const large = deckSize >= 80;
   const nonlands = entries.filter(
     e => !e.card.typeLine.includes("Land")
   );
@@ -106,7 +107,8 @@ export function recommendLandCount(entries: LandCountInput): LandRecommendation 
   const avgMV = totalCmc / totalNonlandCards;
 
   const adjustments: string[] = [];
-  const raw = 19.59 + 1.9 * avgMV;
+  // Karsten's 99-card fit for singleton formats; his 60-card fit otherwise.
+  const raw = large ? 31.42 + 3.13 * avgMV - 4 : 19.59 + 1.9 * avgMV;
   adjustments.push(`${raw.toFixed(1)} from the average mana value (${avgMV.toFixed(2)})`);
 
   const cheap = nonlands.filter(e => isCheapDrawOrRamp(e.card)).reduce((s, e) => s + e.quantity, 0);
@@ -130,12 +132,14 @@ export function recommendLandCount(entries: LandCountInput): LandRecommendation 
   }
 
   let base = Math.round(exact);
-  base = Math.max(18, Math.min(27, base));
+  const lo = large ? 30 : 18;
+  const hi = large ? 42 : 27;
+  base = Math.max(lo, Math.min(hi, base));
 
   return {
     recommended: base,
-    rangeMin: Math.max(18, base - 1),
-    rangeMax: Math.min(27, base + 1),
+    rangeMin: Math.max(lo, base - 1),
+    rangeMax: Math.min(hi, base + 1),
     avgManaValue: Math.round(avgMV * 100) / 100,
     adjustments
   };

@@ -82,3 +82,16 @@ describe("combo plan", () => {
     expect(classCoverageProbability(60, [0, 4], 12)).toBe(0);
   });
 });
+
+describe("multi-route assembly", () => {
+  it("does not credit cross-route pairs", async () => {
+    const { planAssemblyProbability, classCoverageProbability } = await import("../comboPlan");
+    const mk = (id: string, q: number) => ({ card: { oracleId: id, cmc: 3, typeLine: "Creature", oracleText: "" } as never, quantity: q, board: "main" as const });
+    const entries = [mk("A", 4), mk("B", 4), mk("C", 4), mk("D", 4), { card: { oracleId: "L", cmc: 0, typeLine: "Basic Land", oracleText: "" } as never, quantity: 44, board: "main" as const }];
+    const plan = { hubIds: ["A", "C"], partnerIds: ["B", "D"], starterIds: [], requireStarter: false, events: [], groups: [{ hubIds: ["A"], partnerIds: ["B"] }, { hubIds: ["C"], partnerIds: ["D"] }] };
+    const p = planAssemblyProbability(entries, plan as never, 2);
+    const single = classCoverageProbability(60, [4, 4], 2);
+    expect(p).toBeLessThan(2 * single + 1e-9);
+    expect(p).toBeCloseTo(2 * single, 6); // two draws cannot complete both routes
+  });
+});

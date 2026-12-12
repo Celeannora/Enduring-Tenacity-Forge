@@ -5,7 +5,7 @@
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
 
-export type InteractionKind = "spot" | "edict" | "sweeper" | "none";
+export type InteractionKind = "spot" | "edict" | "sweeper" | "counter" | "none";
 
 export interface InteractionInfo {
   kind: InteractionKind;
@@ -26,8 +26,9 @@ export interface MetaProfile {
 }
 
 const SWEEPER = /(?:creatures your opponents control|all creatures|each creature|each other creature) get -[\dx]+\/-[\dx]+|destroy all creatures|deals? [\dx]+ damage to each creature/;
-const SPOT = /(?:destroy|exile) target [^.]*?\b(?:creature|nonland permanent|permanent)\b|target creature [^.]*?gets? -[\dx]+\/-[\dx]+|deals? [\dx]+ damage to (?:target creature|any target|target creature or planeswalker)/;
+const SPOT = /(?:destroy|exile) target [^.]*?\b(?:creature|nonland permanent|permanent)\b(?! you control)|target creature (?!you control)[^.]*?gets? -(?:[2-9]|x)\/-(?:[2-9]|x)|deals? [\dx]+ damage to (?:target creature|any target|target creature or planeswalker)/;
 const EDICT = /(?:target opponent|each opponent|target player) sacrifices (?:a|an|another) [^.]*creature/;
+const COUNTER = /counter target [^.]*spell/;
 const SELF_DRAIN = /\byou lose [\dx]+ life\b|\bpay [\dx]+ life\b/;
 
 const cache = new Map<string, InteractionInfo>();
@@ -39,11 +40,17 @@ export function classifyInteraction(card: CardRecord): InteractionInfo {
   const text = (card.oracleText ?? "").toLowerCase();
   let kind: InteractionKind = "none";
   if (!card.typeLine.includes("Land")) {
-    if (SWEEPER.test(text)) kind = "sweeper";
+    if (COUNTER.test(text)) kind = "counter";
+    else if (SWEEPER.test(text)) kind = "sweeper";
     else if (SPOT.test(text)) kind = "spot";
     else if (EDICT.test(text)) kind = "edict";
   }
-  const info = { kind, instant: /\binstant\b/i.test(card.typeLine) || /\bflash\b/i.test(text), cmc: card.cmc };
+  // Face-aware: only the front face's type and keywords decide timing. An Adventure
+  // instant half attached to a creature does not make the creature's ETB instant-speed.
+  const frontType = card.typeLine.split("//")[0];
+  const ownsTiming = card.typeLine.includes("//") && /adventure/i.test(card.typeLine) ? false : true;
+  const instant = /\binstant\b/i.test(frontType) || (ownsTiming && /\bflash\b/i.test(text));
+  const info = { kind, instant, cmc: card.cmc };
   cache.set(key, info);
   return info;
 }
@@ -52,8 +59,8 @@ export function classifyInteraction(card: CardRecord): InteractionInfo {
 export function interactionValue(card: CardRecord, profile?: MetaProfile): number {
   const info = classifyInteraction(card);
   if (info.kind === "none") return 0;
-  if (info.kind === "sweeper" && info.cmc > 4) return 0;
-  const base = info.kind === "spot" ? 1 : info.kind === "sweeper" ? 0.9 : 0.55;
+  if (info.kind === "sweeper" && info.cmc > 6) return 0;
+  const base = info.kind === "spot" ? 1 : info.kind === "sweeper" ? 0.9 : info.kind === "counter" ? 0.7 : 0.55;
   const speed = info.cmc <= 2 ? 1.25 : info.cmc === 3 ? 1 : info.cmc === 4 ? 0.75 : 0.45;
   const instant = info.instant ? 1.15 : 1;
   const wardDiscount = info.kind === "spot" ? 1 - 0.5 * (profile?.protectedShare ?? 0) : 1;

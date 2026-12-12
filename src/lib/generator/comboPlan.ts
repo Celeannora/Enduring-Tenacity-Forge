@@ -123,6 +123,8 @@ export interface ComboPlan {
   requireStarter: boolean;
   /** Events the loop can be started with; any cheap producer in the deck counts as a starter. */
   events: ComboEvent[];
+  /** Independent alternative routes; the plan is assembled when ANY group is complete. */
+  groups?: Array<{ hubIds: string[]; partnerIds: string[] }>;
 }
 
 export function comboPlanIds(plan: ComboPlan | undefined): Set<string> {
@@ -164,17 +166,28 @@ export function planAssemblyProbability(entries: DeckEntry[], plan: ComboPlan, d
   }
   if (size < 40) return 0;
   const sum = (ids: string[]) => ids.reduce((s, id) => s + (counts.get(id) ?? 0), 0);
-  const classes = [sum(plan.hubIds), sum(plan.partnerIds)];
+  const routes = plan.groups && plan.groups.length > 0 ? plan.groups : [{ hubIds: plan.hubIds, partnerIds: plan.partnerIds }];
+  let starters = 0;
   if (plan.requireStarter) {
     // Every cheap producer in the deck starts the loop, planned or not.
     const planned = new Set([...plan.hubIds, ...plan.partnerIds]);
-    let starters = 0;
     for (const e of entries) {
       if (e.board !== "main" || planned.has(e.card.oracleId) || e.card.cmc > 3 || e.card.typeLine.includes("Land")) continue;
       const text = e.card.oracleText ?? "";
       if (plan.events.some((ev) => producesEvent(text, ev))) starters += e.quantity;
     }
-    classes.push(starters);
   }
-  return classCoverageProbability(size, classes, draws);
+  const classesFor = (group: Array<{ hubIds: string[]; partnerIds: string[] }>) => {
+    const classes = group.flatMap((g) => [sum(g.hubIds), sum(g.partnerIds)]);
+    if (plan.requireStarter) classes.push(starters);
+    return classes;
+  };
+  // P(any route completes) by inclusion-exclusion over routes. Routes are disjoint
+  // card sets, so a hub from one route never pairs with a partner from another.
+  let total = 0;
+  for (let mask = 1; mask < 1 << routes.length; mask++) {
+    const chosen = routes.filter((_, i) => mask & (1 << i));
+    total += (chosen.length % 2 === 1 ? 1 : -1) * classCoverageProbability(size, classesFor(chosen), draws);
+  }
+  return Math.max(0, Math.min(1, total));
 }

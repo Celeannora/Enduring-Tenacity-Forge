@@ -71,3 +71,16 @@ describe("speed classes", () => {
     expect(isEarlySweeper(card("P", "Destroy all creatures.", 5, "Sorcery"))).toBe(false);
   });
 });
+
+describe("taxonomy corrections", () => {
+  it("counts counterspells, ignores -1/-1 tricks and own-creature targets, keeps wraths up to MV6", () => {
+    expect(classifyInteraction(card("Q", "Counter target spell.", 2)).kind).toBe("counter");
+    expect(classifyInteraction(card("R", "Target creature gets -1/-1 until end of turn.", 1)).kind).toBe("none");
+    expect(classifyInteraction(card("S", "Exile target creature you control, then return it.", 2)).kind).toBe("none");
+    expect(interactionValue(card("T", "Destroy all creatures.", 5, "Sorcery"), profile)).toBeGreaterThan(0);
+  });
+  it("does not give an Adventure creature the instant timing of its other half", () => {
+    const c = card("U", "Target creature gets -3/-3 until end of turn.", 3, "Creature — Human // Instant — Adventure");
+    expect(classifyInteraction(c).instant).toBe(false);
+  });
+});

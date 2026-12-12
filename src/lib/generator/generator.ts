@@ -348,7 +348,7 @@ function generateOne(
   // lock in enough nonland copies to starve the *real* land budget (which is
   // usually 18-25, not 10), producing legal-but-unplayable decks with as few
   // as 10 lands even though nothing downstream was technically broken.
-  const earlyLandEstimate = options.landCountTarget ?? (seedEntries.length > 0 ? recommendLandCount(seedEntries).recommended : 0);
+  const earlyLandEstimate = options.landCountTarget ?? (seedEntries.length > 0 ? recommendLandCount(seedEntries, targetMainboardSize).recommended : 0);
   const seedLandReserve = options.landCountTarget === undefined ? Math.max(ABSOLUTE_MINIMUM_LANDS, earlyLandEstimate) : earlyLandEstimate;
 
   // ── Seed overflow guard (synergy-aware) ──────────────────────────────────
@@ -923,7 +923,7 @@ function generateOne(
   // Constructed 60-card decks stay inside the stable 23-25 land band unless the
   // caller asked for a specific count; a higher formula result is capped, not shipped.
   const landBudget = options.landCountTarget === undefined
-    ? Math.min(recommendLandCount(entries).recommended, isSingletonFormat(options.format) ? 99 : 25)
+    ? Math.min(recommendLandCount(entries, targetMainboardSize).recommended, isSingletonFormat(options.format) ? 99 : 25)
     : Math.max(seedLandTotal, options.landCountTarget);
   const idealGeneratedLands = Math.max(0, landBudget - seedLandTotal);
 
@@ -2363,13 +2363,15 @@ export function buildAnchoredComboPlan(
     return target;
   };
 
-  const plan: ComboPlan = { hubIds: [], partnerIds: [], starterIds: [], requireStarter: false, events: [] };
+  const plan: ComboPlan = { hubIds: [], partnerIds: [], starterIds: [], requireStarter: false, events: [], groups: [] };
   const locked: string[] = [];
   for (const group of groups) {
     const hub = cards.get(group.hubId);
     if (!hub) continue;
     const hubQty = setQuantity(hub, capFor(hub));
     plan.hubIds.push(hub.oracleId);
+    const planGroup = { hubIds: [hub.oracleId], partnerIds: [] as string[] };
+    plan.groups?.push(planGroup);
     locked.push(hub.oracleId);
 
     const ranked = group.partnerIds
@@ -2387,6 +2389,7 @@ export function buildAnchoredComboPlan(
       const qty = setQuantity(partner, Math.min(capFor(partner), budget - partnerCopies));
       partnerCopies += qty;
       plan.partnerIds.push(partner.oracleId);
+      planGroup.partnerIds.push(partner.oracleId);
       locked.push(partner.oracleId);
       partnerNames.push(`${qty} ${partner.name}`);
     }
@@ -2446,7 +2449,10 @@ export function enforceInteractionFloor(
   const candidates = pool
     .filter((c) => interactionValue(c, options.metaProfile) > 0)
     .filter((c) => Number.isFinite(cardScore(c, entries, options, targetAvgCmc)))
-    .sort((a, b) => interactionValue(b, options.metaProfile) - interactionValue(a, options.metaProfile) || a.name.localeCompare(b.name));
+    .sort((a, b) =>
+      interactionValue(b, options.metaProfile) - interactionValue(a, options.metaProfile) ||
+      cardScore(b, entries, options, targetAvgCmc) - cardScore(a, entries, options, targetAvgCmc) ||
+      a.oracleId.localeCompare(b.oracleId));
   let swapped = 0;
   for (let guard = 0; guard < 24; guard++) {
     const now = countInteraction(entries);
