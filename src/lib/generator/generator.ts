@@ -2608,11 +2608,15 @@ export function repairPlayability(
       (inDeck(c.oracleId)?.quantity ?? 0) < cap(c) &&
       !isConditional(c) &&
       !(isAnswer(c) && isNarrowAnswer(c)) &&
-      standaloneValue(c) >= STANDALONE_FLOOR &&
-      Number.isFinite(cardScore(c, entries, options, targetAvgCmc));
+      standaloneValue(c) >= STANDALONE_FLOOR;
     const wanted = (c: CardRecord) => (needFlow && isCardFlow(c)) || (needSink && isManaSink(c)) || (narrowOver && isAnswer(c));
-    const candidates = pool.filter(ok).sort((a, b) => scoreOf(b) - scoreOf(a) || a.oracleId.localeCompare(b.oracleId));
-    const pick = candidates.find(wanted) ?? candidates[0];
+    // Score each candidate once per step (cardScore is the expensive call).
+    const scored = pool
+      .filter(ok)
+      .map((c) => ({ c, s: scoreOf(c) }))
+      .filter((x) => x.s > -1e8)
+      .sort((a, b) => b.s - a.s || a.c.oracleId.localeCompare(b.c.oracleId));
+    const pick = (scored.find((x) => wanted(x.c)) ?? scored[0])?.c;
     if (!pick) break;
     victim.quantity -= 1;
     if (victim.quantity <= 0) entries.splice(entries.indexOf(victim), 1);
