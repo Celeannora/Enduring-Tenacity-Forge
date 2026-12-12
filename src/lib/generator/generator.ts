@@ -263,6 +263,9 @@ function generateOne(
   allCards: CardRecord[],
   seed: number
 ): GenerateResult {
+  // Canonical pool order: ties between equal scores are resolved by stable ids, so the
+  // same pool in any input order builds the same deck.
+  allCards = [...allCards].sort((a, b) => a.oracleId.localeCompare(b.oracleId) || a.id.localeCompare(b.id));
   const reasoning: string[] = [];
   const composition = normalizeCompositionTargets(options);
   if (composition) options = { ...options, ...composition };
@@ -1187,7 +1190,7 @@ function generateOne(
   const idealQty = (e: DeckEntry): number => {
     const cap = Math.min(maxCopiesForCard(e.card, effectiveOptions.format), 4);
     const roles = assignRoles(e.card);
-    if (roles.includes("BoardWipe")) return Math.min((interactionTarget(effectiveOptions.metaProfile)?.sweeper ?? 0) > 0 ? 2 : 1, cap);
+    if (roles.includes("BoardWipe")) return Math.min((interactionTarget(effectiveOptions.metaProfile, effectiveOptions.archetype, targetMainboardSize)?.sweeper ?? 0) > 0 ? 2 : 1, cap);
     if (isThreat(roles) && e.card.cmc <= 2) return Math.min(4, cap);
     return Math.min(3, cap);
   };
@@ -2392,7 +2395,7 @@ export function buildAnchoredComboPlan(
       .filter((c) => pinned.has(c.oracleId) || Number.isFinite(generic(c)))
       .sort((a, b) =>
         Number(pinned.has(b.oracleId)) - Number(pinned.has(a.oracleId)) ||
-        a.cmc - b.cmc || generic(b) - generic(a) || a.name.localeCompare(b.name));
+        a.cmc - b.cmc || generic(b) - generic(a) || a.oracleId.localeCompare(b.oracleId));
     let partnerCopies = 0;
     const partnerNames: string[] = [];
     const budget = Math.min(PLAN_PARTNER_COPIES, Math.max(hubQty * 2, 4));
@@ -2416,7 +2419,7 @@ export function buildAnchoredComboPlan(
         .filter((c) => group.events.some((ev) => producesEvent(c.oracleText ?? "", ev)))
         .filter((c) => Number.isFinite(generic(c)) && !hasSelfDrain(c))
         // Starters must earn their slot: prefer ones that also answer threats.
-        .sort((a, b) => (generic(b) + 25 * interactionValue(b, options.metaProfile)) - (generic(a) + 25 * interactionValue(a, options.metaProfile)) || a.cmc - b.cmc || a.name.localeCompare(b.name));
+        .sort((a, b) => (generic(b) + 25 * interactionValue(b, options.metaProfile)) - (generic(a) + 25 * interactionValue(a, options.metaProfile)) || a.cmc - b.cmc || a.oracleId.localeCompare(b.oracleId));
       const starterBudget = Math.max(0, PLAN_MAX_LOCKED_SLOTS - hubQty - partnerCopies);
       let starterCopies = 0;
       const starterNames: string[] = [];
@@ -2454,7 +2457,7 @@ export function reconcileFloors(
   landFloor: (list: DeckEntry[]) => void,
 ): DeckEntry[] {
   let current = entries;
-  const target = interactionTarget(options.metaProfile);
+  const target = interactionTarget(options.metaProfile, options.archetype, generationMainboardSize(options));
   for (let round = 0; round < 3; round++) {
     const snapshot = cloneEntries(current);
     const before = target ? surrogateMetrics(current, { trials: 800, plan: options.comboPlan }) : null;
@@ -2495,7 +2498,7 @@ export function enforceInteractionFloor(
   targetAvgCmc: number,
   reasoning: string[],
 ): void {
-  const target = interactionTarget(options.metaProfile);
+  const target = interactionTarget(options.metaProfile, options.archetype, generationMainboardSize(options));
   if (!target) return;
   const before = countInteraction(entries);
   const cap = (card: CardRecord) => Math.min(maxCopiesForCard(card, options.format), 4);

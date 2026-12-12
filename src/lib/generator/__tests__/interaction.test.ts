@@ -84,3 +84,14 @@ describe("taxonomy corrections", () => {
     expect(classifyInteraction(c).instant).toBe(false);
   });
 });
+
+describe("archetype and size scaling", () => {
+  it("asks aggro for fewer answers than control, and larger decks for more", () => {
+    const aggro = interactionTarget(profile, "Aggro")!;
+    const control = interactionTarget(profile, "Control")!;
+    expect(aggro.total).toBeLessThan(interactionTarget(profile, "Midrange")!.total);
+    expect(control.total).toBeGreaterThan(interactionTarget(profile, "Midrange")!.total);
+    expect(aggro.sweeper).toBe(0);
+    expect(interactionTarget(profile, "Midrange", 100)!.total).toBeGreaterThan(20);
+  });
+});

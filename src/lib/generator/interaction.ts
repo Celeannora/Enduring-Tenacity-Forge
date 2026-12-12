@@ -124,15 +124,29 @@ export function countInteraction(entries: DeckEntry[]): InteractionCounts {
  * (answers that trade on the opponent's turn); early sweepers are wanted only
  * when most of the field's creatures have toughness <= 2.
  */
-export function interactionTarget(profile?: MetaProfile): InteractionCounts | null {
+export function interactionTarget(profile?: MetaProfile, archetype?: string, deckSize = 60): InteractionCounts | null {
   if (!profile || profile.resolvedShare < 0.5) return null;
   const pressure = Math.min(1, profile.pressure);
   if (pressure < 0.15) return null;
-  const total = Math.round(8 + 6 * pressure);
+  // Decks that win by racing or assembling a plan spend fewer slots on answers;
+  // control decks spend more. Sizes scale linearly from the 60-card baseline.
+  const share = ARCHETYPE_ANSWER_SHARE[archetype ?? ""] ?? 1;
+  const scale = share * (deckSize / 60);
+  const total = Math.round((8 + 6 * pressure) * scale);
   return {
     total,
-    cheap: Math.round(5 + 3 * pressure),
+    cheap: Math.min(total, Math.round((5 + 3 * pressure) * scale)),
     instant: Math.round(total * 0.4),
-    sweeper: profile.lowToughnessShare >= 0.5 ? 2 : 0,
+    sweeper: profile.lowToughnessShare >= 0.5 && share >= 0.9 ? 2 : 0,
   };
 }
+
+/** Relative number of answer slots by archetype label (Midrange = 1). */
+export const ARCHETYPE_ANSWER_SHARE: Record<string, number> = {
+  Aggro: 0.55,
+  Ramp: 0.65,
+  Combo: 0.75,
+  Tempo: 0.9,
+  Midrange: 1,
+  Control: 1.3,
+};
