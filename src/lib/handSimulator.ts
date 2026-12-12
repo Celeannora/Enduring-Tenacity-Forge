@@ -42,7 +42,7 @@ export interface SimulationSummary {
 }
 
 /** Seeded Mulberry32 PRNG for reproducible tests. */
-function mulberry32(seed: number) {
+export function mulberry32(seed: number) {
   return function (): number {
     seed |= 0;
     seed = (seed + 0x6d2b79f5) | 0;
@@ -52,7 +52,7 @@ function mulberry32(seed: number) {
   };
 }
 
-function shuffle<T>(arr: T[], rand: () => number): T[] {
+export function shuffle<T>(arr: T[], rand: () => number): T[] {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
@@ -81,7 +81,7 @@ export interface HandSimOptions {
 
 const WUBRG_SET = new Set<string>(["W", "U", "B", "R", "G"]);
 
-interface ParsedFaceCost {
+export interface ParsedFaceCost {
   generic: number;
   /** Each pip requirement is the set of colors that can satisfy it (1 color for hard pips, 2 for hybrid). */
   pips: ColourKey[][];
@@ -126,7 +126,7 @@ function parseSingleCost(cost: string | null, fallbackCmc: number): ParsedFaceCo
   return { generic, pips, mv: generic + pips.length };
 }
 
-function parseCardCosts(card: SimCard): ParsedFaceCost[] {
+export function parseCardCosts(card: SimCard): ParsedFaceCost[] {
   if (card.manaCost && card.manaCost.includes("//")) {
     const halves = card.manaCost.split("//").map((s) => s.trim()).filter(Boolean);
     if (halves.length > 0) {

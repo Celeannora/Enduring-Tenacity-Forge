@@ -248,6 +248,8 @@ export interface GenerateOptions {
 export interface GenerationDiagnostic {
   /** Per-step human-readable trace. */
   reasoning: string[];
+  /** Offline early-game surrogate metrics for the finished mainboard. */
+  surrogate?: import("./surrogate").SurrogateMetrics;
   /** Raw deck score from the offline weight model. */
   deckScore: number;
   /** Sum of per-card composite scores. */

@@ -17,6 +17,7 @@ import { blendRoleTargets, type RoleTarget } from "./roleTargets";
 import { normalizeCompositionTargets, fitInitialCurve, compositionWarnings } from "./compositionTargets";
 import { buildPool } from "./pool";
 import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCmcFor } from "./weights";
+import { surrogateMetrics } from "./surrogate";
 import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction, isEarlySweeper, isInstantInteraction } from "./interaction";
 import { buildMetaProfile } from "../meta/metaProfile";
 import { getGauntletSnapshot } from "../engine/gauntletField";
@@ -1171,8 +1172,8 @@ function generateOne(
   // Final invariant: regardless of any prior trim/optimizer step, never leave
   // the deck below the recommended land floor. If lands fell short, top up
   // with basics (color-balanced) by replacing the highest-cmc nonland slots.
-  enforceInteractionFloor(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning);
-  enforceLandFloor(finalEntries, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning);
+  finalEntries = reconcileFloors(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
+    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
 
   // Recommended copy count for a nonland card once it's already in the
   // deck -- shared between Phase 3b (consolidating existing singletons)
@@ -1186,7 +1187,7 @@ function generateOne(
   const idealQty = (e: DeckEntry): number => {
     const cap = Math.min(maxCopiesForCard(e.card, effectiveOptions.format), 4);
     const roles = assignRoles(e.card);
-    if (roles.includes("BoardWipe")) return Math.min(1, cap);
+    if (roles.includes("BoardWipe")) return Math.min((interactionTarget(effectiveOptions.metaProfile)?.sweeper ?? 0) > 0 ? 2 : 1, cap);
     if (isThreat(roles) && e.card.cmc <= 2) return Math.min(4, cap);
     return Math.min(3, cap);
   };
@@ -1380,6 +1381,15 @@ function generateOne(
     }
   }
 
+  // Copy passes above can undo the floors; restore them and measure the result.
+  finalEntries = reconcileFloors(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
+    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
+  const surrogate = surrogateMetrics(finalEntries, { trials: 1500, plan: effectiveOptions.comboPlan });
+  reasoning.push(
+    `Early-game surrogate (${surrogate.trials} games): play by T2 ${(surrogate.playByTurn2 * 100).toFixed(0)}%, mana used T1-5 ${(surrogate.manaEfficiency * 100).toFixed(0)}%, land stumble ${(surrogate.stumbleRate * 100).toFixed(0)}%, answer by T4 ${(surrogate.answerByTurn4 * 100).toFixed(0)}%, two answers by T5 ${(surrogate.twoAnswersByTurn5 * 100).toFixed(0)}%` +
+      (surrogate.planByTurn6 !== null ? `, plan assembled by T6 ${(surrogate.planByTurn6 * 100).toFixed(0)}%` : "")
+  );
+
   // ── Phase 4: optional sideboard ──
   if (options.generateSideboard) {
     const side = generateSideboard(finalEntries, allCards, effectiveOptions);
@@ -1463,6 +1473,7 @@ function generateOne(
 
   const diagnostics: GenerationDiagnostic = {
     reasoning,
+    surrogate,
     deckScore: finalScore.total,
     cardScoreSum: finalScore.cardScoreSum,
     curveDeviation: finalScore.curveDeviation,
@@ -2032,7 +2043,8 @@ export function enforceLandFloor(
   if (toFree > 0) {
     const shedCandidates = entries
       .filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId))
-      .sort((a, b) => b.card.cmc - a.card.cmc);
+      // Keep answers: shed ordinary cards first, highest mana value first.
+      .sort((a, b) => Number(interactionValue(a.card) > 0) - Number(interactionValue(b.card) > 0) || b.card.cmc - a.card.cmc);
     for (const entry of shedCandidates) {
       if (toFree <= 0) break;
       const remove = Math.min(entry.quantity, toFree);
@@ -2426,6 +2438,48 @@ export function buildAnchoredComboPlan(
   return { plan, locked };
 }
 
+
+/**
+ * Run the interaction floor and the land floor until neither undoes the other.
+ * A floor swap is kept only if the early-game surrogate does not show the deck
+ * losing its early plays or mana use for a negligible answer gain.
+ */
+export function reconcileFloors(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  lockedIds: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+  landFloor: (list: DeckEntry[]) => void,
+): DeckEntry[] {
+  let current = entries;
+  const target = interactionTarget(options.metaProfile);
+  for (let round = 0; round < 3; round++) {
+    const snapshot = cloneEntries(current);
+    const before = target ? surrogateMetrics(current, { trials: 800, plan: options.comboPlan }) : null;
+    const scratch: string[] = [];
+    enforceInteractionFloor(current, pool, lockedIds, options, targetAvgCmc, scratch);
+    if (before) {
+      const after = surrogateMetrics(current, { trials: 800, plan: options.comboPlan });
+      const earlyLoss = before.playByTurn2 - after.playByTurn2 > 0.08 || before.manaEfficiency - after.manaEfficiency > 0.05;
+      const answerGain = after.answerByTurn4 - before.answerByTurn4;
+      if (earlyLoss && answerGain < 0.05) {
+        reasoning.push("Interaction floor reverted: swaps cost early plays or mana use for a negligible answer gain (surrogate guard)");
+        current = snapshot;
+        landFloor(current);
+        return current;
+      }
+    }
+    reasoning.push(...scratch);
+    landFloor(current);
+    const now = countInteraction(current);
+    const stable = !target || (now.total >= target.total && now.cheap >= target.cheap && now.instant >= target.instant && now.sweeper >= target.sweeper);
+    if (stable) break;
+    if (JSON.stringify(snapshot.map((e) => [e.card.oracleId, e.quantity])) === JSON.stringify(current.map((e) => [e.card.oracleId, e.quantity]))) break;
+  }
+  return current;
+}
 
 /**
  * Raise interaction to a floor set by how hard the field pressures the deck:

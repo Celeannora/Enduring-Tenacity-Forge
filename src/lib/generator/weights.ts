@@ -1,6 +1,6 @@
 import { countLandSources } from '../landSources';
 import { isComboPackagePresent } from './comboRequirements';
-import { interactionScoreTerm } from "./interaction";
+import { interactionScoreTerm, interactionValue } from "./interaction";
 import { classCoverageProbability, comboPlanIds, planAssemblyProbability } from "./comboPlan";
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
@@ -433,6 +433,12 @@ export function cardScoreDetail(
     seedSynergyNote = seedResult.note;
     // Pinned cards and compiled combo-plan pieces are the deck's purpose; the
     // zero-seed-role veto must never reject the very cards that define it.
+    // Answers the field demands are never vetoed for lacking a seed role: they are
+    // penalised instead, so the interaction floor can still pick the best of them.
+    if (!Number.isFinite(total) && options.metaProfile && interactionValue(card, options.metaProfile) > 0) {
+      total = genericTotal - 15;
+      seedSynergyNote = "Field answer: soft penalty instead of seed-role veto";
+    }
     if (!Number.isFinite(total) && (pinnedOracleIds(options).has(card.oracleId) || comboPlanIds(options.comboPlan).has(card.oracleId))) {
       total = genericTotal;
       seedSynergyNote = "Exempt from seed-role veto: pinned or combo-plan piece";
