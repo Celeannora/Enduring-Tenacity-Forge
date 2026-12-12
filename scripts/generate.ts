@@ -22,6 +22,7 @@
  *   --online             Also query Commander Spellbook. Off by default: combo
  *                        discovery is offline using local Oracle text.
  *   --explore-colors     Also build every single-color extension and keep the most playable.
+ *   --fitness [n]        Run n (default 250) fitness-search swaps that raise the modelled field win rate.
  *   --name <deck name>   Deck name for the Arena export header.
  *   --out <path>         Write the decklist here instead of stdout.
  */
@@ -51,6 +52,7 @@ interface Args {
   combos: boolean;
   online: boolean;
   exploreColors: boolean;
+  fitness: number;
   name: string;
   out?: string;
 }
@@ -65,6 +67,7 @@ function parseArgs(argv: string[]): Args {
     combos: true,
     online: false,
     exploreColors: false,
+    fitness: 0,
     name: "Generated Deck",
   };
   for (let i = 0; i < argv.length; i++) {
@@ -89,6 +92,7 @@ function parseArgs(argv: string[]): Args {
       case "--no-combos": args.combos = false; break;
       case "--online": args.online = true; break;
       case "--explore-colors": args.exploreColors = true; break;
+      case "--fitness": args.fitness = /^\d+$/.test(argv[i + 1] ?? "") ? Number(argv[++i]) : 250; break;
       case "--name": args.name = next(); break;
       case "--offline": break; // default; accepted for backwards compatibility
       case "--out": args.out = next(); break;
@@ -160,6 +164,7 @@ async function main(): Promise<void> {
 
   if (args.format === "standard") {
     options.metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), profilePool) ?? undefined;
+    if (args.fitness > 0) options.fitnessSearch = { iterations: args.fitness };
     console.error(options.metaProfile ? "Field profile: built from the bundled Bo1 gauntlet" : "Field profile: unavailable");
   }
 

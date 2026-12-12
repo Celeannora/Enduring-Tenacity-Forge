@@ -21,6 +21,9 @@ import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCm
 import { surrogateMetrics } from "./surrogate";
 import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction, isEarlySweeper, isInstantInteraction } from "./interaction";
 import { buildMetaProfile } from "../meta/metaProfile";
+import { fitnessSearch } from "./fitnessSearch";
+import { buildFieldProfiles } from "./fitness";
+import { resolveFieldDecks, type FieldDeckSource } from "../meta/fieldDecks";
 import { getGauntletSnapshot } from "../engine/gauntletField";
 import { compileComboGroups, planAssemblyProbability, producesEvent, type ComboPlan } from "./comboPlan";
 import { optimize, makeRng } from "./optimizer";
@@ -1390,6 +1393,27 @@ function generateOne(
     enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
   finalEntries = repairPlayability(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
     enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
+  if (effectiveOptions.fitnessSearch) {
+    const field = buildFieldProfiles(
+      resolveFieldDecks(getGauntletSnapshot("bo1").archetypes as unknown as FieldDeckSource[], allCards),
+    );
+    const basics = allCards.filter((c) => /^Basic Land/.test(c.typeLine) && !/Snow/.test(c.typeLine) && c.name !== "Wastes" && effectiveColors.some((k) => c.producedManaJson?.includes(`"${k}"`)));
+    const found = fitnessSearch(finalEntries, {
+      pool,
+      basics: [...new Map(basics.map((c) => [c.oracleId, c])).values()],
+      options: effectiveOptions,
+      locked: lockedIds,
+      targetAvgCmc,
+      fitness: { field, plan: effectiveOptions.comboPlan, archetype: effectiveOptions.archetype, deckSize: targetMainboardSize, locked: lockedIds },
+      iterations: effectiveOptions.fitnessSearch.iterations,
+      seed: effectiveOptions.fitnessSearch.seed,
+    });
+    finalEntries = found.entries;
+    reasoning.push(
+      `Fitness search: ${found.accepted}/${found.evaluated} swaps kept, modelled field win rate ${(found.before.total * 100).toFixed(1)}% -> ${(found.after.total * 100).toFixed(1)}% (screw ${(found.after.goldfish.screwRate * 100).toFixed(0)}%, colour screw ${(found.after.goldfish.colourScrewRate * 100).toFixed(0)}%, flood ${(found.after.goldfish.floodRate * 100).toFixed(0)}%, mean goldfish kill turn ${found.after.goldfish.meanKillTurn.toFixed(1)})`,
+      ...found.log.map((l) => `  Fitness swap ${l}`),
+    );
+  }
   const surrogate = surrogateMetrics(finalEntries, { trials: 1500, plan: effectiveOptions.comboPlan });
   reasoning.push(
     `Early-game surrogate (${surrogate.trials} games): play by T2 ${(surrogate.playByTurn2 * 100).toFixed(0)}%, mana used T1-5 ${(surrogate.manaEfficiency * 100).toFixed(0)}%, land stumble ${(surrogate.stumbleRate * 100).toFixed(0)}%, answer by T4 ${(surrogate.answerByTurn4 * 100).toFixed(0)}%, two answers by T5 ${(surrogate.twoAnswersByTurn5 * 100).toFixed(0)}%` +

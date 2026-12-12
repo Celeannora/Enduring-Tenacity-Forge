@@ -242,6 +242,11 @@ export interface GenerateOptions {
    * metagame lists. Computed by the generator for Standard when omitted.
    */
   metaProfile?: MetaProfile;
+  /**
+   * Opt-in fitness search after generation: swaps cards to raise the modelled
+   * win rate (goldfish execution + matchup spread against the bundled field).
+   */
+  fitnessSearch?: { iterations?: number; seed?: number };
 }
 
 

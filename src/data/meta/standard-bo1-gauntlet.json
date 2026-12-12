@@ -824,5 +824,103 @@
       "ladderWinRate": 0.525
     }
   ],
-  "ladderNote": "ladderWinRate: Untapped.gg Arena ranked Standard Bo1, Bronze-Platinum, Sep 29-Oct 7 2026 (563,828 matches), via the sourceUrl report; lifegain family is reported as 54-55% combined so both lifegain lists use 54.5%; Jund Sacrifice uses the 52-53% band midpoint. Rates include mirror matches."
+  "ladderNote": "ladderWinRate: Untapped.gg Arena ranked Standard Bo1, Bronze-Platinum, Sep 29-Oct 7 2026 (563,828 matches), via the sourceUrl report; lifegain family is reported as 54-55% combined so both lifegain lists use 54.5%; Jund Sacrifice uses the 52-53% band midpoint. Rates include mirror matches.",
+  "matchupEdges": [
+    {
+      "winner": "bo1-mono-white-auras",
+      "loser": "bo1-mono-green-landfall",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-mono-white-auras",
+      "loser": "bo1-orzhov-lifegain",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-mono-white-auras",
+      "loser": "bo1-jund-sacrifice",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-mono-white-auras",
+      "loser": "bo1-sultai-reanimator",
+      "strength": "slight"
+    },
+    {
+      "winner": "bo1-azorius-jace",
+      "loser": "bo1-mono-white-auras",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-jeskai-artifacts",
+      "loser": "bo1-mono-white-auras",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-dimir-midrange",
+      "loser": "bo1-mono-white-auras",
+      "strength": "slight"
+    },
+    {
+      "winner": "bo1-sultai-reanimator",
+      "loser": "bo1-azorius-jace",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-sultai-reanimator",
+      "loser": "bo1-jeskai-artifacts",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-sultai-reanimator",
+      "loser": "bo1-orzhov-lifegain",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-jund-sacrifice",
+      "loser": "bo1-sultai-reanimator",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-jeskai-artifacts",
+      "loser": "bo1-orzhov-lifegain",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-jeskai-artifacts",
+      "loser": "bo1-mono-white-lifegain",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-azorius-jace",
+      "loser": "bo1-jeskai-artifacts",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-orzhov-lifegain",
+      "loser": "bo1-azorius-jace",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-mono-green-landfall",
+      "loser": "bo1-orzhov-lifegain",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-mono-green-landfall",
+      "loser": "bo1-mono-white-lifegain",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-azorius-jace",
+      "loser": "bo1-mono-white-lifegain",
+      "strength": "clear"
+    },
+    {
+      "winner": "bo1-jund-sacrifice",
+      "loser": "bo1-azorius-jace",
+      "strength": "clear"
+    }
+  ],
+  "matchupEdgesNote": "Directional matchup notes (winner is favoured) from the same Untapped.gg-based report ('Good against' / 'Struggles against'); the report states these are direction only, pairs with few games omitted."
 }
