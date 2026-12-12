@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { classifyInteraction, countInteraction, hasSelfDrain, interactionScoreTerm, interactionTarget, interactionValue, isCheapInteraction, type MetaProfile } from "../interaction";
+import { buildMetaProfile } from "../../meta/metaProfile";
+import type { CardRecord } from "../../types";
+
+const card = (name: string, oracleText: string, cmc: number, typeLine = "Instant", extra: Partial<CardRecord> = {}): CardRecord =>
+  ({ id: name, oracleId: `${name}-o`, name, oracleText, cmc, typeLine, ...extra } as unknown as CardRecord);
+
+const profile: MetaProfile = { pressure: 0.8, protectedShare: 0.2, lowToughnessShare: 0.6, resolvedShare: 1 };
+
+describe("interaction model", () => {
+  it("classifies removal kinds from oracle text only", () => {
+    expect(classifyInteraction(card("A", "Destroy target creature.", 2)).kind).toBe("spot");
+    expect(classifyInteraction(card("B", "Target creature gets -3/-3 until end of turn.", 2)).kind).toBe("spot");
+    expect(classifyInteraction(card("C", "Target opponent sacrifices a creature.", 2, "Sorcery")).kind).toBe("edict");
+    expect(classifyInteraction(card("D", "Creatures your opponents control get -2/-2 until end of turn.", 3)).kind).toBe("sweeper");
+    expect(classifyInteraction(card("E", "Draw a card.", 1)).kind).toBe("none");
+  });
+
+  it("ranks cheap instant spot removal above a slow sorcery edict", () => {
+    const fast = interactionValue(card("F", "Destroy target creature.", 2), profile);
+    const slow = interactionValue(card("G", "Target opponent sacrifices a creature.", 4, "Sorcery"), profile);
+    expect(fast).toBeGreaterThan(slow * 2);
+    expect(isCheapInteraction(card("F", "Destroy target creature.", 2))).toBe(true);
+    expect(isCheapInteraction(card("G", "Target opponent sacrifices a creature.", 4, "Sorcery"))).toBe(false);
+  });
+
+  it("scores answers only when the field pressures the deck and penalises self-drain", () => {
+    const removal = card("H", "Destroy target creature.", 2);
+    expect(interactionScoreTerm(removal, undefined)).toBe(0);
+    expect(interactionScoreTerm(removal, { ...profile, resolvedShare: 0.2 })).toBe(0);
+    expect(interactionScoreTerm(removal, profile)).toBeGreaterThan(15);
+    const drain = card("I", "At the beginning of your upkeep, you lose 2 life.", 3, "Enchantment");
+    expect(hasSelfDrain(drain)).toBe(true);
+    expect(interactionScoreTerm(drain, profile)).toBeLessThan(0);
+  });
+
+  it("derives floors from pressure and counts deck interaction", () => {
+    expect(interactionTarget(undefined)).toBeNull();
+    expect(interactionTarget({ ...profile, pressure: 0.05 })).toBeNull();
+    expect(interactionTarget(profile)?.total).toBe(13);
+    const entries = [
+      { card: card("J", "Destroy target creature.", 2), quantity: 3, board: "main" as const },
+      { card: card("K", "Target opponent sacrifices a creature.", 4, "Sorcery"), quantity: 2, board: "main" as const },
+    ];
+    expect(countInteraction(entries)).toEqual({ total: 5, cheap: 3 });
+  });
+
+  it("builds a field profile from gauntlet lists and ignores unresolved fields", () => {
+    const cards = [
+      card("Fast Hero", "Ward {2}", 1, "Creature — Human", { toughness: "1" }),
+      card("Big Hero", "", 5, "Creature — Giant", { toughness: "5" }),
+    ];
+    const gauntlet = { archetypes: [{ metaShare: 1, main: [{ name: "Fast Hero", qty: 16 }, { name: "Big Hero", qty: 4 }, { name: "Plains", qty: 20 }] }] };
+    const p = buildMetaProfile(gauntlet, cards);
+    expect(p?.pressure).toBe(1);
+    expect(p?.protectedShare).toBeCloseTo(0.8);
+    expect(buildMetaProfile({ archetypes: [{ metaShare: 1, main: [{ name: "Unknown", qty: 40 }] }] }, cards)).toBeNull();
+  });
+});

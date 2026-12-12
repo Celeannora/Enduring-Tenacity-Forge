@@ -121,6 +121,8 @@ export interface ComboPlan {
   partnerIds: string[];
   starterIds: string[];
   requireStarter: boolean;
+  /** Events the loop can be started with; any cheap producer in the deck counts as a starter. */
+  events: ComboEvent[];
 }
 
 export function comboPlanIds(plan: ComboPlan | undefined): Set<string> {
@@ -163,6 +165,16 @@ export function planAssemblyProbability(entries: DeckEntry[], plan: ComboPlan, d
   if (size < 40) return 0;
   const sum = (ids: string[]) => ids.reduce((s, id) => s + (counts.get(id) ?? 0), 0);
   const classes = [sum(plan.hubIds), sum(plan.partnerIds)];
-  if (plan.requireStarter && plan.starterIds.length > 0) classes.push(sum(plan.starterIds));
+  if (plan.requireStarter) {
+    // Every cheap producer in the deck starts the loop, planned or not.
+    const planned = new Set([...plan.hubIds, ...plan.partnerIds]);
+    let starters = 0;
+    for (const e of entries) {
+      if (e.board !== "main" || planned.has(e.card.oracleId) || e.card.cmc > 3 || e.card.typeLine.includes("Land")) continue;
+      const text = e.card.oracleText ?? "";
+      if (plan.events.some((ev) => producesEvent(text, ev))) starters += e.quantity;
+    }
+    classes.push(starters);
+  }
   return classCoverageProbability(size, classes, draws);
 }

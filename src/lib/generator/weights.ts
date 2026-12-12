@@ -1,5 +1,6 @@
 import { countLandSources } from '../landSources';
 import { isComboPackagePresent } from './comboRequirements';
+import { interactionScoreTerm } from "./interaction";
 import { classCoverageProbability, comboPlanIds, planAssemblyProbability } from "./comboPlan";
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
@@ -401,7 +402,8 @@ export function cardScoreDetail(
     preferCard +
     tribal +
     broadBonus +
-    comboContribution -
+    comboContribution +
+    interactionScoreTerm(card, options.metaProfile) -
     cmcPen -
     pricePen -
     deadCardPen;

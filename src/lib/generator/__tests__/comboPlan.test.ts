@@ -55,7 +55,7 @@ describe("combo plan", () => {
   });
 
   it("never lowers assembly odds when a copy of a bottleneck class is added", () => {
-    const plan: ComboPlan = { hubIds: ["hub"], partnerIds: ["a"], starterIds: [], requireStarter: false };
+    const plan: ComboPlan = { hubIds: ["hub"], partnerIds: ["a"], starterIds: [], requireStarter: false, events: [] };
     let prev = -1;
     for (let hub = 0; hub <= 4; hub++) {
       for (let a = 0; a <= 8; a++) {
@@ -70,7 +70,7 @@ describe("combo plan", () => {
   });
 
   it("values a 4+8 split far above a 1+1 split", () => {
-    const plan: ComboPlan = { hubIds: ["hub"], partnerIds: ["a"], starterIds: [], requireStarter: false };
+    const plan: ComboPlan = { hubIds: ["hub"], partnerIds: ["a"], starterIds: [], requireStarter: false, events: [] };
     const thin = planAssemblyProbability([entry("hub", 1), entry("a", 1), ...filler(58)], plan);
     const deep = planAssemblyProbability([entry("hub", 4), entry("a", 8), ...filler(48)], plan);
     expect(thin).toBeLessThan(0.06);

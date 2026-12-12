@@ -17,6 +17,9 @@ import { blendRoleTargets, type RoleTarget } from "./roleTargets";
 import { normalizeCompositionTargets, fitInitialCurve, compositionWarnings } from "./compositionTargets";
 import { buildPool } from "./pool";
 import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCmcFor } from "./weights";
+import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction } from "./interaction";
+import { buildMetaProfile } from "../meta/metaProfile";
+import { getGauntletSnapshot } from "../engine/gauntletField";
 import { compileComboGroups, planAssemblyProbability, producesEvent, type ComboPlan } from "./comboPlan";
 import { optimize, makeRng } from "./optimizer";
 import { generateSideboard } from "./sideboard";
@@ -636,9 +639,18 @@ function generateOne(
     );
   }
   if (options.metaTargets?.length) {
-    // TODO(meta): apply counter-weighting — bias card scoring toward answers for
-    // these meta archetypes' key cards. No-op today; recorded for transparency only.
-    reasoning.push(`Meta targets (no-op): ${options.metaTargets.join(", ")}`);
+    reasoning.push(`Meta targets recorded: ${options.metaTargets.join(", ")} (field features come from the bundled gauntlet profile)`);
+  }
+  // Field profile: aggression, protection and toughness of the bundled Standard
+  // Bo1 gauntlet, derived from card data. Drives interaction scoring and floors.
+  let metaProfile = options.metaProfile;
+  if (!metaProfile && (options.format === "standard" || options.format === undefined)) {
+    metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), allCards) ?? undefined;
+  }
+  if (metaProfile && metaProfile.resolvedShare >= 0.5) {
+    reasoning.push(
+      `Field profile: pressure ${(metaProfile.pressure * 100).toFixed(0)}%, protected creatures ${(metaProfile.protectedShare * 100).toFixed(0)}%, toughness<=2 creatures ${(metaProfile.lowToughnessShare * 100).toFixed(0)}% (${(metaProfile.resolvedShare * 100).toFixed(0)}% of meta share resolved)`
+    );
   }
 
   // ── Phase 1: greedy baseline by role slot, accounting for seed/focus entries ──
@@ -666,6 +678,7 @@ function generateOne(
     preferEntries: [...legalPreferEntries, ...fuzzedPreferEntries],
     synergyAxes: deckAxes,
     seedSynergyContext,
+    metaProfile,
   };
 
   // Build pool, exclude seed-locked and focus-pinned oracleIds.
@@ -1158,6 +1171,7 @@ function generateOne(
   // Final invariant: regardless of any prior trim/optimizer step, never leave
   // the deck below the recommended land floor. If lands fell short, top up
   // with basics (color-balanced) by replacing the highest-cmc nonland slots.
+  enforceInteractionFloor(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning);
   enforceLandFloor(finalEntries, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning);
 
   // Recommended copy count for a nonland card once it's already in the
@@ -2297,7 +2311,8 @@ export function completeAnchoredComboPackages(
 
 
 const PLAN_PARTNER_COPIES = 8;
-const PLAN_STARTER_COPIES = 6;
+/** Combo hub + partners + planned starters never lock more slots than this; the rest of the deck must be a functioning shell. */
+const PLAN_MAX_LOCKED_SLOTS = 14;
 
 /**
  * Copy-aware combo completion. Two-card packages are grouped around their
@@ -2348,7 +2363,7 @@ export function buildAnchoredComboPlan(
     return target;
   };
 
-  const plan: ComboPlan = { hubIds: [], partnerIds: [], starterIds: [], requireStarter: false };
+  const plan: ComboPlan = { hubIds: [], partnerIds: [], starterIds: [], requireStarter: false, events: [] };
   const locked: string[] = [];
   for (const group of groups) {
     const hub = cards.get(group.hubId);
@@ -2378,18 +2393,21 @@ export function buildAnchoredComboPlan(
 
     if (group.requireStarter && group.events.length > 0) {
       plan.requireStarter = true;
+      for (const ev of group.events) if (!plan.events.includes(ev)) plan.events.push(ev);
       const planned = new Set([...plan.hubIds, ...plan.partnerIds]);
       const starters = pool
         .filter((c) => !planned.has(c.oracleId) && !used.has(c.oracleId))
         .filter((c) => !c.typeLine.includes("Land") && c.cmc <= 3)
         .filter((c) => group.events.some((ev) => producesEvent(c.oracleText ?? "", ev)))
-        .filter((c) => Number.isFinite(generic(c)))
-        .sort((a, b) => generic(b) - generic(a) || a.cmc - b.cmc || a.name.localeCompare(b.name));
+        .filter((c) => Number.isFinite(generic(c)) && !hasSelfDrain(c))
+        // Starters must earn their slot: prefer ones that also answer threats.
+        .sort((a, b) => (generic(b) + 25 * interactionValue(b, options.metaProfile)) - (generic(a) + 25 * interactionValue(a, options.metaProfile)) || a.cmc - b.cmc || a.name.localeCompare(b.name));
+      const starterBudget = Math.max(0, PLAN_MAX_LOCKED_SLOTS - hubQty - partnerCopies);
       let starterCopies = 0;
       const starterNames: string[] = [];
       for (const starter of starters) {
-        if (starterCopies >= PLAN_STARTER_COPIES) break;
-        const qty = setQuantity(starter, Math.min(3, capFor(starter), PLAN_STARTER_COPIES - starterCopies));
+        if (starterCopies >= starterBudget) break;
+        const qty = setQuantity(starter, Math.min(3, capFor(starter), starterBudget - starterCopies));
         starterCopies += qty;
         plan.starterIds.push(starter.oracleId);
         locked.push(starter.oracleId);
@@ -2403,4 +2421,53 @@ export function buildAnchoredComboPlan(
   }
   if (plan.requireStarter && plan.starterIds.length === 0) reasoning.push("Combo plan: no starter available in the pool; the loop cannot be started");
   return { plan, locked };
+}
+
+
+/**
+ * Raise interaction to a floor set by how hard the field pressures the deck:
+ * the lowest-scoring unlocked non-interactive cards are traded for the best
+ * available answers (fast, instant, ward-proof first). Skipped when no field
+ * profile exists, so decks for unprofiled formats are unchanged.
+ */
+export function enforceInteractionFloor(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  lockedIds: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+): void {
+  const target = interactionTarget(options.metaProfile);
+  if (!target) return;
+  const before = countInteraction(entries);
+  const cap = (card: CardRecord) => Math.min(maxCopiesForCard(card, options.format), 4);
+  const inDeck = (id: string) => entries.find((e) => e.board === "main" && e.card.oracleId === id);
+  const candidates = pool
+    .filter((c) => interactionValue(c, options.metaProfile) > 0)
+    .filter((c) => Number.isFinite(cardScore(c, entries, options, targetAvgCmc)))
+    .sort((a, b) => interactionValue(b, options.metaProfile) - interactionValue(a, options.metaProfile) || a.name.localeCompare(b.name));
+  let swapped = 0;
+  for (let guard = 0; guard < 24; guard++) {
+    const now = countInteraction(entries);
+    if (now.total >= target.total && now.cheap >= target.cheap) break;
+    const needCheap = now.cheap < target.cheap;
+    const pick = candidates.find((c) => (!needCheap || isCheapInteraction(c)) && (inDeck(c.oracleId)?.quantity ?? 0) < cap(c));
+    if (!pick) break;
+    const victim = entries
+      .filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId) && interactionValue(e.card) === 0)
+      .map((e) => ({ e, score: cardScore(e.card, entries, options, targetAvgCmc) }))
+      .sort((a, b) => (Number.isFinite(a.score) ? a.score : -1e9) - (Number.isFinite(b.score) ? b.score : -1e9))[0]?.e;
+    if (!victim) break;
+    victim.quantity -= 1;
+    if (victim.quantity <= 0) entries.splice(entries.indexOf(victim), 1);
+    const existing = inDeck(pick.oracleId);
+    if (existing) existing.quantity += 1;
+    else entries.push({ card: pick, quantity: 1, board: "main" });
+    swapped++;
+  }
+  const after = countInteraction(entries);
+  reasoning.push(
+    `Interaction floor (field pressure ${(Math.min(1, options.metaProfile?.pressure ?? 0) * 100).toFixed(0)}%): target ${target.total} total / ${target.cheap} cheap; had ${before.total}/${before.cheap}, now ${after.total}/${after.cheap} after ${swapped} swap(s)`,
+  );
 }

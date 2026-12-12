@@ -1,0 +1,100 @@
+/**
+ * Name-free interaction model. Everything is derived from oracle text, type
+ * line and mana value, so it applies to any card in any format.
+ */
+import type { CardRecord } from "../types";
+import type { DeckEntry } from "../legality";
+
+export type InteractionKind = "spot" | "edict" | "sweeper" | "none";
+
+export interface InteractionInfo {
+  kind: InteractionKind;
+  instant: boolean;
+  cmc: number;
+}
+
+/** Aggregate matchup features of the field the deck will face. All shares are 0-1. */
+export interface MetaProfile {
+  /** Meta-weighted density of cheap (MV <= 2) creatures: how fast the field applies pressure. */
+  pressure: number;
+  /** Meta-weighted share of creature copies that carry ward, hexproof or protection. */
+  protectedShare: number;
+  /** Meta-weighted share of creature copies with toughness <= 2 (sweeper targets). */
+  lowToughnessShare: number;
+  /** Fraction of the field's meta share whose lists could be resolved to card data. */
+  resolvedShare: number;
+}
+
+const SWEEPER = /(?:creatures your opponents control|all creatures|each creature|each other creature) get -[\dx]+\/-[\dx]+|destroy all creatures|deals? [\dx]+ damage to each creature/;
+const SPOT = /(?:destroy|exile) target [^.]*?\b(?:creature|nonland permanent|permanent)\b|target creature [^.]*?gets? -[\dx]+\/-[\dx]+|deals? [\dx]+ damage to (?:target creature|any target|target creature or planeswalker)/;
+const EDICT = /(?:target opponent|each opponent|target player) sacrifices (?:a|an|another) [^.]*creature/;
+const SELF_DRAIN = /\byou lose [\dx]+ life\b|\bpay [\dx]+ life\b/;
+
+const cache = new Map<string, InteractionInfo>();
+
+export function classifyInteraction(card: CardRecord): InteractionInfo {
+  const key = `${card.oracleId}:${card.cmc}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const text = (card.oracleText ?? "").toLowerCase();
+  let kind: InteractionKind = "none";
+  if (!card.typeLine.includes("Land")) {
+    if (SWEEPER.test(text)) kind = "sweeper";
+    else if (SPOT.test(text)) kind = "spot";
+    else if (EDICT.test(text)) kind = "edict";
+  }
+  const info = { kind, instant: /\binstant\b/i.test(card.typeLine) || /\bflash\b/i.test(text), cmc: card.cmc };
+  cache.set(key, info);
+  return info;
+}
+
+/** 0 when the card is not interaction; roughly 0.2-1.5 otherwise. Faster, instant, untargeted-by-ward answers rank higher. */
+export function interactionValue(card: CardRecord, profile?: MetaProfile): number {
+  const info = classifyInteraction(card);
+  if (info.kind === "none") return 0;
+  if (info.kind === "sweeper" && info.cmc > 4) return 0;
+  const base = info.kind === "spot" ? 1 : info.kind === "sweeper" ? 0.9 : 0.55;
+  const speed = info.cmc <= 2 ? 1.25 : info.cmc === 3 ? 1 : info.cmc === 4 ? 0.75 : 0.45;
+  const instant = info.instant ? 1.15 : 1;
+  const wardDiscount = info.kind === "spot" ? 1 - 0.5 * (profile?.protectedShare ?? 0) : 1;
+  return base * speed * instant * wardDiscount;
+}
+
+export function isCheapInteraction(card: CardRecord): boolean {
+  const info = classifyInteraction(card);
+  if (info.kind === "none") return false;
+  return info.cmc <= 2 || (info.instant && info.cmc <= 3);
+}
+
+export function hasSelfDrain(card: CardRecord): boolean {
+  return SELF_DRAIN.test((card.oracleText ?? "").toLowerCase());
+}
+
+/** Score added to a candidate in a field that pressures the player; negative for self-inflicted life loss. */
+export function interactionScoreTerm(card: CardRecord, profile?: MetaProfile): number {
+  if (!profile || profile.resolvedShare < 0.5) return 0;
+  const pressure = Math.min(1, profile.pressure);
+  let term = 30 * interactionValue(card, profile) * pressure;
+  if (hasSelfDrain(card)) term -= 10 * pressure;
+  return term;
+}
+
+/** Total copies of interaction cards and of cheap interaction in a deck. */
+export function countInteraction(entries: DeckEntry[]): { total: number; cheap: number } {
+  let total = 0;
+  let cheap = 0;
+  for (const e of entries) {
+    if (e.board !== "main" || interactionValue(e.card) <= 0) continue;
+    total += e.quantity;
+    if (isCheapInteraction(e.card)) cheap += e.quantity;
+  }
+  return { total, cheap };
+}
+
+/** Interaction copies a deck should hold given how hard the field pressures it (8 at low pressure, 14 at maximum). */
+export function interactionTarget(profile?: MetaProfile): { total: number; cheap: number } | null {
+  if (!profile || profile.resolvedShare < 0.5) return null;
+  const pressure = Math.min(1, profile.pressure);
+  if (pressure < 0.15) return null;
+  return { total: Math.round(8 + 6 * pressure), cheap: Math.round(5 + 3 * pressure) };
+}

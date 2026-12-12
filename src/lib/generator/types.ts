@@ -1,4 +1,5 @@
 import type { ComboPlan } from "./comboPlan";
+import type { MetaProfile } from "./interaction";
 import type { Archetype } from "../archetype";
 import type { ThemeId } from "../archetypeVocab";
 import type { ManaColor, CardRecord } from "../types";
@@ -236,6 +237,11 @@ export interface GenerateOptions {
    * probability and exempts plan pieces from the seed-role veto.
    */
   comboPlan?: ComboPlan;
+  /**
+   * Field features (pressure, protection, toughness) derived from the bundled
+   * metagame lists. Computed by the generator for Standard when omitted.
+   */
+  metaProfile?: MetaProfile;
 }
 
 
