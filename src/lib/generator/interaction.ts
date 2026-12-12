@@ -27,7 +27,7 @@ export interface MetaProfile {
 }
 
 const SWEEPER = /(?:creatures your opponents control|all creatures|each creature|each other creature) get -[\dx]+\/-[\dx]+|destroy all creatures|deals? [\dx]+ damage to each creature/;
-const SPOT = /(?:destroy|exile) target [^.]*?\b(?:creature|nonland permanent|permanent)\b(?! you control)|target creature (?!you control)[^.]*?gets? -(?:[2-9]|x)\/-(?:[2-9]|x)|deals? [\dx]+ damage to (?:target creature|any target|target creature or planeswalker)/;
+const SPOT = /(?:destroy|exile) target [^.]*?\b(?:creature|nonland permanent|permanent)\b(?! you control)|target creature (?!you control)[^.]*?gets? -(?:[2-9]|x)\/-(?:[2-9]|x)|deals? (?:[2-9]|\d{2,}|x) damage to (?:target creature|any target|target creature or planeswalker)/;
 const EDICT = /(?:target opponent|each opponent|target player) sacrifices (?:a|an|another) [^.]*creature/;
 const COUNTER = /counter target [^.]*spell/;
 const SELF_DRAIN = /\byou lose [\dx]+ life\b|\bpay [\dx]+ life\b/;

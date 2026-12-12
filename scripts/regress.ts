@@ -10,6 +10,7 @@
  *
  *   npx tsx scripts/regress.ts [--cards-jsonl <path>] [--only <caseId>] [--json <out>]
  */
+import { playabilityReport } from "../src/lib/generator/playability";
 import fs from "node:fs";
 import readline from "node:readline";
 import type { CardRecord, ScryfallCard } from "../src/lib/types";
@@ -20,7 +21,7 @@ import { generateDeck } from "../src/lib/generator/generator";
 import { validateGenerationResult } from "../src/lib/generator/validation";
 import { buildMetaProfile } from "../src/lib/meta/metaProfile";
 import { getGauntletSnapshot } from "../src/lib/engine/gauntletField";
-import { countInteraction } from "../src/lib/generator/interaction";
+import { countInteraction, interactionValue } from "../src/lib/generator/interaction";
 import { surrogateMetrics } from "../src/lib/generator/surrogate";
 
 const arg = (flag: string, fallback?: string) => { const i = process.argv.indexOf(flag); return i >= 0 ? process.argv[i + 1] : fallback; };
@@ -102,6 +103,7 @@ for (const c of CASES.filter((x) => !ONLY || x.id === ONLY)) {
   const valid = validateGenerationResult(a.entries, options);
   const inter = countInteraction(a.entries);
   const sur = a.diagnostics.surrogate ?? surrogateMetrics(a.entries);
+  const play = playabilityReport(a.entries, { archetype: options.archetype, deckSize: size, isAnswer: (card) => interactionValue(card) > 0, locked: new Set(seeds.map((x) => x.oracleId)) });
   const target = c.format === "commander" ? 100 : 60;
   const landBand: [number, number] = c.format === "commander" ? [30, 42] : [20, 26];
   const checks: Record<string, boolean> = {
@@ -111,6 +113,11 @@ for (const c of CASES.filter((x) => !ONLY || x.id === ONLY)) {
     deterministic: signature(a.entries) === signature(b.entries),
     orderInvariant: signature(a.entries) === signature(d.entries),
     seedsKept: seeds.every((s) => main.some((e) => e.card.oracleId === s.oracleId)),
+    ...(c.format === "commander" ? {} : {
+      narrowAnswersCapped: play.narrowAnswerCopies <= 4,
+      noFodderChaff: play.chaffShare <= 0.1,
+      noOrphanOneOfs: play.orphanOneOfs === 0,
+    }),
   };
   if (!checks.orderInvariant) {
     const count = (list: DeckEntry[]) => new Map(list.filter((e) => e.board === "main").map((e) => [e.card.oracleId, e.quantity]));

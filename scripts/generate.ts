@@ -21,6 +21,8 @@
  *   --no-combos          Skip combo discovery entirely (empty combo context).
  *   --online             Also query Commander Spellbook. Off by default: combo
  *                        discovery is offline using local Oracle text.
+ *   --explore-colors     Also build every single-color extension and keep the most playable.
+ *   --name <deck name>   Deck name for the Arena export header.
  *   --out <path>         Write the decklist here instead of stdout.
  */
 
@@ -31,7 +33,10 @@ import type { DeckEntry } from "../src/lib/legality";
 import type { ConstructedFormat } from "../src/lib/formats";
 import type { GenerateOptions } from "../src/lib/generator/types";
 import { toCardRecord } from "../src/lib/scryfall";
-import { generateDeck } from "../src/lib/generator/generator";
+import { generateDeck, generateDeckExploringColors } from "../src/lib/generator/generator";
+import { buildMetaProfile } from "../src/lib/meta/metaProfile";
+import { getGauntletSnapshot } from "../src/lib/engine/gauntletField";
+import { exportArena } from "../src/lib/deckExporter";
 import { buildComboSynergyContext } from "../src/lib/combos/comboContext";
 
 const DEFAULT_CARDS_JSONL = "/home/user/workspace/etf_runtime/downloads/oracle_cards.jsonl";
@@ -45,6 +50,8 @@ interface Args {
   cardsJsonl: string;
   combos: boolean;
   online: boolean;
+  exploreColors: boolean;
+  name: string;
   out?: string;
 }
 
@@ -57,6 +64,8 @@ function parseArgs(argv: string[]): Args {
     cardsJsonl: DEFAULT_CARDS_JSONL,
     combos: true,
     online: false,
+    exploreColors: false,
+    name: "Generated Deck",
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -79,6 +88,8 @@ function parseArgs(argv: string[]): Args {
       case "--cards-jsonl": args.cardsJsonl = next(); break;
       case "--no-combos": args.combos = false; break;
       case "--online": args.online = true; break;
+      case "--explore-colors": args.exploreColors = true; break;
+      case "--name": args.name = next(); break;
       case "--offline": break; // default; accepted for backwards compatibility
       case "--out": args.out = next(); break;
       default: throw new Error(`Unknown flag: ${flag}`);
@@ -87,29 +98,26 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-async function loadPool(path: string, wanted: Set<string>): Promise<{ pool: CardRecord[]; byName: Map<string, CardRecord> }> {
+async function loadPool(path: string, wanted: Set<string>): Promise<{ pool: CardRecord[]; profilePool: CardRecord[]; byName: Map<string, CardRecord> }> {
   const pool: CardRecord[] = [];
+  const profilePool: CardRecord[] = [];
   const byName = new Map<string, CardRecord>();
   const rl = readline.createInterface({ input: fs.createReadStream(path) });
   const importedAt = new Date(0).toISOString();
   for await (const line of rl) {
     if (!line.trim()) continue;
     const raw = JSON.parse(line) as ScryfallCard;
+    if (raw.legalities?.standard === "legal") profilePool.push(toCardRecord(raw, importedAt));
     if (raw.legalities?.standard !== "legal" || !raw.arena_id) continue;
+    // Universes Beyond sets whose paper codes differ from the Arena import codes.
+    if (["spm", "msh", "trk", "trc", "mdd"].includes(String(raw.set).toLowerCase())) continue;
     if (raw.games && !raw.games.includes("arena")) continue;
     const record = toCardRecord(raw, importedAt);
     pool.push(record);
     const name = record.name.toLocaleLowerCase();
     if (wanted.has(name)) byName.set(name, record);
   }
-  return { pool, byName };
-}
-
-function summarize(counts: Map<string, number>): string {
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name, quantity]) => `${quantity} ${name}`)
-    .join("\n");
+  return { pool, profilePool, byName };
 }
 
 function deckCounts(entries: DeckEntry[]): Map<string, number> {
@@ -124,7 +132,7 @@ function deckCounts(entries: DeckEntry[]): Map<string, number> {
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const wanted = new Set(args.seeds.map((name) => name.toLocaleLowerCase()));
-  const { pool, byName } = await loadPool(args.cardsJsonl, wanted);
+  const { pool, profilePool, byName } = await loadPool(args.cardsJsonl, wanted);
 
   const seeds: DeckEntry[] = [];
   for (const name of args.seeds) {
@@ -150,6 +158,11 @@ async function main(): Promise<void> {
       : { seedEntries: seeds }),
   };
 
+  if (args.format === "standard") {
+    options.metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), profilePool) ?? undefined;
+    console.error(options.metaProfile ? "Field profile: built from the bundled Bo1 gauntlet" : "Field profile: unavailable");
+  }
+
   console.error(`Pool: ${pool.length} Arena ${args.format} cards; seeds: ${seeds.map((s) => s.card.name).join(", ") || "none"}`);
 
   if (args.combos) {
@@ -170,15 +183,22 @@ async function main(): Promise<void> {
     console.error("Combo pre-pass: skipped (--no-combos)");
   }
 
-  const result = generateDeck(options, pool);
+  let result;
+  if (args.exploreColors) {
+    const explored = generateDeckExploringColors(options, pool);
+    result = explored.result;
+    for (const e of explored.explored) console.error(`Explored ${e.colors.join("")}: ${e.issues} playability issue(s), score ${e.deckScore.toFixed(0)}${e.chosen ? " (chosen)" : ""}`);
+  } else {
+    result = generateDeck(options, pool);
+  }
   const mainEntries = result.entries.filter((entry) => entry.board === "main");
   const counts = deckCounts(mainEntries);
   const total = [...counts.values()].reduce((sum, quantity) => sum + quantity, 0);
-  const comboReasoning = result.diagnostics.reasoning.filter((line) => /combo/i.test(line));
+  const comboReasoning = result.diagnostics.reasoning.filter((line) => /combo|playability|interaction/i.test(line));
   for (const line of comboReasoning) console.error(`Reasoning: ${line}`);
   console.error(`Deck: ${total} cards, deck score ${result.diagnostics.deckScore.toFixed(0)}`);
 
-  const decklist = summarize(counts);
+  const decklist = exportArena({ name: args.name, mainboard: mainEntries.map((e) => ({ quantity: e.quantity, card: e.card })), sideboard: [] });
   if (args.out) {
     fs.writeFileSync(args.out, `${decklist}\n`);
     console.error(`Wrote ${args.out}`);

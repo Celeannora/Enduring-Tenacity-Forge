@@ -73,6 +73,14 @@ export function standaloneValue(card: CardRecord): number {
   if (!isCreature && !UNCOND_VALUE.test(t) && !EVASION.test(t)) v += 0.15;
   if (GATED.test(t)) v *= 0.75;
   if (isConditional(card)) v *= 0.8;
+  // Fodder: a small body whose only text is a death trigger does nothing until it
+  // is already gone, so it is a blank draw on its own.
+  if (isCreature && mv <= 2) {
+    const p = Number.parseFloat(card.power ?? "0") || 0;
+    const tough = Number.parseFloat(card.toughness ?? "0") || 0;
+    const onlyDeath = /^when (?:this creature|it|[a-z ,']+) dies[^.]*\.?$/.test(t.trim().split("\n").filter(Boolean).join(" ").replace(/\.\s*$/, ""));
+    if (onlyDeath && p + tough <= 3) v *= 0.6;
+  }
   return v;
 }
 
@@ -91,7 +99,7 @@ export function isCardFlow(card: CardRecord): boolean {
 export function isManaSink(card: CardRecord): boolean {
   const t = text(card).replace(/\([^)]*\)/g, "");
   if (/\{x\}/.test(t) && !isLand(card)) return true;
-  if (/\b(?:kicker|flashback|cycling|channel|escape|crew|monstrosity|level up|adamant|spree|prototype|embalm|eternalize)\b/.test(t)) return true;
+  if (/\b(?:kicker|flashback|cycling|channel|escape|crew|monstrosity|level up|adamant|spree|prototype|embalm|eternalize|offspring|squad|replicate|overload|entwine|buyback|multikicker|bargain)\b/.test(t)) return true;
   if (/\{[2-9x]\}[^:\n]*:[^\n]*(?:draw|create|put a|deals|gets?|\+1\/\+1|return|untap)/.test(t)) return true;
   if (isLand(card) && /\{[1-9]\}[^:\n]*:[^\n]*(?:draw|create|put|becomes|deals|surveil|scry)/.test(t)) return true;
   if (isLand(card) && /\bcreature\b[^.]*\bland\b|becomes a [^.]*creature/.test(t)) return true;
@@ -116,7 +124,7 @@ export interface PlayabilityReport {
   issues: string[];
 }
 
-export const STANDALONE_FLOOR = 0.42;
+export const STANDALONE_FLOOR = 0.45;
 
 export function playabilityReport(
   entries: DeckEntry[],
