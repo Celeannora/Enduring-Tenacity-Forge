@@ -16,6 +16,7 @@
 import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import * as readline from "node:readline";
+import { calibratedWinRate } from "../src/lib/engine/calibration";
 import { parseDecklistText } from "../src/lib/deckParser";
 import { exportArena } from "../src/lib/deckExporter";
 import {
@@ -43,6 +44,7 @@ interface CliArgs {
   seeds: number[];
   games: number;
   concurrency: number;
+  aiProfile: string;
   optimize: boolean;
   maxRounds: number;
   candidatesPerRound: number;
@@ -62,6 +64,7 @@ function parseArgs(argv: string[]): CliArgs {
   let seeds: number[] = [...DEFAULT_CHAMPIONSHIP_SEEDS];
   let games = 8;
   let concurrency = 2;
+  let aiProfile = "Default";
   let optimize = false;
   let maxRounds = 2;
   let candidatesPerRound = 4;
@@ -88,6 +91,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--opponents") opponents = Math.max(1, Number(next()));
     else if (a === "--games") games = Math.max(1, Number(next()));
     else if (a === "--concurrency") concurrency = Math.max(1, Number(next()));
+    else if (a === "--ai-profile") aiProfile = next();
     else if (a === "--seeds") {
       const raw = next();
       if (raw.includes(",")) {
@@ -123,6 +127,7 @@ function parseArgs(argv: string[]): CliArgs {
     seeds,
     games,
     concurrency,
+    aiProfile,
     optimize,
     maxRounds,
     candidatesPerRound,
@@ -442,6 +447,7 @@ async function main(): Promise<void> {
       seeds: args.seeds,
       gamesPerOpponentPerSeed: args.games,
       concurrency: args.concurrency,
+      aiProfile: args.aiProfile,
       onSeedComplete: (ev) => {
         console.error(
           `  [${ev.entrantName}] seed ${ev.seedIndex + 1}/${ev.totalSeeds} (${ev.seed}): ${ev.wins}-${ev.losses}`,
@@ -452,13 +458,21 @@ async function main(): Promise<void> {
 
   if (args.outJson) writeFileSync(args.outJson, JSON.stringify({ mode: resolvedMode, standings }, null, 2), "utf8");
 
+  // Opponent reliability weights from scripts/calibrate-evaluator.ts, when available.
+  let calibration: Record<string, number> | null = null;
+  try {
+    const raw = JSON.parse(readFileSync(new URL("../src/data/meta/forge-calibration.json", import.meta.url), "utf8")) as { reliability?: Record<string, number> };
+    calibration = raw.reliability ?? null;
+  } catch { /* no calibration file yet */ }
   console.log("\n=== MULTI-SEED CHAMPIONSHIP STANDINGS ===");
   for (let i = 0; i < standings.length; i++) {
     const s = standings[i];
     const rawPct = s.rawWinRate !== null ? `${(s.rawWinRate * 100).toFixed(1)}%` : "n/a";
     const wPct = s.weightedWinRate !== null ? `${(s.weightedWinRate * 100).toFixed(1)}%` : "n/a";
     const ci = s.ci95 ? `[${(s.ci95[0] * 100).toFixed(1)}%-${(s.ci95[1] * 100).toFixed(1)}%]` : "";
-    console.log(`#${i + 1} ${s.name}: ${s.wins}-${s.losses} | Weighted ${wPct} | Raw ${rawPct} ${ci}`);
+    const cal = calibration ? calibratedWinRate(s.matchups, calibration) : null;
+    const calTxt = cal !== null ? ` | Calibrated ${(cal * 100).toFixed(1)}%` : "";
+    console.log(`#${i + 1} ${s.name}: ${s.wins}-${s.losses} | Weighted ${wPct}${calTxt} | Raw ${rawPct} ${ci}`);
     for (const m of s.matchups) {
       const mPct = m.winRate !== null ? `${(m.winRate * 100).toFixed(1)}%` : "withheld";
       console.log(`   vs ${m.name.padEnd(24)} (${(m.metaShare * 100).toFixed(1)}%): ${m.wins}-${m.losses} (${mPct})`);

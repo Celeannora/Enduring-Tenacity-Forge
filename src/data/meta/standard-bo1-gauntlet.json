@@ -58,7 +58,8 @@
           "qty": 4
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.576
     },
     {
       "id": "bo1-orzhov-lifegain",
@@ -143,7 +144,8 @@
           "qty": 1
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.545
     },
     {
       "id": "bo1-mono-white-lifegain",
@@ -203,7 +205,8 @@
           "qty": 2
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.545
     },
     {
       "id": "bo1-mono-green-landfall",
@@ -279,7 +282,8 @@
           "qty": 1
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.541
     },
     {
       "id": "bo1-sultai-reanimator",
@@ -365,7 +369,8 @@
           "qty": 2
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.587
     },
     {
       "id": "bo1-jeskai-artifacts",
@@ -451,7 +456,8 @@
           "qty": 1
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.573
     },
     {
       "id": "bo1-azorius-jace",
@@ -544,7 +550,8 @@
           "qty": 1
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.537
     },
     {
       "id": "bo1-mono-red-burn",
@@ -600,7 +607,8 @@
           "qty": 4
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.546
     },
     {
       "id": "bo1-dimir-midrange",
@@ -701,7 +709,8 @@
           "qty": 2
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.558
     },
     {
       "id": "bo1-jund-sacrifice",
@@ -811,7 +820,9 @@
           "qty": 2
         }
       ],
-      "side": []
+      "side": [],
+      "ladderWinRate": 0.525
     }
-  ]
+  ],
+  "ladderNote": "ladderWinRate: Untapped.gg Arena ranked Standard Bo1, Bronze-Platinum, Sep 29-Oct 7 2026 (563,828 matches), via the sourceUrl report; lifegain family is reported as 54-55% combined so both lifegain lists use 54.5%; Jund Sacrifice uses the 52-53% band midpoint. Rates include mirror matches."
 }
