@@ -22,6 +22,7 @@ export const FITNESS_WEIGHTS = {
   flood: 0.2,
   doNothing: 0.25,
   issue: 0.012,
+  vanilla: 0.012,
   planB: 0.08,
   race: 0.12,
   topdeck: 0.15,
@@ -75,7 +76,17 @@ export function executionBaseline(field: FieldProfile[] | undefined, excludeId?:
   };
 }
 
-export function baseStrength(g: GoldfishMetrics, p: PlayabilityReport, b: ExecutionBaseline = DEFAULT_BASELINE): number {
+/** Copies of nonland cards with no rules text (reminder text ignored). */
+export function vanillaCopies(entries: DeckEntry[]): number {
+  let n = 0;
+  for (const e of entries) {
+    if (e.board !== "main" || e.card.typeLine.includes("Land") || e.card.typeLine.includes("//")) continue;
+    if (!(e.card.oracleText ?? "").replace(/\([^)]*\)/g, "").trim()) n += e.quantity;
+  }
+  return n;
+}
+
+export function baseStrength(g: GoldfishMetrics, p: PlayabilityReport, b: ExecutionBaseline = DEFAULT_BASELINE, vanillaCopies = 0): number {
   const W = FITNESS_WEIGHTS;
   let s = 0.5;
   s -= W.screw * Math.max(0, g.screwRate - b.screw);
@@ -84,6 +95,8 @@ export function baseStrength(g: GoldfishMetrics, p: PlayabilityReport, b: Execut
   s -= W.colourScrew * Math.max(0, g.colourScrewRate - b.colourScrew);
   s += W.race * Math.max(-0.4, Math.min(0.4, g.raceWinRate - b.race));
   s -= W.issue * Math.max(0, p.issues.length - b.issues);
+  // A body with no rules text brings nothing the goldfish can see, but it is the weakest card in any format.
+  s -= W.vanilla * vanillaCopies;
   s += W.topdeck * Math.max(-0.4, Math.min(0.2, p.topdeckValue - b.topdeck)) * 0.3;
   if (g.planBFunctionalRate !== null && g.planByTurn6 !== null) s += W.planB * (g.planBFunctionalRate - 0.7) * (1 - g.planByTurn6);
   return s;
@@ -98,7 +111,7 @@ export function deckFitness(entries: DeckEntry[], ctx: FitnessContext = {}): Fit
     locked: ctx.locked,
   });
   const profile = deckProfile(entries, goldfish);
-  const base = baseStrength(goldfish, playability, executionBaseline(ctx.field, ctx.excludeId));
+  const base = baseStrength(goldfish, playability, executionBaseline(ctx.field, ctx.excludeId), vanillaCopies(entries));
   const matchups = ctx.field?.length ? matchupRows(profile, ctx.field, base, ctx.excludeId) : [];
   const total = matchups.length ? fieldWinRate(matchups) : base;
   return { total, base, goldfish, playability, profile, matchups };

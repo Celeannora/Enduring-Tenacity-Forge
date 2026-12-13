@@ -53,3 +53,11 @@ describe("goldfish land model against exact odds", () => {
     expect(sim).toBeGreaterThan(exact * 0.3);
   });
 });
+
+describe("vanilla penalty", () => {
+  it("counts spells with no rules text", async () => {
+    const { vanillaCopies } = await import("../fitness");
+    expect(vanillaCopies(deck())).toBe(28);
+    expect(vanillaCopies([{ card: bolt, quantity: 4, board: "main" }])).toBe(0);
+  });
+});
