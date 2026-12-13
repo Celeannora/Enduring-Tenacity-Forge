@@ -3,8 +3,8 @@
  * real players' results do. This module compares how the engine rates each field
  * archetype (its share-weighted win rate against the other archetypes) with the
  * archetype's real ladder win rate, and derives a per-archetype reliability
- * weight: results against an opponent the engine rates far from reality, in either
- * direction, count for less.
+ * weight from the absolute error: results against an opponent the engine rates far
+ * from reality, in either direction, count for less.
  */
 
 export interface ArchetypeResult {
@@ -92,7 +92,11 @@ export function calibrate(engineRates: Record<string, number>, realRates: Record
     // An archetype the engine rates far from reality is mispiloted (too weak) or
     // flattered by the engine's quirks (too strong). Results against it say little
     // about how a deck fares against the real deck, so they are discounted either way.
-    const reliability = Math.max(0.25, Math.min(1, 1 - Math.abs(gap) / 3));
+    // Judge by absolute error: z-scores can cancel when the engine and reality are both
+    // at the bottom of the field, which hid a 45-point miss. Errors up to 5 points are
+    // tolerated; past 25 points the opponent is quarantined at the floor weight.
+    const error = Math.abs(e[i] - r[i]);
+    const reliability = Math.max(0.1, Math.min(1, 1 - Math.max(0, error - 0.05) / 0.2));
     return { archetypeId: id, engineWinRate: e[i], realWinRate: r[i], gap, reliability };
   });
   return { rows, spearman: spearman(e, r) };

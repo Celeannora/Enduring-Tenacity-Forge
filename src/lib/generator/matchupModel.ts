@@ -15,7 +15,7 @@ import type { GoldfishMetrics } from "./goldfish";
 /**
  * Weight of the hand-set pairing rules in fitness. Zero: against the report's 19 directional
  * matchup notes the rules agreed in only 8 and a fitted linear model reached 47% leave-one-out
- * accuracy (scripts/validate-fitness.ts, scripts/fit-matchups.ts), so neither is trusted yet.
+ * accuracy (scripts/validate-fitness.ts), so neither is trusted yet.
  * Raise it once a full matchup matrix is harvested and the validation script shows real agreement.
  */
 export const MATCHUP_SCALE = 0;

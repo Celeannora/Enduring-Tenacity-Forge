@@ -45,7 +45,7 @@ export function resolveFieldDecks(archetypes: FieldDeckSource[], cards: CardReco
       known += qty;
       entries.push({ card, quantity: qty, board: "main" });
     }
-    if (listed === 0 || known / listed < 0.8) continue;
+    if (listed === 0 || known / listed < 0.95) continue;
     out.push({ id: a.id, name: a.name, share: a.metaShare, ladderWinRate: a.ladderWinRate, entries, resolved: known / listed });
   }
   return out;

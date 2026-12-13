@@ -238,6 +238,7 @@ export interface ChampionshipOptimizeInput {
   minScreenLift?: number;
   minConfirmLift?: number;
   concurrency?: number;
+  aiProfile?: string;
   signal?: AbortSignal;
   onProgress?: (msg: string) => void;
   onPromotion?: (promotion: ChampionshipPromotion, nextMain: DeckEntry[]) => void;
@@ -251,6 +252,12 @@ export interface ChampionshipPromotion {
   newWeightedWinRate: number;
   standing: ChampionshipStanding;
 }
+
+const sameSeeds = (a: readonly number[], b: readonly number[]): boolean =>
+  a.length === b.length && a.every((seed, i) => seed === b[i]);
+
+const totalGames = (standing: ChampionshipStanding): number =>
+  (standing.wins ?? 0) + (standing.losses ?? 0);
 
 export interface ChampionshipOptimizeResult {
   initialStanding: ChampionshipStanding;
@@ -278,7 +285,9 @@ export async function optimizeDeckChampionship(
   const screenSeeds =
     input.screenSeeds && input.screenSeeds.length > 0
       ? input.screenSeeds
-      : confirmSeeds.slice(0, Math.min(2, confirmSeeds.length));
+      : // Screening seeds must be disjoint from confirmation seeds; otherwise the
+        // candidate that won the screen is confirmed on data it was selected on.
+        confirmSeeds.slice(0, Math.min(2, confirmSeeds.length)).map((seed) => seed + 7919);
   const games = Math.max(1, Math.trunc(input.gamesPerOpponentPerSeed ?? 8));
   const maxRounds = Math.max(1, Math.trunc(input.maxRounds ?? 2));
   const candidatesPerRound = Math.max(1, Math.trunc(input.candidatesPerRound ?? 4));
@@ -308,7 +317,7 @@ export async function optimizeDeckChampionship(
     input.engine,
     [{ id: "baseline", name: input.deckName, deck: toDeck(input.deckName, currentMain) }],
     input.opponents,
-    { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal, onSeedComplete: seedHook },
+    { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal, onSeedComplete: seedHook },
   );
   let championStanding = initialStanding;
 
@@ -373,13 +382,13 @@ export async function optimizeDeckChampionship(
 
     // Baseline screen rate on the screenSeeds subset from championStanding.seedRecords if exact match
     const champScreenStandings =
-      screenSeeds.length === confirmSeeds.length
+      sameSeeds(screenSeeds, confirmSeeds)
         ? [championStanding]
         : await runMultiSeedChampionship(
             input.engine,
             [{ id: "champ-screen", name: championStanding.name, deck: toDeck(championStanding.name, currentMain) }],
             input.opponents,
-            { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal },
+            { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal },
           );
     const screenBaseWr = champScreenStandings[0].weightedWinRate ?? 0;
 
@@ -394,7 +403,7 @@ export async function optimizeDeckChampionship(
         input.engine,
         [{ id: key, name: cand.label, deck: toDeck(cand.label, nextEntries) }],
         input.opponents,
-        { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal, onSeedComplete: seedHook },
+        { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal, onSeedComplete: seedHook },
       );
       const wr = screened.weightedWinRate ?? 0;
       if (wr >= screenBaseWr + minScreenLift && (!bestCandidate || wr > bestCandidate.screenWr)) {
@@ -410,12 +419,15 @@ export async function optimizeDeckChampionship(
       input.engine,
       [{ id: confirmKey, name: bestCandidate.cand.label, deck: toDeck(bestCandidate.cand.label, bestCandidate.entries) }],
       input.opponents,
-      { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, signal: input.signal, onSeedComplete: seedHook },
+      { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal, onSeedComplete: seedHook },
     );
 
     const prevWr = championStanding.weightedWinRate ?? 0;
     const nextWr = confirmed.weightedWinRate ?? 0;
-    if (nextWr >= prevWr + minConfirmLift) {
+    // A point estimate alone is noise: require the lift to exceed one standard error of the difference.
+    const confirmGames = Math.max(1, totalGames(confirmed));
+    const standardError = Math.sqrt(0.5 / confirmGames);
+    if (nextWr >= prevWr + Math.max(minConfirmLift, standardError)) {
       const promotion: ChampionshipPromotion = {
         round,
         label: bestCandidate.cand.label,

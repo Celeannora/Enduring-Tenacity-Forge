@@ -13,7 +13,7 @@
  *   npm run championship -- --deck my-deck.txt --optimize --cards-jsonl /path/to/oracle_cards.jsonl --export optimized.txt
  */
 
-import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import * as readline from "node:readline";
 import { calibratedWinRate } from "../src/lib/engine/calibration";
@@ -33,6 +33,8 @@ import {
   toEngineDeck,
   type GauntletMode,
 } from "../src/lib/engine";
+import { MemoryRunStore, withRunCache } from "../src/lib/engine/cachedEngine";
+import type { SimulationRun } from "../src/lib/engine/types";
 import type { CardRecord } from "../src/lib/types";
 import type { DeckEntry } from "../src/lib/legality";
 
@@ -45,6 +47,7 @@ interface CliArgs {
   games: number;
   concurrency: number;
   aiProfile: string;
+  cachePath: string | null;
   optimize: boolean;
   maxRounds: number;
   candidatesPerRound: number;
@@ -65,6 +68,7 @@ function parseArgs(argv: string[]): CliArgs {
   let games = 8;
   let concurrency = 2;
   let aiProfile = "Default";
+  let cachePath: string | null = null;
   let optimize = false;
   let maxRounds = 2;
   let candidatesPerRound = 4;
@@ -92,6 +96,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--games") games = Math.max(1, Number(next()));
     else if (a === "--concurrency") concurrency = Math.max(1, Number(next()));
     else if (a === "--ai-profile") aiProfile = next();
+    else if (a === "--cache") cachePath = next();
     else if (a === "--seeds") {
       const raw = next();
       if (raw.includes(",")) {
@@ -128,6 +133,7 @@ function parseArgs(argv: string[]): CliArgs {
     games,
     concurrency,
     aiProfile,
+    cachePath,
     optimize,
     maxRounds,
     candidatesPerRound,
@@ -354,7 +360,20 @@ async function main(): Promise<void> {
     token = session.token;
     engineId = session.engine;
   }
-  const engine = new SidecarEngine(engineId, { baseUrl: args.engineUrl, token }, { fetch: originFetch });
+  const rawEngine = new SidecarEngine(engineId, { baseUrl: args.engineUrl, token }, { fetch: originFetch });
+  // Optional persistent result cache: unchanged (deck, opponent, seed, AI profile, engine version) runs are never replayed.
+  const store = new MemoryRunStore();
+  if (args.cachePath && existsSync(args.cachePath)) {
+    for (const line of readFileSync(args.cachePath, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try { const [k, v] = JSON.parse(line) as [string, SimulationRun]; store.set(k, v); } catch { /* skip a torn line */ }
+    }
+  }
+  const persisting = {
+    get: (k: string) => store.get(k),
+    set: (k: string, v: SimulationRun) => { store.set(k, v); if (args.cachePath) appendFileSync(args.cachePath, JSON.stringify([k, v]) + "\n"); },
+  };
+  const engine = args.cachePath ? withRunCache(rawEngine, persisting) : rawEngine;
 
   const { byName, formatPool } = await loadCardIndex(args.cardsJsonl, args.format);
   const lookup = async (names: string[]): Promise<CardRecord[]> =>
@@ -411,6 +430,7 @@ async function main(): Promise<void> {
       confirmSeeds: args.seeds,
       gamesPerOpponentPerSeed: args.games,
       concurrency: args.concurrency,
+      aiProfile: args.aiProfile,
       onProgress: (msg) => console.error(msg),
     });
 

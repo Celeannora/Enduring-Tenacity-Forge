@@ -23,6 +23,13 @@ describe("evaluator calibration", () => {
     expect(by.a).toBeLessThan(by.b);
   });
 
+  it("quarantines an opponent the engine misses by 45 points even when both sit at the bottom of the field", () => {
+    const report = calibrate({ a: 0.55, b: 0.5, c: 0.09 }, { a: 0.58, b: 0.56, c: 0.54 });
+    const by = Object.fromEntries(report.rows.map((r) => [r.archetypeId, r.reliability]));
+    expect(by.c).toBeLessThanOrEqual(0.1 + 1e-9);
+    expect(by.a).toBeGreaterThan(0.8);
+  });
+
   it("re-weights matchups by reliability", () => {
     const wr = calibratedWinRate(
       [{ archetypeId: "a", metaShare: 0.5, winRate: 1 }, { archetypeId: "b", metaShare: 0.5, winRate: 0 }],
