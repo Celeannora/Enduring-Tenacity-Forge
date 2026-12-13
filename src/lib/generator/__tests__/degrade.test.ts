@@ -62,3 +62,15 @@ describe("vanilla penalty", () => {
     expect(vanillaCopies([{ card: bolt, quantity: 4, board: "main" }])).toBe(0);
   });
 });
+
+describe("control donors waive self-loss penalty", () => {
+  it("does not price a lose-the-game card as a flaw when the deck can donate it", async () => {
+    const { cardScore } = await import("../weights");
+    const pact = card({ name: "Pact", typeLine: "Enchantment", cmc: 4, manaCost: "{2}{B}{B}", oracleText: "At the beginning of your upkeep, you lose the game.", power: null, toughness: null });
+    const donor = card({ name: "Donor", oracleText: "When this is turned face up, target opponent gains control of any number of target permanents you control." });
+    const opts = { engine: "offline", format: "standard", archetype: "Control" } as never;
+    const without = cardScore(pact, [{ card: pact, quantity: 1, board: "main" }], opts, 3);
+    const withDonor = cardScore(pact, [{ card: pact, quantity: 1, board: "main" }, { card: donor, quantity: 4, board: "main" }], opts, 3);
+    expect(withDonor).toBeGreaterThan(without + 30);
+  });
+});

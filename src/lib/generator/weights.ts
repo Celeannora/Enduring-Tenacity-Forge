@@ -231,12 +231,20 @@ export function redundantCopyPenalty(card: CardRecord, deckSoFar: DeckEntry[]): 
   return (existing - 1) * 4;
 }
 
+const CONTROL_DONOR = /(?:target opponent|an opponent) gains control of|exchange control of/i;
+
+/** True when a card already in the deck can give a permanent you control to an opponent. */
+function deckHasControlDonor(deckSoFar: DeckEntry[]): boolean {
+  return deckSoFar.some((e) => CONTROL_DONOR.test(e.card.oracleText ?? ""));
+}
+
 function deadCardPenalty(card: CardRecord, roles: CardRole[], options: GenerateOptions, deckSoFar: DeckEntry[] = []): number {
   if (card.typeLine.includes("Land")) return 0;
   let penalty = redundantCopyPenalty(card, deckSoFar);
   // Cards that can make the controller lose the game on their own (deferred
   // costs, pacts) carry a standing risk the base power score does not price.
-  if (/\byou lose the game\b/i.test(card.oracleText ?? "")) penalty += 60;
+  // The risk is a plan, not a flaw, once the deck can hand the permanent to an opponent.
+  if (/\byou lose the game\b/i.test(card.oracleText ?? "") && !deckHasControlDonor(deckSoFar)) penalty += 60;
   // A combo plan already supplies its own top end; extra six-plus drops only slow the assembly turn.
   if (card.cmc >= 6 && options.comboPlan) penalty += 25;
   if (card.cmc >= 6 && options.archetype !== "Ramp" && options.archetype !== "Control") penalty += 3;
