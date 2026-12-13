@@ -18,7 +18,8 @@
     "refresh-meta": "tsx scripts/refreshMetaSnapshot.ts",
     "refresh-gauntlet": "tsx scripts/refreshMetaSnapshot.ts --gauntlet-only",
     "engine:forge-editions": "tsx scripts/buildForgeEditionMap.ts",
-    "championship": "tsx scripts/championship.ts"
+    "championship": "tsx scripts/championship.ts",
+    "consensus-build": "tsx scripts/consensus-build.ts"
   },
   "dependencies": {
     "dexie": "^4.0.10",

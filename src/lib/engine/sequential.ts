@@ -61,3 +61,36 @@ export function unpairedGamesNeeded(lift: number, base = 0.5): number {
   const variance = 2 * base * (1 - base);
   return Math.ceil(((1.96 + 0.84) ** 2 * variance) / (lift * lift));
 }
+
+export type AnchorVerdict = "ahead" | "level" | "behind" | "inconclusive";
+
+export interface AnchorComparison {
+  /** Candidate win rate minus anchor win rate. */
+  diff: number;
+  /** 95% interval for the difference (Newcombe hybrid score). */
+  ci95: [number, number];
+  verdict: AnchorVerdict;
+}
+
+/**
+ * Compare a candidate deck with a proven reference ("anchor") list that played the
+ * same opponents on the same seeds. An engine's absolute win rate carries its pilot
+ * bias, so a deck is judged by its gap to a real list of the same archetype instead.
+ * `margin` is the gap treated as practically equal.
+ */
+export function compareToAnchor(
+  candidate: { wins: number; games: number },
+  anchor: { wins: number; games: number },
+  margin = 0.1,
+): AnchorComparison {
+  if (candidate.games <= 0 || anchor.games <= 0) return { diff: 0, ci95: [-1, 1], verdict: "inconclusive" };
+  const p1 = candidate.wins / candidate.games;
+  const p2 = anchor.wins / anchor.games;
+  const [l1, u1] = wilsonInterval(candidate.wins, candidate.games);
+  const [l2, u2] = wilsonInterval(anchor.wins, anchor.games);
+  const diff = p1 - p2;
+  const lo = diff - Math.sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2);
+  const hi = diff + Math.sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2);
+  const verdict: AnchorVerdict = lo > 0 ? "ahead" : hi < 0 ? "behind" : lo >= -margin && hi <= margin ? "level" : "inconclusive";
+  return { diff, ci95: [lo, hi], verdict };
+}

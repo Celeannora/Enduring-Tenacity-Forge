@@ -46,6 +46,16 @@ Launcher checks (Windows): `node --test tests/launcher.test.mjs` and
 Despite its historical filename, the acceptance script drives the real terminal
 menu through redirected stdin/stdout on an unused local port without opening a browser.
 
+## Reference-anchored deck building
+
+A deck is built and judged against proven lists of the same archetype, not by a modelled score.
+
+1. Save two or more current real lists of the archetype as Arena text files.
+2. `npm run consensus-build -- --ref a.txt --ref b.txt --lock "4 Card Name" --cards-jsonl oracle_cards.jsonl --out candidate.txt` builds a starting list from the cards those lists agree on.
+3. `npm run championship -- --anchor a.txt --anchor b.txt --deck candidate.txt --mode bo1 --cache runs.jsonl` plays every list against the same field on the same seeds and reports each candidate's gap to the best reference with a 95% interval.
+
+The engine's absolute win rate carries its pilot bias, so only the gap to a reference list is used to accept or reject a candidate.
+
 ## Build and verify
 
 Use a supported Node.js LTS release (22.x or 24.x) and npm.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pairOutcome, sprt, unpairedGamesNeeded, wilsonInterval, type PairOutcome } from "../sequential";
+import { compareToAnchor, pairOutcome, sprt, unpairedGamesNeeded, wilsonInterval, type PairOutcome } from "../sequential";
 import { MemoryRunStore, withRunCache } from "../cachedEngine";
 import type { MatchupRequest, SimulationEngine, SimulationRun } from "../types";
 
@@ -55,5 +55,21 @@ describe("run cache", () => {
     await cached.runMatchup(req(3));
     expect(calls).toBe(4);
     expect(cached.hits).toBe(1);
+  });
+});
+
+describe("reference-anchored comparison", () => {
+  it("flags a deck far behind its reference list", () => {
+    const r = compareToAnchor({ wins: 10, games: 64 }, { wins: 30, games: 64 });
+    expect(r.verdict).toBe("behind");
+    expect(r.ci95[1]).toBeLessThan(0);
+  });
+  it("flags a deck clearly ahead", () => {
+    expect(compareToAnchor({ wins: 45, games: 64 }, { wins: 20, games: 64 }).verdict).toBe("ahead");
+  });
+  it("stays inconclusive on small samples and level on large equal ones", () => {
+    expect(compareToAnchor({ wins: 9, games: 16 }, { wins: 8, games: 16 }).verdict).toBe("inconclusive");
+    expect(compareToAnchor({ wins: 500, games: 1000 }, { wins: 505, games: 1000 }).verdict).toBe("level");
+    expect(compareToAnchor({ wins: 0, games: 0 }, { wins: 5, games: 10 }).verdict).toBe("inconclusive");
   });
 });

@@ -17,6 +17,7 @@ import { createReadStream, appendFileSync, existsSync, readFileSync, writeFileSy
 import { basename } from "node:path";
 import * as readline from "node:readline";
 import { calibratedWinRate } from "../src/lib/engine/calibration";
+import { compareToAnchor } from "../src/lib/engine/sequential";
 import { parseDecklistText } from "../src/lib/deckParser";
 import { exportArena } from "../src/lib/deckExporter";
 import {
@@ -40,6 +41,8 @@ import type { DeckEntry } from "../src/lib/legality";
 
 interface CliArgs {
   deckPaths: string[];
+  /** Proven reference lists; every other deck is reported relative to the best of these. */
+  anchorPaths: string[];
   mode: GauntletMode;
   format: string;
   opponents: number;
@@ -61,6 +64,7 @@ interface CliArgs {
 
 function parseArgs(argv: string[]): CliArgs {
   const deckPaths: string[] = [];
+  const anchorPaths: string[] = [];
   let mode: GauntletMode = "auto";
   let format = "standard";
   let opponents = 8;
@@ -87,6 +91,11 @@ function parseArgs(argv: string[]): CliArgs {
       return v;
     };
     if (a === "--deck" || a === "-d") deckPaths.push(next());
+    else if (a === "--anchor") {
+      const p = next();
+      anchorPaths.push(p);
+      deckPaths.push(p);
+    }
     else if (a === "--mode" || a === "-m") {
       const m = next().toLowerCase();
       if (m !== "auto" && m !== "bo1" && m !== "bo3") throw new Error(`Invalid --mode ${m}`);
@@ -126,6 +135,7 @@ function parseArgs(argv: string[]): CliArgs {
   }
   return {
     deckPaths,
+    anchorPaths,
     mode,
     format,
     opponents,
@@ -163,6 +173,7 @@ function printUsage(): void {
       "  --candidates <n>        Candidates screened per round with --optimize (default: 4)",
       "  --cards-jsonl <path>    Scryfall Oracle JSONL path (recommended for --optimize / Arena set codes)",
       "  --export <path>         Write winning decklist in verified MTG Arena format",
+      "  --anchor <path>         Proven reference list of the same archetype; decks are judged by their gap to it",
       "  --out <path>            Write full JSON standings report",
     ].join("\n"),
   );
@@ -496,6 +507,21 @@ async function main(): Promise<void> {
     for (const m of s.matchups) {
       const mPct = m.winRate !== null ? `${(m.winRate * 100).toFixed(1)}%` : "withheld";
       console.log(`   vs ${m.name.padEnd(24)} (${(m.metaShare * 100).toFixed(1)}%): ${m.wins}-${m.losses} (${mPct})`);
+    }
+  }
+
+  // Reference-anchored verdicts: the engine's absolute win rate carries its pilot bias,
+  // so each deck is judged by its gap to the best proven list that played the same games.
+  const anchorIds = new Set(args.deckPaths.map((p, idx) => (args.anchorPaths.includes(p) ? `deck-${idx + 1}` : "")).filter(Boolean));
+  const anchors = standings.filter((s) => anchorIds.has(s.id));
+  if (anchors.length > 0) {
+    const best = anchors.reduce((a, b) => ((b.rawWinRate ?? 0) > (a.rawWinRate ?? 0) ? b : a));
+    console.log(`\n=== REFERENCE VERDICTS (best reference: ${best.name}, ${best.wins}-${best.losses}) ===`);
+    for (const s of standings) {
+      if (anchorIds.has(s.id)) continue;
+      const cmp = compareToAnchor({ wins: s.wins, games: s.wins + s.losses }, { wins: best.wins, games: best.wins + best.losses });
+      const pts = (x: number) => `${x >= 0 ? "+" : ""}${(x * 100).toFixed(1)}`;
+      console.log(`${s.name}: ${pts(cmp.diff)} pts vs reference [${pts(cmp.ci95[0])}, ${pts(cmp.ci95[1])}] -> ${cmp.verdict}`);
     }
   }
 }
