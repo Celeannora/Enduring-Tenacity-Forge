@@ -12,7 +12,7 @@ const card = (over: Partial<CardRecord>): CardRecord => {
   return { oracleId: `d${n}`, id: `d${n}`, name: `Card ${n}`, typeLine: "Creature — Test", cmc: 2, manaCost: "{1}{W}", oracleText: "", power: "2", toughness: "2", producedManaJson: "[]", colorsJson: '["W"]', colorIdentityJson: '["W"]', ...over } as unknown as CardRecord;
 };
 const plains = card({ name: "Plains", typeLine: "Basic Land", cmc: 0, manaCost: null, power: null, toughness: null, producedManaJson: '["W"]', colorsJson: "[]" });
-const bears = Array.from({ length: 7 }, (_, i) => card({ name: `Bear ${i}`, power: "3", toughness: "3", cmc: 2 + (i % 3) }));
+const bears = Array.from({ length: 7 }, (_, i) => card({ name: `Bear ${i}`, power: "3", toughness: "3", cmc: 2 + (i % 3), oracleText: "Vigilance" }));
 const fillers = [1, 2].map((i) => card({ name: `Vanilla ${i}`, power: "1", toughness: "1" }));
 const bolt = card({ name: "Bolt", typeLine: "Instant", power: null, toughness: null, cmc: 1, manaCost: "{W}", oracleText: "Destroy target creature." });
 const bolt2 = card({ name: "Bolt2", typeLine: "Instant", power: null, toughness: null, cmc: 1, manaCost: "{W}", oracleText: "Destroy target creature." });
@@ -57,7 +57,8 @@ describe("goldfish land model against exact odds", () => {
 describe("vanilla penalty", () => {
   it("counts spells with no rules text", async () => {
     const { vanillaCopies } = await import("../fitness");
-    expect(vanillaCopies(deck())).toBe(28);
+    expect(vanillaCopies(deck())).toBe(0);
+    expect(vanillaCopies([{ card: fillers[0], quantity: 3, board: "main" }])).toBe(3);
     expect(vanillaCopies([{ card: bolt, quantity: 4, board: "main" }])).toBe(0);
   });
 });
