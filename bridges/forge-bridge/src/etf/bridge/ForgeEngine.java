@@ -63,6 +63,7 @@ final class ForgeEngine {
         System.setProperty("java.awt.headless", "true");
         GuiBase.setInterface(new forge.GuiDesktop());
         FModel.initialize(null, null);
+        DonationAi.install();
         String v = BuildInfo.getVersionString();
         version = v == null || v.isBlank() ? "unknown" : (v.length() > 64 ? v.substring(0, 64) : v);
         aiProfiles = List.copyOf(AiProfileUtil.getProfilesDisplayList());
@@ -231,9 +232,9 @@ final class ForgeEngine {
         rules.setSimTimeout(timeout);
 
         RegisteredPlayer p1 = new RegisteredPlayer(mine.deck);
-        p1.setPlayer(GamePlayerUtil.createAiPlayer("Ai(1)-" + mine.deck.getName(), 0, profile));
+        p1.setPlayer(PilotAi.createPlayer("Ai(1)-" + mine.deck.getName(), 0, profile));
         RegisteredPlayer p2 = new RegisteredPlayer(theirs.deck);
-        p2.setPlayer(GamePlayerUtil.createAiPlayer("Ai(2)-" + theirs.deck.getName(), 1, oppProfile));
+        p2.setPlayer(PilotAi.createPlayer("Ai(2)-" + theirs.deck.getName(), 1, oppProfile));
 
         int wins = 0, losses = 0, draws = 0, timeouts = 0, played = 0;
         boolean stoppedEarly = false;
