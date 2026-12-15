@@ -156,6 +156,20 @@ final class DonationAi {
         return false;
     }
 
+    private static boolean donorInPlay(Player ai) {
+        for (Card c : ai.getCardsIn(ZoneType.Battlefield)) {
+            if (isDonor(c)) return true;
+        }
+        return false;
+    }
+
+    private static boolean controlsLosingGift(Player ai) {
+        for (Card c : ai.getCardsIn(ZoneType.Battlefield)) {
+            if (losesGame(c)) return true;
+        }
+        return false;
+    }
+
     private static boolean hasGift(Player ai) {
         for (ZoneType zone : new ZoneType[] { ZoneType.Hand, ZoneType.Battlefield }) {
             for (Card c : ai.getCardsIn(zone)) {
@@ -221,13 +235,21 @@ final class DonationAi {
         }
     }
 
-    /** Holds a permanent that will lose its controller the game until there is a way to pass it on. */
+    /**
+     * Holds a permanent that will lose its controller the game until there is a way
+     * to pass it on, and holds a second one until a donor is actually in play.
+     */
     static final class GiftPermanentAi extends PermanentNoncreatureAi {
         @Override
         protected AiAbilityDecision checkApiLogic(Player ai, SpellAbility sa) {
             Card host = sa.getHostCard();
-            if (host != null && priority(host) >= LOSES_GAME_PRIORITY && !hasDonor(ai)) {
-                return new AiAbilityDecision(0, AiPlayDecision.MissingNeededCards);
+            if (host != null && losesGame(host)) {
+                if (!hasDonor(ai)) return new AiAbilityDecision(0, AiPlayDecision.MissingNeededCards);
+                // One such permanent is already ticking and nothing in play can pass it on:
+                // the mana goes to a donor first, not to a second clock.
+                if (!donorInPlay(ai) && controlsLosingGift(ai)) {
+                    return new AiAbilityDecision(0, AiPlayDecision.MissingNeededCards);
+                }
             }
             return super.checkApiLogic(ai, sa);
         }

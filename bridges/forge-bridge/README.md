@@ -46,7 +46,8 @@ that, and neither names a card:
   keeps a "choose one that hasn't been chosen" permanent until one harmless
   mode is left, lets a free give-away with a payoff hand over a spare
   noncreature token, and will not cast a permanent that loses the game unless
-  a way to pass it on is in hand or in play.
+  a way to pass it on is in hand or in play, nor a second one while the first
+  is ticking and no donor is in play yet.
 
 ## Optional sacrifices and searches through exile
 
