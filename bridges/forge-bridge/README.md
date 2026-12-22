@@ -68,6 +68,17 @@ cards:
 `PilotAi` sits in the player controller the bridge gives both seats, so the
 opponent's deck gets the same corrections.
 
+## Lands that enter tapped unless life is paid
+
+Stock Forge decides whether to pay the life while the land is still on its way
+to the battlefield, when nothing can be cast with it yet, so it almost never
+pays and such decks play their first turns a step behind. `LandAi` pays the life
+exactly when the untapped land lets a spell in hand be cast this turn that could
+not be cast without it (keeping at least 3 life), and re-runs Forge's land
+planner with those lands counted as untapped so the right land is led with. The
+rule reads the replacement effect and mana costs only, never a card name, and
+applies to both seats.
+
 ## Match reviews
 
 Each matchup job records a turn-by-turn review of the first `reviewGames`

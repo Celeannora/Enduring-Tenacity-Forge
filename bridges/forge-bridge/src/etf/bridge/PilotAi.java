@@ -7,6 +7,7 @@ import java.util.function.Predicate;
 import forge.LobbyPlayer;
 import forge.card.CardStateName;
 import forge.deck.CardPool;
+import forge.ai.AiCostDecision;
 import forge.ai.ComputerUtilCard;
 import forge.ai.ComputerUtilCost;
 import forge.ai.LobbyPlayerAi;
@@ -16,7 +17,9 @@ import forge.game.ability.AbilityUtils;
 import forge.game.ability.ApiType;
 import forge.game.card.Card;
 import forge.game.card.CardCollection;
+import forge.game.cost.Cost;
 import forge.game.cost.CostPart;
+import forge.game.cost.CostPayment;
 import forge.game.cost.CostSacrifice;
 import forge.game.player.DelayedReveal;
 import forge.game.player.Player;
@@ -26,10 +29,13 @@ import forge.game.spellability.SpellAbility;
 import forge.game.spellability.SpellAbilityPredicates;
 import forge.game.zone.ZoneType;
 import forge.player.GamePlayerUtil;
+import forge.util.collect.FCollectionView;
 
 /**
- * Two corrections to how Forge's AI pilots any deck, applied through the
- * player controller so they hold for every card.
+ * Corrections to how Forge's AI pilots any deck, applied through the player
+ * controller so they hold for every card.
+ *
+ * Lands that enter tapped unless life is paid: see {@link LandAi}.
  *
  * Optional sacrifices: stock Forge adds an optional "sacrifice a permanent" cost
  * (bargain and the like) whenever it could be paid, then refuses the whole spell
@@ -84,6 +90,25 @@ final class PilotAi {
     private static final class Controller extends PlayerControllerAi {
         Controller(Game game, Player p, LobbyPlayer lp) {
             super(game, p, lp);
+        }
+
+        @Override
+        public List<SpellAbility> chooseSpellAbilityToPlay() {
+            List<SpellAbility> picked = super.chooseSpellAbilityToPlay();
+            if (picked == null || picked.size() != 1 || picked.get(0) == null || !picked.get(0).isLandAbility()) return picked;
+            SpellAbility better = LandAi.betterLandDrop(player, picked.get(0));
+            if (better == null) return picked;
+            List<SpellAbility> swapped = new ArrayList<>();
+            swapped.add(better);
+            return swapped;
+        }
+
+        @Override
+        public boolean payCostToPreventEffect(Cost cost, SpellAbility sa, boolean alreadyPaid, FCollectionView<Player> allPayers) {
+            Boolean untapped = alreadyPaid ? null : LandAi.payLifeForUntapped(player, cost, sa);
+            if (untapped == null) return super.payCostToPreventEffect(cost, sa, alreadyPaid, allPayers);
+            if (!untapped || !ComputerUtilCost.canPayCost(cost, sa, player, true)) return false;
+            return new CostPayment(cost, sa).payComputerCosts(new AiCostDecision(player, sa, true));
         }
 
         @Override
