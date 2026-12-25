@@ -13,9 +13,14 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
+    "combos": "tsx scripts/combos.ts",
+    "refresh-combos": "tsx scripts/harvestCombos.ts",
     "refresh-meta": "tsx scripts/refreshMetaSnapshot.ts",
     "refresh-gauntlet": "tsx scripts/refreshMetaSnapshot.ts --gauntlet-only",
-    "engine:forge-editions": "tsx scripts/buildForgeEditionMap.ts"
+    "engine:forge-editions": "tsx scripts/buildForgeEditionMap.ts",
+    "championship": "tsx scripts/championship.ts",
+    "consensus-build": "tsx scripts/consensus-build.ts",
+    "engine:forge-ai-hints": "tsx scripts/forge-ai-hints.ts"
   },
   "dependencies": {
     "dexie": "^4.0.10",
@@ -39,6 +44,7 @@
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.19",
     "fake-indexeddb": "^6.2.5",
+    "fflate": "^0.8.2",
     "globals": "^17.6.0",
     "jsdom": "^26.1.0",
     "postcss": "^8.5.33",

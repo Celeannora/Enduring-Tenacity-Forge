@@ -188,7 +188,7 @@ describe("analyzeCounters", () => {
 });
 
 describe("generator metaTargets hook", () => {
-  it("accepts metaTargets without changing the generated deck", () => {
+  it("records metaTargets without changing the generated deck (field features come from the gauntlet profile)", () => {
     const cards = [
       ...Array.from({ length: 24 }, (_, i) =>
         makeCard(`Beater ${i + 1}`, "", i % 2 === 0 ? "Creature — Test" : "Instant")
@@ -215,7 +215,7 @@ describe("generator metaTargets hook", () => {
         .join("|");
     expect(norm(withTargets)).toBe(norm(without));
 
-    expect(withTargets.diagnostics.reasoning.some((line) => line.includes("Meta targets (no-op)"))).toBe(true);
+    expect(withTargets.diagnostics.reasoning.some((line) => line.includes("Meta targets recorded"))).toBe(true);
     expect(without.diagnostics.reasoning.some((line) => line.includes("Meta targets"))).toBe(false);
   });
 });

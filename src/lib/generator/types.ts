@@ -1,3 +1,5 @@
+import type { ComboPlan } from "./comboPlan";
+import type { MetaProfile } from "./interaction";
 import type { Archetype } from "../archetype";
 import type { ThemeId } from "../archetypeVocab";
 import type { ManaColor, CardRecord } from "../types";
@@ -229,12 +231,30 @@ export interface GenerateOptions {
     chains: ComboChain[];
     verifiedCombos: VerifiedCombo[];
   };
+  /**
+   * Compiled combo plan (hub / partner / starter classes). Set by the
+   * generator after combo completion; scoring then values assembly
+   * probability and exempts plan pieces from the seed-role veto.
+   */
+  comboPlan?: ComboPlan;
+  /**
+   * Field features (pressure, protection, toughness) derived from the bundled
+   * metagame lists. Computed by the generator for Standard when omitted.
+   */
+  metaProfile?: MetaProfile;
+  /**
+   * Opt-in fitness search after generation: swaps cards to raise the modelled
+   * win rate (goldfish execution + matchup spread against the bundled field).
+   */
+  fitnessSearch?: { iterations?: number; seed?: number };
 }
 
 
 export interface GenerationDiagnostic {
   /** Per-step human-readable trace. */
   reasoning: string[];
+  /** Offline early-game surrogate metrics for the finished mainboard. */
+  surrogate?: import("./surrogate").SurrogateMetrics;
   /** Raw deck score from the offline weight model. */
   deckScore: number;
   /** Sum of per-card composite scores. */

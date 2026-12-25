@@ -28,9 +28,7 @@
   },
   {
     "name": "Agatha's Soul Cauldron",
-    "roles": [
-      "Protection"
-    ]
+    "roles": []
   },
   {
     "name": "Ajani, Caller of the Pride",
@@ -147,9 +145,7 @@
   },
   {
     "name": "Aven Interrupter",
-    "roles": [
-      "Protection"
-    ]
+    "roles": []
   },
   {
     "name": "Badgermole Cub",
@@ -313,6 +309,7 @@
     "name": "Bushwhack",
     "roles": [
       "Enabler",
+      "Protection",
       "Consistency"
     ]
   },
@@ -374,6 +371,7 @@
     "roles": [
       "Payoff",
       "Enabler",
+      "Protection",
       "Consistency"
     ]
   },
@@ -562,7 +560,9 @@
   },
   {
     "name": "Drakuseth, Maw of Flames",
-    "roles": []
+    "roles": [
+      "Protection"
+    ]
   },
   {
     "name": "Dreamroot Cascade",
@@ -716,7 +716,9 @@
   },
   {
     "name": "Fanatical Firebrand",
-    "roles": []
+    "roles": [
+      "Protection"
+    ]
   },
   {
     "name": "Feed the Swarm",
@@ -830,9 +832,7 @@
   },
   {
     "name": "Gilded Lotus",
-    "roles": [
-      "Enabler"
-    ]
+    "roles": []
   },
   {
     "name": "Gishath, Sun's Avatar",
@@ -1183,7 +1183,9 @@
   },
   {
     "name": "Lightning Strike",
-    "roles": []
+    "roles": [
+      "Protection"
+    ]
   },
   {
     "name": "Lightning, Army of One",
@@ -1473,8 +1475,7 @@
   {
     "name": "Parting Gust",
     "roles": [
-      "Enabler",
-      "Protection"
+      "Enabler"
     ]
   },
   {
@@ -1530,9 +1531,7 @@
   },
   {
     "name": "Ramos, Dragon Engine",
-    "roles": [
-      "Enabler"
-    ]
+    "roles": []
   },
   {
     "name": "Rampaging Baloths",
@@ -1646,9 +1645,7 @@
   },
   {
     "name": "Savage Ventmaw",
-    "roles": [
-      "Enabler"
-    ]
+    "roles": []
   },
   {
     "name": "Sazh's Chocobo",
@@ -1657,8 +1654,7 @@
   {
     "name": "Scavenging Ooze",
     "roles": [
-      "Enabler",
-      "Protection"
+      "Enabler"
     ]
   },
   {
@@ -1716,7 +1712,9 @@
   },
   {
     "name": "Shock",
-    "roles": []
+    "roles": [
+      "Protection"
+    ]
   },
   {
     "name": "Silent Hallcreeper",
@@ -1745,7 +1743,6 @@
   {
     "name": "Soul-Guide Lantern",
     "roles": [
-      "Protection",
       "Consistency"
     ]
   },
@@ -1757,7 +1754,9 @@
   },
   {
     "name": "Space-Time Anomaly",
-    "roles": []
+    "roles": [
+      "Protection"
+    ]
   },
   {
     "name": "Spectral Sailor",
@@ -1805,7 +1804,8 @@
   {
     "name": "Stadium Headliner",
     "roles": [
-      "Enabler"
+      "Enabler",
+      "Protection"
     ]
   },
   {
@@ -2015,7 +2015,9 @@
   },
   {
     "name": "Terror of the Peaks",
-    "roles": []
+    "roles": [
+      "Protection"
+    ]
   },
   {
     "name": "Tezzeret, Cruel Captain",
@@ -2035,9 +2037,7 @@
   },
   {
     "name": "The Eternity Elevator",
-    "roles": [
-      "Enabler"
-    ]
+    "roles": []
   },
   {
     "name": "The Fire Crystal",
@@ -2200,7 +2200,9 @@
   },
   {
     "name": "Virtue of Courage // Embereth Blaze",
-    "roles": []
+    "roles": [
+      "Protection"
+    ]
   },
   {
     "name": "Virtue of Knowledge // Vantress Visions",

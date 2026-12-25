@@ -1,10 +1,14 @@
+import { isCardFlow, isConditional, isManaSink, standaloneValue, STANDALONE_FLOOR } from "./playability";
 import { countLandSources } from '../landSources';
 import { isComboPackagePresent } from './comboRequirements';
+import { interactionScoreTerm, interactionValue } from "./interaction";
+import { classCoverageProbability, comboPlanIds, planAssemblyProbability } from "./comboPlan";
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
 import type { Archetype } from "../archetype";
 import { assignRoles, isThreat, type CardRole } from "../roles";
-import { computePowerScore } from "../powerScore";
+import { computePowerScore, isSingletonFormat } from "../powerScore";
+import type { ConstructedFormat } from "../formats";
 import { IDEAL_CURVES, recommendColorSources, parsePips, type ArchetypeCurveProfile } from "../manaBase";
 import type { DeckScenarioCoverage, GenerateOptions, KeywordFocus, ScoreBreakdown } from "./types";
 import { axisScore, buildSynergyProfile, crossAxisCompositionBonus, keywordFocusToAxes, summarizeSynergyConnections, synergyDensityMultiplier, tribalCardBonus } from "./synergyModel";
@@ -200,14 +204,49 @@ function ladderBo1Score(card: CardRecord, roles: CardRole[], options: GenerateOp
   const text = (card.oracleText ?? "").toLowerCase();
   if (roles.some((r) => ["Removal", "Counterspell", "Discard", "Bounce", "BoardWipe"].includes(r))) score += card.cmc <= 3 ? 2.5 : 1;
   if (roles.includes("Lifegain") && (options.archetype === "Control" || options.archetype === "Midrange")) score += 1;
-  if (roles.includes("GraveyardHate") && !text.includes("draw a card")) score -= 1.5;
+  if (roles.includes("GraveyardHate")) {
+    if (roles.some((r) => r === "Removal" || r === "Discard" || r === "CardDraw") || text.includes("draw a card")) {
+      score += 1.5;
+    } else {
+      score -= 1.5;
+    }
+  }
+  if (card.cmc <= 2 && /creatures your opponents control enter tapped/i.test(text)) score += 1.5;
   if (card.cmc >= 5 && options.archetype !== "Ramp" && options.archetype !== "Control") score -= 2;
   return score;
 }
 
-function deadCardPenalty(card: CardRecord, roles: CardRole[], options: GenerateOptions): number {
+export function redundantCopyPenalty(card: CardRecord, deckSoFar: DeckEntry[]): number {
   if (card.typeLine.includes("Land")) return 0;
-  let penalty = 0;
+  const text = (card.oracleText ?? "").toLowerCase();
+  const isParadigm = /\bparadigm\b/i.test(card.typeLine) || /\bparadigm\b/i.test(text);
+  const isStaticTapTax =
+    card.typeLine.includes("Enchantment") &&
+    /creatures your opponents control enter tapped/i.test(text);
+  if (!isParadigm && !isStaticTapTax) return 0;
+  const existing = deckSoFar
+    .filter((e) => e.card.oracleId === card.oracleId)
+    .reduce((sum, e) => sum + e.quantity, 0);
+  if (existing < 2) return 0;
+  return (existing - 1) * 4;
+}
+
+const CONTROL_DONOR = /(?:target opponent|an opponent) gains control of|exchange control of/i;
+
+/** True when a card already in the deck can give a permanent you control to an opponent. */
+function deckHasControlDonor(deckSoFar: DeckEntry[]): boolean {
+  return deckSoFar.some((e) => CONTROL_DONOR.test(e.card.oracleText ?? ""));
+}
+
+function deadCardPenalty(card: CardRecord, roles: CardRole[], options: GenerateOptions, deckSoFar: DeckEntry[] = []): number {
+  if (card.typeLine.includes("Land")) return 0;
+  let penalty = redundantCopyPenalty(card, deckSoFar);
+  // Cards that can make the controller lose the game on their own (deferred
+  // costs, pacts) carry a standing risk the base power score does not price.
+  // The risk is a plan, not a flaw, once the deck can hand the permanent to an opponent.
+  if (/\byou lose the game\b/i.test(card.oracleText ?? "") && !deckHasControlDonor(deckSoFar)) penalty += 60;
+  // A combo plan already supplies its own top end; extra six-plus drops only slow the assembly turn.
+  if (card.cmc >= 6 && options.comboPlan) penalty += 25;
   if (card.cmc >= 6 && options.archetype !== "Ramp" && options.archetype !== "Control") penalty += 3;
   if (roles.includes("BoardWipe") && (options.archetype === "Aggro" || options.archetype === "Tempo")) penalty += 5;
   if (options.playEnvironment === "bo1" && roles.includes("GraveyardHate") && roles.length === 1) penalty += 2;
@@ -295,6 +334,34 @@ export interface CardScoreDetail {
   seedAdjustment?: number;
 }
 
+/**
+ * Human-playability adjustment, name-free. Bodies that do little alone, cards
+ * whose text needs another event, and decks short on card flow are all things a
+ * win-rate gauntlet hides but a player feels every game.
+ */
+export function playabilityScoreTerm(card: CardRecord, deckSoFar: DeckEntry[]): number {
+  if (card.typeLine.includes("Land")) return 0;
+  let term = 0;
+  const isBody = /creature/i.test(card.typeLine.split("//")[0]);
+  const flow = isCardFlow(card);
+  const answer = interactionValue(card) > 0;
+  const v = standaloneValue(card);
+  if (isBody && !flow && !answer && v < STANDALONE_FLOOR) term -= (STANDALONE_FLOOR - v) * 30;
+  if (isConditional(card)) {
+    const condCopies = deckSoFar.reduce((n, e) => n + (e.board === "main" && isConditional(e.card) ? e.quantity : 0), 0);
+    term -= Math.min(18, 5 + 1.5 * condCopies);
+  }
+  if (flow) {
+    const flowCopies = deckSoFar.reduce((n, e) => n + (e.board === "main" && isCardFlow(e.card) ? e.quantity : 0), 0);
+    if (flowCopies < 6) term += 10;
+  }
+  if (isManaSink(card)) {
+    const sinks = deckSoFar.reduce((n, e) => n + (e.board === "main" && isManaSink(e.card) ? e.quantity : 0), 0);
+    if (sinks < 3) term += 5;
+  }
+  return term;
+}
+
 export function cardScoreDetail(
   card: CardRecord,
   deckSoFar: DeckEntry[],
@@ -302,7 +369,7 @@ export function cardScoreDetail(
   targetAvgCmc: number
 ): CardScoreDetail {
   const roles = assignRoles(card);
-  const power = computePowerScore(card, getCompetitivePower(card));
+  const power = computePowerScore(card, getCompetitivePower(card), options.format);
   const role = roleMultiplier(card, options.archetype);
   const pieStrength = options.colorPieStrength ?? 1.0;
   const colorAff = colorAffinity(card, pieStrength);
@@ -328,7 +395,7 @@ export function cardScoreDetail(
   const efficiency = efficiencyScore(card, roles, options.archetype);
   const flexibility = flexibilityScore(card, roles);
   const ladder = ladderBo1Score(card, roles, options);
-  const deadCardPen = deadCardPenalty(card, roles, options);
+  const deadCardPen = deadCardPenalty(card, roles, options, deckSoFar);
   const comboContribution = comboCandidateBonus(card, deckSoFar, options);
   // Load config for current format/environment
   const cardCfg = getCardConfig(options.format, options.playEnvironment);
@@ -359,7 +426,9 @@ export function cardScoreDetail(
     : 0;
   const scenarioZeroCoverageWarning = scenarioRobustness?.zeroCoverage ?? false;
 
+  const playabilityTerm = playabilityScoreTerm(card, deckSoFar);
   const genericTotal =
+    playabilityTerm +
     rolePowerContribution +
     directionalContribution +
     compositionBonus +
@@ -372,7 +441,8 @@ export function cardScoreDetail(
     preferCard +
     tribal +
     broadBonus +
-    comboContribution -
+    comboContribution +
+    interactionScoreTerm(card, options.metaProfile) -
     cmcPen -
     pricePen -
     deadCardPen;
@@ -400,6 +470,18 @@ export function cardScoreDetail(
     );
     total = seedResult.final;
     seedSynergyNote = seedResult.note;
+    // Pinned cards and compiled combo-plan pieces are the deck's purpose; the
+    // zero-seed-role veto must never reject the very cards that define it.
+    // Answers the field demands are never vetoed for lacking a seed role: they are
+    // penalised instead, so the interaction floor can still pick the best of them.
+    if (!Number.isFinite(total) && options.metaProfile && interactionValue(card, options.metaProfile) > 0) {
+      total = genericTotal - 15;
+      seedSynergyNote = "Field answer: soft penalty instead of seed-role veto";
+    }
+    if (!Number.isFinite(total) && (pinnedOracleIds(options).has(card.oracleId) || comboPlanIds(options.comboPlan).has(card.oracleId))) {
+      total = genericTotal;
+      seedSynergyNote = "Exempt from seed-role veto: pinned or combo-plan piece";
+    }
   }
 
   return {
@@ -806,15 +888,34 @@ export function buildScoreBreakdown(
 }
 
 /**
- * Candidate-level bonus is intentionally conservative: it only appears when
- * adding `card` completes every other piece of a precomputed chain or verified
- * combo. The seed-role veto still runs after this addition and remains final.
+ * How much completing a verified package is worth at candidate level.
+ *
+ * A package anchored to a card the caller pinned — a seed or focus entry — is
+ * the deck's stated purpose, so completing it is worth a card slot outright.
+ * An unanchored package is a bonus on top of an otherwise good card; it stays
+ * conservative so unrelated combos in a large pool cannot reshape a deck.
+ *
+ * Both values were calibrated against observed scores rather than guessed:
+ * unanchored pool candidates routinely score 55-70 while a combo piece scores
+ * around 20, so the previous flat +8 could never change a selection.
+ */
+const PINNED_COMBO_BONUS = 40;
+const UNPINNED_COMBO_BONUS = 8;
+const PINNED_COMBO_CAP = 60;
+const UNPINNED_COMBO_CAP = 14;
+
+/**
+ * Candidate-level bonus appears when adding `card` completes every other piece
+ * of a precomputed chain or verified combo. The seed-role veto still runs after
+ * this addition and remains final.
  */
 export function comboCandidateBonus(card: CardRecord, deckSoFar: DeckEntry[], options: GenerateOptions): number {
   const context = options.comboSynergyContext;
   if (!context) return 0;
   const present = mainOracleIds(deckSoFar);
+  const pinned = pinnedOracleIds(options);
   let bonus = 0;
+  let pinnedMatched = false;
   for (const chain of context.chains) {
     if (chain.oracleIds.includes(card.oracleId) && chain.oracleIds.every((id) => id === card.oracleId || present.has(id))) {
       bonus += Math.min(6, chain.chainScore);
@@ -823,13 +924,34 @@ export function comboCandidateBonus(card: CardRecord, deckSoFar: DeckEntry[], op
   for (const combo of context.verifiedCombos) {
     const withCandidate: DeckEntry[] = present.has(card.oracleId) ? deckSoFar : [...deckSoFar, { card, quantity: 1, board: "main" }];
     if (combo.cardOracleIds.includes(card.oracleId) && isComboPackagePresent(combo, withCandidate)) {
-      bonus += 8;
+      const anchored = combo.cardOracleIds.some((id) => pinned.has(id));
+      if (anchored) pinnedMatched = true;
+      bonus += anchored ? PINNED_COMBO_BONUS : UNPINNED_COMBO_BONUS;
     }
   }
-  return Math.min(14, bonus);
+  return Math.min(pinnedMatched ? PINNED_COMBO_CAP : UNPINNED_COMBO_CAP, bonus);
 }
 
-/** Whole-deck bonus complements the completion bonus used while choosing cards. */
+/** Oracle identities the caller pinned as seed or focus entries. */
+function pinnedOracleIds(options: GenerateOptions): Set<string> {
+  return new Set([
+    ...(options.seedEntries ?? []).map((entry) => entry.card.oracleId),
+    ...(options.focusEntries ?? []).map((entry) => entry.card.oracleId),
+  ]);
+}
+
+/** Weight on the deck-level probability that the combo plan is assembled by turn 6. */
+const PLAN_ASSEMBLY_WEIGHT = 240;
+/** Package presence only counts in full when the pieces are drawn together this often. */
+const FULL_CREDIT_PAIR_PROBABILITY = 0.25;
+
+/**
+ * Whole-deck combo value. Presence alone no longer earns credit: a package of
+ * single copies is almost never assembled, so each package is scaled by the
+ * hypergeometric chance of drawing all its pieces by turn 6, and the compiled
+ * plan adds a term for the chance of drawing every class (hub, partner,
+ * starter). Adding a copy of a bottleneck class therefore always helps.
+ */
 export function deckComboBonus(entries: DeckEntry[], options: GenerateOptions): number {
   const context = options.comboSynergyContext;
   if (!context) return 0;
@@ -837,10 +959,23 @@ export function deckComboBonus(entries: DeckEntry[], options: GenerateOptions): 
   const chainBonus = context.chains
     .filter((chain) => containsAll(present, chain.oracleIds))
     .reduce((sum, chain) => sum + Math.min(8, chain.chainScore * 1.5), 0);
+  const counts = new Map<string, number>();
+  let size = 0;
+  for (const e of entries) {
+    if (e.board !== "main") continue;
+    counts.set(e.card.oracleId, (counts.get(e.card.oracleId) ?? 0) + e.quantity);
+    size += e.quantity;
+  }
+  const planIds = comboPlanIds(options.comboPlan);
   const verifiedBonus = context.verifiedCombos
     .filter((combo) => isComboPackagePresent(combo, entries))
-    .length * 12;
-  return Math.min(32, chainBonus + verifiedBonus);
+    .filter((combo) => !combo.cardOracleIds.every((id) => planIds.has(id)))
+    .reduce((sum, combo) => {
+      const p = size >= 40 ? classCoverageProbability(size, combo.cardOracleIds.map((id) => counts.get(id) ?? 0), 12) : 0;
+      return sum + 12 * Math.min(1, p / FULL_CREDIT_PAIR_PROBABILITY);
+    }, 0);
+  const planBonus = options.comboPlan ? PLAN_ASSEMBLY_WEIGHT * planAssemblyProbability(entries, options.comboPlan) : 0;
+  return Math.min(32, chainBonus + verifiedBonus) + planBonus;
 }
 
 function mainOracleIds(entries: DeckEntry[]): Set<string> {
@@ -861,11 +996,21 @@ export function targetAvgCmcFor(options: GenerateOptions, defaultAvg: number): n
   return defaultAvg;
 }
 
-/** Used by the pool builder to pre-rank by simple heuristic before deeper scoring. */
-export function quickRank(card: CardRecord, archetype: Archetype): number {
-  return roleMultiplier(card, archetype) * computePowerScore(card, getCompetitivePower(card))
-    - (card.edhrecRank ? card.edhrecRank / 1000 : 5)
-    + (card.gameChanger ? 5 : 0);
+/**
+ * Used by the pool builder to pre-rank by simple heuristic before deeper scoring.
+ *
+ * In 60-card constructed the EDHREC penalty and game-changer bonus are dropped:
+ * both measure Commander popularity, and subtracting them ranked the most
+ * popular Commander cards *above* real constructed staples. They remain active
+ * in singleton formats, where EDHREC rank is genuinely the best available
+ * popularity signal.
+ */
+export function quickRank(card: CardRecord, archetype: Archetype, format?: ConstructedFormat): number {
+  const base = roleMultiplier(card, archetype) * computePowerScore(card, getCompetitivePower(card), format);
+  if (isSingletonFormat(format)) {
+    return base - (card.edhrecRank ? card.edhrecRank / 1000 : 5) + (card.gameChanger ? 5 : 0);
+  }
+  return base;
 }
 
 /** Pip parser re-export so the optimizer can use it for color-source counting. */

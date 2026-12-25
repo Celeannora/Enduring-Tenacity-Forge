@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import gauntletJson from "../data/meta/standard-gauntlet.json";
-import type { GauntletSnapshot } from "../lib/engine/gauntlet";
+import { allKnownMetaArchetypeNames } from "../lib/engine";
 import type { GameRecord } from "../lib/bo3";
 import type { MatchResult } from "../lib/db";
 import { db } from "../lib/db";
@@ -8,7 +7,7 @@ import { deleteMatch, listMatches, logMatch, migrateLegacyBo3, summarize } from 
 import { useCustomOpponents } from "../lib/customOpponents";
 import { useDeckStore } from "../store/deckStore";
 
-const META_NAMES = (gauntletJson as GauntletSnapshot).archetypes.map((a) => a.name);
+const META_NAMES = allKnownMetaArchetypeNames();
 
 const TONE: Record<MatchResult["result"], string> = {
   win: "text-flame-light",

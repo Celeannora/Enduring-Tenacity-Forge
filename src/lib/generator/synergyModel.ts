@@ -81,7 +81,8 @@ export type MechanicAxis =
   // ── Internal-only synergy primitives (not surfaced as themes) ──
   | "draw"
   | "etb"
-  | "selfMill";
+  | "selfMill"
+  | "donate";
 
 // ── Directional pattern tables ────────────────────────────────────────────────
 
@@ -179,6 +180,7 @@ const SOURCE_PATTERNS: Record<MechanicAxis, RegExp[]> = {
   ],
   typal: [
     /\b(human|humans|elf|elves|goblin|goblins|vampire|vampires|zombie|zombies|merfolk|dragon|dragons|angel|angels|warrior|warriors|wizard|wizards|knight|knights|rat|rats|spirit|spirits|bird|birds|cat|cats|cleric|clerics|soldier|soldiers|rogue|rogues|dinosaur|dinosaurs|faerie|faeries|phyrexian|phyrexians|demon|demons|elemental|elementals|beast|beasts)\b/i,
+    /\bchangeling\b|all creature types/i,
   ],
   spellslinger: [
     /\bprowess\b/i,
@@ -235,6 +237,11 @@ const SOURCE_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /\bdelirium\b/i,
     /four or more card types? (?:among cards )?in your graveyard/i,
     /if there are four or more/i,
+  ],
+  donate: [
+    /target (?:opponent|player) gains? control of (?:another )?(?:target )?.{0,40}you control/i,
+    /exchange control of (?:another )?(?:target )?.{0,40}you control/i,
+    /give control of .{0,40}you control to target (?:opponent|player)/i,
   ],
 };
 
@@ -321,6 +328,8 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
   typal: [
     /other .{0,20}(?:humans?|elves?|goblins?|vampires?|zombies?|merfolk|dragons?|angels?|warriors?|wizards?|knights?|rats?|spirits?|birds?|cats?|clerics?|soldiers?|rogues?|dinosaurs?|faeries?|phyrexians?|demons?|elementals?|beasts?) you control get/i,
     /for each .{0,20}(?:human|elf|goblin|vampire|zombie|merfolk|dragon|angel|warrior|wizard|knight|rat|spirit|bird|cat|cleric|soldier|rogue|dinosaur|faerie|phyrexian|demon|elemental|beast)/i,
+    /if you control (?:a |an )?(?:human|elf|goblin|vampire|zombie|merfolk|dragon|angel|warrior|wizard|knight|rat|spirit|bird|cat|cleric|soldier|rogue|dinosaur|faerie|phyrexian|demon|elemental|beast)s?\b/i,
+    /whenever (?:a |an |another |one or more )?(?:human|elf|goblin|vampire|zombie|merfolk|dragon|angel|warrior|wizard|knight|rat|spirit|bird|cat|cleric|soldier|rogue|dinosaur|faerie|phyrexian|demon|elemental|beast)s?\b[^.]{0,30}(?:enters|dies|attacks)/i,
     /choose a creature type/i,
   ],
   spellslinger: [
@@ -371,6 +380,12 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /four or more card types? (?:among cards )?in your graveyard/i,
     /if there are four or more/i,
     /for each card type (?:among cards )?in your graveyard/i,
+  ],
+  donate: [
+    /when [^.,]{0,40} leaves the battlefield,[^.]*(?:you lose the game|(?=[^.]*\blose \d+ life\b)(?=[^.]*\b(?:discard|sacrifice)\b))/i,
+    /at the beginning of your (?:upkeep|end step),[^.]*(?:you lose the game|(?=[^.]*\byou (?:discard|sacrifice|lose \d+ life)\b)(?=[^.]*\blose \d+ life\b)(?=[^.]*\b(?:discard|sacrifice)\b))/i,
+    /(?:when|whenever|at the beginning|then if)[^.]*\byou lose the game\b/i,
+    /^you can't cast (?:creature )?spells\.?$/im,
   ],
 };
 
@@ -438,7 +453,9 @@ export function normalizeTribe(tribe: string | undefined): string {
 
 export function cardMatchesTribe(card: CardRecord, tribe: string | undefined): boolean {
   const normalized = normalizeTribe(tribe);
-  if (!normalized || !card.typeLine.includes("Creature")) return false;
+  if (!normalized) return false;
+  if (/\bchangeling\b|all creature types/i.test(card.oracleText ?? "")) return true;
+  if (!card.typeLine.includes("Creature")) return false;
   return parseCreatureTypes(card.typeLine).some((type) => normalizeTribe(type) === normalized);
 }
 
@@ -478,6 +495,7 @@ export function cardGrantsTribalBenefit(card: CardRecord, tribe: string | undefi
       `${name} you control gain|` +
       `whenever you cast a ${name} spell|` +
       `for each ${name} you control|` +
+      `if you control (?:a |an )?${name}\\b|` +
       `${name} spells? costs? \\{|` +
       `choose a creature type|` +
       `creatures? of the chosen type`,
@@ -530,7 +548,7 @@ function titleCaseTribe(tribe: string): string {
 const AXIS_PHRASES: Partial<Record<MechanicAxis, string>> = {
   typal: "creatures of a shared type", lifegain: "life gain", selfMill: "self-mill", etb: "enter-the-battlefield effects",
   spellslinger: "instants and sorceries", enchantress: "enchantments", counters: "+1/+1 counters", reanimator: "reanimation",
-  draw: "card draw", blink: "flicker effects", stax: "taxing effects",
+  draw: "card draw", blink: "flicker effects", stax: "taxing effects", donate: "donated permanents",
 };
 export const axisPhrase = (axis: MechanicAxis): string => AXIS_PHRASES[axis] ?? axis;
 
@@ -550,11 +568,13 @@ function tribesIn(text: string): string[] {
 export function typalSuppliesOf(card: Pick<CardRecord, "typeLine" | "oracleText">): Set<string> {
   const out = new Set<string>();
   const text = (card.oracleText ?? "").toLowerCase();
-  if (/\bchangeling\b/.test(text)) out.add("*");
+  if (/\bchangeling\b|all creature types/.test(text)) out.add("*");
   if (card.typeLine.includes("Creature")) {
     for (const t of (card.typeLine.split("—")[1] ?? "").trim().split(/\s+/)) if (t) out.add(t.toLowerCase());
   }
-  for (const m of text.matchAll(/create[^.]*?creature tokens?/g)) for (const t of tribesIn(m[0])) out.add(t);
+  for (const m of text.matchAll(/(?:create[^.]*?creature tokens?|becomes? [^.]{0,50}creature)/g)) {
+    for (const t of tribesIn(m[0])) out.add(t);
+  }
   return out;
 }
 
@@ -563,7 +583,7 @@ export function typalRewardsOf(card: Pick<CardRecord, "oracleText">): Set<string
   const out = new Set<string>();
   const text = (card.oracleText ?? "").toLowerCase();
   if (/choose a creature type|creatures? of the chosen type/.test(text)) out.add("*");
-  for (const m of text.matchAll(/(?:other [^.]{0,30}you control|for each [^.]{0,30}|whenever (?:another |a )?[^.]{0,30}(?:enters|dies|attacks)|[a-z]+ spells? you cast)/g)) {
+  for (const m of text.matchAll(/(?:other [^.]{0,30}you control|for each [^.]{0,30}|if you control (?:a |an )?[^.]{0,30}|whenever (?:another |a |an |one or more )?[^.]{0,30}(?:enters|dies|attacks)|[a-z]+ spells? you cast)/g)) {
     for (const t of tribesIn(m[0])) out.add(t);
   }
   return out;
@@ -606,6 +626,7 @@ export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
       if (patterns.some(p => p.test(haystack))) sourceTags.add(axis);
     }
     for (const [axis, patterns] of Object.entries(PAYOFF_PATTERNS) as [MechanicAxis, RegExp[]][]) {
+      if (axis === "donate" && (tl.includes("Instant") || tl.includes("Sorcery"))) continue;
       if (patterns.some(p => p.test(haystack))) payoffTags.add(axis);
     }
     // Disambiguate opponent-mill (`mill`) from self-mill (`selfMill`). The
@@ -888,6 +909,8 @@ export function crossAxisCompositionBonus(
   if (hasPair(deckAxes, candidateAxes, "graveyard", "reanimator")) bonus += 6; // fill yard → reanimate
   if (hasPair(deckAxes, candidateAxes, "sacrifice", "reanimator")) bonus += 5; // sac fodder + recursion
   if (hasPair(deckAxes, candidateAxes, "energy", "artifacts")) bonus += 4;  // energy payoffs are artifact-centric
+  if (hasPair(deckAxes, candidateAxes, "donate", "tokens")) bonus += 6;     // control-exchange + token makers (Iroh / Coveted Falcon)
+  if (hasPair(deckAxes, candidateAxes, "donate", "discard")) bonus += 5;    // strip hand removal before donating punishing permanents
 
   return Math.min(18, bonus);
 }

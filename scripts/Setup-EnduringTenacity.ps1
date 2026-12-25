@@ -186,6 +186,20 @@ function Install-Forge {
     Write-Ok ('Installed Forge ' + $ForgeVersion)
 }
 
+function Install-ForgeAiHints {
+    # Forge's AI only gives permanents away for card scripts that carry the right
+    # markers. Add the missing ones so give-away decks are played properly.
+    $tool = Join-Path $projectRoot 'scripts/forge-ai-hints.ts'
+    $rules = Join-Path $projectRoot 'src/lib/engine/forgeAiHints.ts'
+    $tsx = Join-Path $projectRoot 'node_modules/tsx/dist/cli.mjs'
+    if (-not ((Test-Path -LiteralPath $tool) -and (Test-Path -LiteralPath $rules) -and (Test-Path -LiteralPath $tsx))) { return }
+    $version = $ForgeVersion + '-' + (Get-Sha256 $rules)
+    if (Test-Marker 'forge-ai-hints' $version) { return }
+    & (Get-NodeExe) $tsx $tool (Get-ForgeDir) 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { Set-Marker 'forge-ai-hints' $version; Write-Ok 'Forge AI hints applied' }
+    else { Write-Note 'Forge AI hints could not be applied; playtesting still works without them.' }
+}
+
 function Install-AppPackages {
     Write-Step 'App packages'
     $lock = Join-Path $projectRoot 'package-lock.json'
@@ -308,6 +322,7 @@ try {
         try {
             Install-Jre
             Install-Forge
+            Install-ForgeAiHints
             $engine = Start-Engine
         } catch {
             Write-Host ('   The Forge engine could not be prepared: ' + $_.Exception.Message) -ForegroundColor Yellow

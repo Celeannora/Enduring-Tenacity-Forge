@@ -1,0 +1,71 @@
+{
+  "spearman": 0.28743030285918214,
+  "reliability": {
+    "bo1-azorius-jace": 0.1,
+    "bo1-jeskai-artifacts": 0.476,
+    "bo1-mono-green-landfall": 0.34,
+    "bo1-mono-red-burn": 1,
+    "bo1-mono-white-auras": 0.509,
+    "bo1-mono-white-lifegain": 0.314,
+    "bo1-orzhov-lifegain": 0.531,
+    "bo1-sultai-reanimator": 0.1
+  },
+  "rows": [
+    {
+      "archetypeId": "bo1-azorius-jace",
+      "engineWinRate": 0.08586836283185842,
+      "realWinRate": 0.537,
+      "gap": -0.5821493522181866,
+      "reliability": 0.1
+    },
+    {
+      "archetypeId": "bo1-jeskai-artifacts",
+      "engineWinRate": 0.418141592920354,
+      "realWinRate": 0.573,
+      "gap": -1.0076116609846768,
+      "reliability": 0.47570796460177034
+    },
+    {
+      "archetypeId": "bo1-mono-green-landfall",
+      "engineWinRate": 0.3590883027522936,
+      "realWinRate": 0.541,
+      "gap": 0.49432637841273647,
+      "reliability": 0.3404415137614677
+    },
+    {
+      "archetypeId": "bo1-mono-red-burn",
+      "engineWinRate": 0.5256304824561404,
+      "realWinRate": 0.546,
+      "gap": 1.0077747655389389,
+      "reliability": 1
+    },
+    {
+      "archetypeId": "bo1-mono-white-auras",
+      "engineWinRate": 0.7241620111731844,
+      "realWinRate": 0.576,
+      "gap": 0.280561315181425,
+      "reliability": 0.5091899441340781
+    },
+    {
+      "archetypeId": "bo1-mono-white-lifegain",
+      "engineWinRate": 0.7322261072261075,
+      "realWinRate": 0.545,
+      "gap": 2.045970553890802,
+      "reliability": 0.3138694638694628
+    },
+    {
+      "archetypeId": "bo1-orzhov-lifegain",
+      "engineWinRate": 0.4011803874092011,
+      "realWinRate": 0.545,
+      "gap": 0.47165268228870094,
+      "reliability": 0.5309019370460053
+    },
+    {
+      "archetypeId": "bo1-sultai-reanimator",
+      "engineWinRate": 0.22406462585034015,
+      "realWinRate": 0.587,
+      "gap": -2.7105246821097353,
+      "reliability": 0.1
+    }
+  ]
+}

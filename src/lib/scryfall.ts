@@ -96,6 +96,9 @@ export function toCardRecord(card: ScryfallCard, importedAt: string): CardRecord
     legalityFuture: card.legalities?.future ?? null,
     bannedInStandard: card.legalities?.standard === "banned" ? 1 : 0,
     legalitiesJson: JSON.stringify(card.legalities ?? {}),
+    ...(Array.isArray(card.games) ? { gamesJson: JSON.stringify(card.games) } : {}),
+    ...(card.arena_id !== undefined ? { arenaId: card.arena_id } : {}),
+    ...(card.released_at !== undefined ? { releasedAt: card.released_at } : {}),
 
     setCode: card.set,
     setName: card.set_name,

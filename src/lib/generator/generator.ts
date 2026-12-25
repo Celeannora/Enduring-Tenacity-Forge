@@ -1,6 +1,8 @@
+import { isCardFlow, isConditional, isManaSink, isNarrowAnswer, playabilityReport, standaloneValue, STANDALONE_FLOOR } from "./playability";
 import type { CardRecord, ManaColor } from "../types";
 import type { DeckEntry } from "../legality";
 import { BASIC_LAND_NAMES, maxCopiesForCard } from "../legality";
+import { isSingletonFormat } from "../powerScore";
 import { validateGenerationResult, generationMainboardSize } from "./validation";
 import { isComboPackagePresent } from './comboRequirements';
 import { getFormatRules } from "../formats";
@@ -15,7 +17,15 @@ import {
 import { blendRoleTargets, type RoleTarget } from "./roleTargets";
 import { normalizeCompositionTargets, fitInitialCurve, compositionWarnings } from "./compositionTargets";
 import { buildPool } from "./pool";
-import { buildScoreBreakdown, cardScore, deckScore, targetAvgCmcFor } from "./weights";
+import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCmcFor } from "./weights";
+import { surrogateMetrics } from "./surrogate";
+import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction, isEarlySweeper, isInstantInteraction } from "./interaction";
+import { buildMetaProfile } from "../meta/metaProfile";
+import { fitnessSearch } from "./fitnessSearch";
+import { buildFieldProfiles } from "./fitness";
+import { resolveFieldDecks, type FieldDeckSource } from "../meta/fieldDecks";
+import { getGauntletSnapshot } from "../engine/gauntletField";
+import { compileComboGroups, planAssemblyProbability, producesEvent, type ComboPlan } from "./comboPlan";
 import { optimize, makeRng } from "./optimizer";
 import { generateSideboard } from "./sideboard";
 import { generateColorPieReasons } from "./colorWeights";
@@ -257,6 +267,9 @@ function generateOne(
   allCards: CardRecord[],
   seed: number
 ): GenerateResult {
+  // Canonical pool order: ties between equal scores are resolved by stable ids, so the
+  // same pool in any input order builds the same deck.
+  allCards = [...allCards].sort((a, b) => a.oracleId.localeCompare(b.oracleId) || a.id.localeCompare(b.id));
   const reasoning: string[] = [];
   const composition = normalizeCompositionTargets(options);
   if (composition) options = { ...options, ...composition };
@@ -343,7 +356,7 @@ function generateOne(
   // lock in enough nonland copies to starve the *real* land budget (which is
   // usually 18-25, not 10), producing legal-but-unplayable decks with as few
   // as 10 lands even though nothing downstream was technically broken.
-  const earlyLandEstimate = options.landCountTarget ?? (seedEntries.length > 0 ? recommendLandCount(seedEntries).recommended : 0);
+  const earlyLandEstimate = options.landCountTarget ?? (seedEntries.length > 0 ? recommendLandCount(seedEntries, targetMainboardSize).recommended : 0);
   const seedLandReserve = options.landCountTarget === undefined ? Math.max(ABSOLUTE_MINIMUM_LANDS, earlyLandEstimate) : earlyLandEstimate;
 
   // ── Seed overflow guard (synergy-aware) ──────────────────────────────────
@@ -382,36 +395,35 @@ function generateOne(
       // count too. Within each tier, lowest-scoring cards still go first.
       const flexible = scoredAll.filter((s) => !s.entry.quantityLocked);
       const quantityLockedTier = scoredAll.filter((s) => s.entry.quantityLocked);
-      const shedOrder = [...flexible, ...quantityLockedTier];
 
       // Clone so we can mutate quantities without touching the original array.
       const working = seedEntries.map((e) => ({ ...e }));
       const byOracle = new Map(working.map((e) => [e.card.oracleId, e]));
       let remaining = totalSeedQty - maxNonlandSeeds;
 
-      // Shed copies from lowest-scoring cards first (floor: 1 copy each),
-      // exhausting the flexible tier before ever touching a locked quantity.
-      for (const { entry } of shedOrder) {
-        if (remaining <= 0) break;
-        const live = byOracle.get(entry.card.oracleId);
-        if (!live || live.quantity <= 1) continue;
-        const shed = Math.min(live.quantity - 1, remaining);
-        live.quantity -= shed;
-        remaining -= shed;
-      }
-
-      // Safety valve: if we still need to shed (all entries are at 1 copy,
-      // meaning unique-card count alone exceeds the budget), remove entire
-      // lowest-scoring entries until we fit -- again preferring flexible
-      // (non-quantity-locked) cards before quantity-locked ones.
-      if (remaining > 0) {
-        for (const { entry } of shedOrder) {
+      // Hard build-around protection: exhaust BOTH passes (trim to 1, then
+      // remove entirely) across flexible seeds BEFORE ever touching a
+      // quantity-locked entry. A quantity-locked card only loses copies if
+      // locked entries alone exceed maxNonlandSeeds.
+      for (const tier of [flexible, quantityLockedTier]) {
+        for (const { entry } of tier) {
           if (remaining <= 0) break;
           const live = byOracle.get(entry.card.oracleId);
-          if (!live || live.quantity <= 0) continue;
-          remaining -= live.quantity;
-          live.quantity = 0;
+          if (!live || live.quantity <= 1) continue;
+          const shed = Math.min(live.quantity - 1, remaining);
+          live.quantity -= shed;
+          remaining -= shed;
         }
+        if (remaining > 0) {
+          for (const { entry } of tier) {
+            if (remaining <= 0) break;
+            const live = byOracle.get(entry.card.oracleId);
+            if (!live || live.quantity <= 0) continue;
+            remaining -= live.quantity;
+            live.quantity = 0;
+          }
+        }
+        if (remaining <= 0) break;
       }
 
       seedEntries = working.filter((e) => e.quantity > 0);
@@ -635,14 +647,23 @@ function generateOne(
     );
   }
   if (options.metaTargets?.length) {
-    // TODO(meta): apply counter-weighting — bias card scoring toward answers for
-    // these meta archetypes' key cards. No-op today; recorded for transparency only.
-    reasoning.push(`Meta targets (no-op): ${options.metaTargets.join(", ")}`);
+    reasoning.push(`Meta targets recorded: ${options.metaTargets.join(", ")} (field features come from the bundled gauntlet profile)`);
+  }
+  // Field profile: aggression, protection and toughness of the bundled Standard
+  // Bo1 gauntlet, derived from card data. Drives interaction scoring and floors.
+  let metaProfile = options.metaProfile;
+  if (!metaProfile && (options.format === "standard" || options.format === undefined)) {
+    metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), allCards) ?? undefined;
+  }
+  if (metaProfile && metaProfile.resolvedShare >= 0.5) {
+    reasoning.push(
+      `Field profile: pressure ${(metaProfile.pressure * 100).toFixed(0)}%, protected creatures ${(metaProfile.protectedShare * 100).toFixed(0)}%, toughness<=2 creatures ${(metaProfile.lowToughnessShare * 100).toFixed(0)}% (${(metaProfile.resolvedShare * 100).toFixed(0)}% of meta share resolved)`
+    );
   }
 
   // ── Phase 1: greedy baseline by role slot, accounting for seed/focus entries ──
   const tentativeAvg = approxAvgCmcForArchetype(target);
-  const targetAvgCmc = targetAvgCmcFor({ ...options, colors: effectiveColors }, tentativeAvg);
+  let targetAvgCmc = targetAvgCmcFor({ ...options, colors: effectiveColors }, tentativeAvg);
   const focusEntries = buildFocusEntries(focusSourceEntries, options, target, targetAvgCmc, reasoning);
   const focusedCards = focusEntries.map((e) => e.card);
 
@@ -665,6 +686,7 @@ function generateOne(
     preferEntries: [...legalPreferEntries, ...fuzzedPreferEntries],
     synergyAxes: deckAxes,
     seedSynergyContext,
+    metaProfile,
   };
 
   // Build pool, exclude seed-locked and focus-pinned oracleIds.
@@ -694,9 +716,11 @@ function generateOne(
     },
   };
   if (candidateChains.length > 0 || verifiedCombosForContext.length > 0) {
+    const curatedCombos = verifiedCombosForContext.filter((combo) => combo.source === "Commander Spellbook").length;
+    const localCombos = verifiedCombosForContext.length - curatedCombos;
     reasoning.push(
       `Combo pre-pass: ${candidateChains.length} heuristic chain(s)/loop(s), ` +
-      `${verifiedCombosForContext.length} verified Commander Spellbook combo(s) available for scoring`,
+      `${localCombos} locally detected package(s), ${curatedCombos} curated package(s) available for scoring`,
     );
   }
 
@@ -720,6 +744,33 @@ function generateOne(
   }
   const used = new Set<string>(entries.map((e) => e.card.oracleId));
   const seedRoleCounts = countSeedRoles(seedEntries);
+
+  // A deck built around a pinned card should contain the detected combo that
+  // card belongs to. Relying on a scoring bonus alone did not achieve this:
+  // role-slot competition outranked the bonus, so the package was never
+  // completed. Completing it here is deterministic and explainable, and it
+  // runs before role targets are budgeted so the extra slots are accounted for.
+  const comboPlanResult = buildAnchoredComboPlan(entries, pool, used, effectiveOptions, targetAvgCmc, reasoning);
+  if (comboPlanResult.plan) {
+    effectiveOptions = { ...effectiveOptions, comboPlan: comboPlanResult.plan };
+    // A combo plan fixes its own expensive pieces; the filler must stay cheap so
+    // the deck keeps a healthy land-to-spell ratio and early plays.
+    if (options.speed === undefined && targetAvgCmc > 2.9) {
+      reasoning.push(`Combo plan: lowering filler target mana value from ${targetAvgCmc.toFixed(2)} to 2.90`);
+      targetAvgCmc = 2.9;
+    }
+  }
+  const anchoredComboAdded = [
+    ...comboPlanResult.locked,
+    ...completeAnchoredComboPackages(entries, pool, used, effectiveOptions, targetAvgCmc, reasoning),
+  ];
+  if (anchoredComboAdded.length > 0) {
+    // Treat completed package pieces like locked cards for later budget steps:
+    // the mana-base reserve sheds the highest-CMC unlocked nonland first, which
+    // otherwise deletes exactly the expensive combo payoff it just added.
+    for (const oracleId of anchoredComboAdded) lockedIds.add(oracleId);
+    reasoning.push(`Combo completion added ${anchoredComboAdded.length} card(s) before role filling`);
+  }
 
   // If the sum of role targets plus already-locked nonland copies (seed +
   // focus) can't fit alongside the archetype's land target, Phase 1 would
@@ -877,7 +928,11 @@ function generateOne(
   // ── Phase 2: mana base ──
   // Seed lands count toward the total; add dual/nonbasic fixing first, then basics.
   const seedLandTotal = seedLands.reduce((s, e) => s + e.quantity, 0);
-  const landBudget = options.landCountTarget === undefined ? recommendLandCount(entries).recommended : Math.max(seedLandTotal, options.landCountTarget);
+  // Constructed 60-card decks stay inside the stable 23-25 land band unless the
+  // caller asked for a specific count; a higher formula result is capped, not shipped.
+  const landBudget = options.landCountTarget === undefined
+    ? Math.min(recommendLandCount(entries, targetMainboardSize).recommended, isSingletonFormat(options.format) ? 99 : 25)
+    : Math.max(seedLandTotal, options.landCountTarget);
   const idealGeneratedLands = Math.max(0, landBudget - seedLandTotal);
 
   // Guarantee the mana base has room. Without this guard, if locked/seed nonlands already
@@ -1106,7 +1161,11 @@ function generateOne(
   const baselineRoleCounts = roleCountsIn(entries);
   const optimizedRoleCounts = roleCountsIn(finalEntries);
   const regressedRoles = ROLE_ORDER.filter(
-    (slot) => (target[slot] ?? 0) > 0 && (optimizedRoleCounts[slot] ?? 0) < (baselineRoleCounts[slot] ?? 0)
+    // A role only counts as regressed when it fell below BOTH the Phase 1 count
+    // and its target; trimming an oversupplied role is the optimizer working.
+    (slot) =>
+      (target[slot] ?? 0) > 0 &&
+      (optimizedRoleCounts[slot] ?? 0) < Math.min(baselineRoleCounts[slot] ?? 0, target[slot] ?? 0)
   );
   if (regressedRoles.length > 0) {
     reasoning.push(
@@ -1120,7 +1179,8 @@ function generateOne(
   // Final invariant: regardless of any prior trim/optimizer step, never leave
   // the deck below the recommended land floor. If lands fell short, top up
   // with basics (color-balanced) by replacing the highest-cmc nonland slots.
-  enforceLandFloor(finalEntries, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning);
+  finalEntries = reconcileFloors(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
+    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
 
   // Recommended copy count for a nonland card once it's already in the
   // deck -- shared between Phase 3b (consolidating existing singletons)
@@ -1134,7 +1194,7 @@ function generateOne(
   const idealQty = (e: DeckEntry): number => {
     const cap = Math.min(maxCopiesForCard(e.card, effectiveOptions.format), 4);
     const roles = assignRoles(e.card);
-    if (roles.includes("BoardWipe")) return Math.min(1, cap);
+    if (roles.includes("BoardWipe")) return Math.min((interactionTarget(effectiveOptions.metaProfile, effectiveOptions.archetype, targetMainboardSize)?.sweeper ?? 0) > 0 ? 2 : 1, cap);
     if (isThreat(roles) && e.card.cmc <= 2) return Math.min(4, cap);
     return Math.min(3, cap);
   };
@@ -1328,6 +1388,38 @@ function generateOne(
     }
   }
 
+  // Copy passes above can undo the floors; restore them and measure the result.
+  finalEntries = reconcileFloors(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
+    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
+  finalEntries = repairPlayability(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
+    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
+  if (effectiveOptions.fitnessSearch) {
+    const field = buildFieldProfiles(
+      resolveFieldDecks(getGauntletSnapshot("bo1").archetypes as unknown as FieldDeckSource[], allCards),
+    );
+    const basics = allCards.filter((c) => /^Basic Land/.test(c.typeLine) && !/Snow/.test(c.typeLine) && c.name !== "Wastes" && effectiveColors.some((k) => c.producedManaJson?.includes(`"${k}"`)));
+    const found = fitnessSearch(finalEntries, {
+      pool,
+      basics: [...new Map(basics.map((c) => [c.oracleId, c])).values()],
+      options: effectiveOptions,
+      locked: lockedIds,
+      targetAvgCmc,
+      fitness: { field, plan: effectiveOptions.comboPlan, archetype: effectiveOptions.archetype, deckSize: targetMainboardSize, locked: lockedIds },
+      iterations: effectiveOptions.fitnessSearch.iterations,
+      seed: effectiveOptions.fitnessSearch.seed,
+    });
+    finalEntries = found.entries;
+    reasoning.push(
+      `Fitness search: ${found.accepted}/${found.evaluated} swaps kept, modelled field win rate ${(found.before.total * 100).toFixed(1)}% -> ${(found.after.total * 100).toFixed(1)}% (screw ${(found.after.goldfish.screwRate * 100).toFixed(0)}%, colour screw ${(found.after.goldfish.colourScrewRate * 100).toFixed(0)}%, flood ${(found.after.goldfish.floodRate * 100).toFixed(0)}%, mean goldfish kill turn ${found.after.goldfish.meanKillTurn.toFixed(1)})`,
+      ...found.log.map((l) => `  Fitness swap ${l}`),
+    );
+  }
+  const surrogate = surrogateMetrics(finalEntries, { trials: 1500, plan: effectiveOptions.comboPlan });
+  reasoning.push(
+    `Early-game surrogate (${surrogate.trials} games): play by T2 ${(surrogate.playByTurn2 * 100).toFixed(0)}%, mana used T1-5 ${(surrogate.manaEfficiency * 100).toFixed(0)}%, land stumble ${(surrogate.stumbleRate * 100).toFixed(0)}%, answer by T4 ${(surrogate.answerByTurn4 * 100).toFixed(0)}%, two answers by T5 ${(surrogate.twoAnswersByTurn5 * 100).toFixed(0)}%` +
+      (surrogate.planByTurn6 !== null ? `, plan assembled by T6 ${(surrogate.planByTurn6 * 100).toFixed(0)}%` : "")
+  );
+
   // ── Phase 4: optional sideboard ──
   if (options.generateSideboard) {
     const side = generateSideboard(finalEntries, allCards, effectiveOptions);
@@ -1411,6 +1503,7 @@ function generateOne(
 
   const diagnostics: GenerationDiagnostic = {
     reasoning,
+    surrogate,
     deckScore: finalScore.total,
     cardScoreSum: finalScore.cardScoreSum,
     curveDeviation: finalScore.curveDeviation,
@@ -1425,8 +1518,17 @@ function generateOne(
   const comboChains = detectComboChains(finalDeckSynergyGraph);
   const verifiedCombos = (effectiveOptions.comboSynergyContext?.verifiedCombos ?? [])
     .filter((combo) => isComboPackagePresent(combo, finalEntries));
+  if (effectiveOptions.comboPlan) {
+    const planProbability = planAssemblyProbability(finalEntries, effectiveOptions.comboPlan);
+    reasoning.push(`Combo plan: ${(planProbability * 100).toFixed(1)}% chance the hub, a partner${effectiveOptions.comboPlan.requireStarter ? " and a starter" : ""} are all in hand by turn 6 on the play (hypergeometric, final deck)`);
+  }
   if (comboChains.length > 0 || verifiedCombos.length > 0) {
-    reasoning.push(`Combo signals: ${comboChains.length} heuristic chain(s)/cycle(s), ${verifiedCombos.length} external package(s) meeting recorded requirements; not a gameplay proof`);
+    const curatedComplete = verifiedCombos.filter((combo) => combo.source === "Commander Spellbook").length;
+    const localComplete = verifiedCombos.length - curatedComplete;
+    reasoning.push(
+      `Combo signals: ${comboChains.length} heuristic chain(s)/cycle(s), ` +
+      `${localComplete} locally detected and ${curatedComplete} curated package(s) present in the final deck; not a gameplay proof`,
+    );
   }
 
   const validation = validateGenerationResult(finalEntries, options);
@@ -1518,21 +1620,32 @@ function recommendedCopyCount(card: CardRecord, role: RoleSlot, remainingNeed: n
   // Preserve special "any number" cards when the database/card text allows it.
   if (cap > 4) return Math.min(cap, remainingNeed);
 
-  // Legendary and high-impact singleton-style effects are poor blind 4-of defaults.
-  if (card.typeLine.includes("Legendary") || card.gameChanger) {
-    return Math.min(cap, remainingNeed, 2);
+  // Singleton formats (Commander/Brawl): one copy per card, always. Their
+  // deckbuilding constraint is variety, not redundancy.
+  if (isSingletonFormat(format)) {
+    return Math.min(cap, remainingNeed, 1);
   }
+
+  // 60-card constructed: playsets first. Consistency is the dominant property
+  // of a constructed deck, and capping every role at 1-3 copies produced decks
+  // of 17-19 distinct two-ofs that never resembled a real list. Real lists put
+  // roughly 70% of their nonland copies into four-ofs across ~12 distinct
+  // cards. Legendary and sweepers stay below four because redundancy is
+  // genuinely wasted there.
+  const legendary = card.typeLine.includes("Legendary");
 
   switch (role) {
     case "boardWipes":
-      return Math.min(cap, remainingNeed, 1);
+      return Math.min(cap, remainingNeed, legendary ? 1 : 2);
     case "removal":
     case "counterspells":
+      return Math.min(cap, remainingNeed, legendary ? 3 : 4);
     case "cardDraw":
+      return Math.min(cap, remainingNeed, legendary ? 2 : 3);
     case "ramp":
-      return Math.min(cap, remainingNeed, 2);
+      return Math.min(cap, remainingNeed, card.cmc <= 2 ? 4 : legendary ? 2 : 3);
     case "threats":
-      return Math.min(cap, remainingNeed, card.cmc <= 2 ? 3 : 2);
+      return Math.min(cap, remainingNeed, legendary ? 3 : card.cmc <= 4 ? 4 : 3);
   }
 }
 
@@ -1960,7 +2073,8 @@ export function enforceLandFloor(
   if (toFree > 0) {
     const shedCandidates = entries
       .filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId))
-      .sort((a, b) => b.card.cmc - a.card.cmc);
+      // Keep answers: shed ordinary cards first, highest mana value first.
+      .sort((a, b) => Number(interactionValue(a.card) > 0) - Number(interactionValue(b.card) > 0) || b.card.cmc - a.card.cmc);
     for (const entry of shedCandidates) {
       if (toFree <= 0) break;
       const remove = Math.min(entry.quantity, toFree);
@@ -2165,4 +2279,425 @@ function trimMainboardToSize(entries: DeckEntry[], targetSize: number, lockedIds
   for (let i = entries.length - 1; i >= 0; i--) {
     if (entries[i].quantity <= 0) entries.splice(i, 1);
   }
+}
+
+/**
+ * Maximum cards inserted to complete pinned-card packages. Bounded so a seed
+ * card with many detected partners cannot reshape the whole deck.
+ */
+const MAX_ANCHORED_COMBO_ADDITIONS = 4;
+
+/**
+ * Complete detected combo packages that contain a card the caller pinned.
+ *
+ * A package qualifies only when every missing piece is available in the
+ * candidate pool, so the deck is never credited with a combo it cannot
+ * actually assemble. A piece that the seed-role model hard-rejects (a
+ * non-finite score, i.e. it fills zero seed roles) is never inserted: the
+ * seed-role veto outranks combo completion. Packages needing fewer cards are completed first, and
+ * each added card is marked used so role filling cannot duplicate it.
+ *
+ * Works from `comboSynergyContext` alone: locally detected packages and
+ * curated records are treated identically here, and provenance is reported in
+ * the reasoning trace rather than silently flattened.
+ */
+export function completeAnchoredComboPackages(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  used: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+): string[] {
+  const packages = options.comboSynergyContext?.verifiedCombos ?? [];
+  if (packages.length === 0) return [];
+  const pinned = new Set([
+    ...(options.seedEntries ?? []).map((entry) => entry.card.oracleId),
+    ...(options.focusEntries ?? []).map((entry) => entry.card.oracleId),
+  ]);
+  if (pinned.size === 0) return [];
+
+  const poolById = new Map(pool.map((card) => [card.oracleId, card]));
+  const planned = packages
+    .filter((pkg) => pkg.prerequisitesSatisfied !== false)
+    .filter((pkg) => pkg.cardOracleIds.some((id) => pinned.has(id)))
+    // Two-card packages sharing a plan hub are already covered, at playset depth, by the combo plan.
+    .filter((pkg) => !pkg.cardOracleIds.some((id) => options.comboPlan?.hubIds.includes(id)))
+    .map((pkg) => ({ pkg, missing: pkg.cardOracleIds.filter((id) => !used.has(id)) }))
+    .filter(({ missing }) => missing.length > 0 && missing.every((id) => poolById.has(id)))
+    .sort((a, b) => a.missing.length - b.missing.length || a.pkg.id.localeCompare(b.pkg.id));
+
+  const added: string[] = [];
+  for (const { pkg, missing } of planned) {
+    if (added.length >= MAX_ANCHORED_COMBO_ADDITIONS) break;
+    const names: string[] = [];
+    for (const id of missing) {
+      if (added.length >= MAX_ANCHORED_COMBO_ADDITIONS) break;
+      if (used.has(id)) continue;
+      const card = poolById.get(id);
+      if (!card) continue;
+      if (!Number.isFinite(cardScore(card, entries, options, targetAvgCmc))) continue;
+      entries.push({ card, quantity: 1, board: "main" });
+      used.add(id);
+      added.push(id);
+      names.push(card.name);
+    }
+    if (names.length > 0) {
+      reasoning.push(
+        `Combo completion: added ${names.join(", ")} to finish a detected ${pkg.cardOracleIds.length}-card package containing a pinned card (source: ${pkg.source})`,
+      );
+    }
+  }
+  return added;
+}
+
+
+const PLAN_PARTNER_COPIES = 8;
+/** Combo hub + partners + planned starters never lock more slots than this; the rest of the deck must be a functioning shell. */
+const PLAN_MAX_LOCKED_SLOTS = 14;
+
+/**
+ * Copy-aware combo completion. Two-card packages are grouped around their
+ * shared (hub) card; every card completing a package with the hub is a
+ * substitutable partner. The hub gets a full playset, partners share a class
+ * budget (cheapest and best-scoring first), and when the packages declare a
+ * prerequisite a cheap starter class is added. Copies are raised on focus
+ * cards (and on seeds only under "strong-preference"); a locked-core seed
+ * keeps its imported quantity and the plan reports the resulting odds.
+ */
+export function buildAnchoredComboPlan(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  used: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+): { plan?: ComboPlan; locked: string[] } {
+  const packages = options.comboSynergyContext?.verifiedCombos ?? [];
+  const seedIds = new Set((options.seedEntries ?? []).map((e) => e.card.oracleId));
+  const focusIds = new Set((options.focusEntries ?? []).map((e) => e.card.oracleId));
+  const pinned = new Set([...seedIds, ...focusIds]);
+  if (packages.length === 0 || pinned.size === 0) return { locked: [] };
+
+  const cards = new Map<string, CardRecord>(pool.map((c) => [c.oracleId, c]));
+  for (const e of entries) cards.set(e.card.oracleId, e.card);
+  for (const e of [...(options.seedEntries ?? []), ...(options.focusEntries ?? [])]) cards.set(e.card.oracleId, e.card);
+  const groups = compileComboGroups(packages, pinned, (id) => cards.has(id), 2, (id) => cards.get(id)?.oracleText ?? "");
+  if (groups.length === 0) return { locked: [] };
+
+  const raisable = (id: string) => focusIds.has(id) || (seedIds.has(id) && options.seedPolicy === "strong-preference");
+  const generic = (card: CardRecord) => {
+    const d = cardScoreDetail(card, entries, options, targetAvgCmc);
+    return Number.isFinite(d.genericTotal ?? NaN) ? (d.genericTotal as number) : -Infinity;
+  };
+  const capFor = (card: CardRecord) => {
+    const cap = Math.min(maxCopiesForCard(card, options.format), 4);
+    return card.typeLine.includes("Legendary") ? Math.min(cap, 2) : cap;
+  };
+  const setQuantity = (card: CardRecord, target: number): number => {
+    const existing = entries.find((e) => e.board === "main" && e.card.oracleId === card.oracleId);
+    if (existing) {
+      if (raisable(card.oracleId) && existing.quantity < target) existing.quantity = target;
+      return existing.quantity;
+    }
+    entries.push({ card, quantity: target, board: "main" });
+    used.add(card.oracleId);
+    return target;
+  };
+
+  const plan: ComboPlan = { hubIds: [], partnerIds: [], starterIds: [], requireStarter: false, events: [], groups: [] };
+  const locked: string[] = [];
+  for (const group of groups) {
+    const hub = cards.get(group.hubId);
+    if (!hub) continue;
+    const hubQty = setQuantity(hub, capFor(hub));
+    plan.hubIds.push(hub.oracleId);
+    const planGroup = { hubIds: [hub.oracleId], partnerIds: [] as string[] };
+    plan.groups?.push(planGroup);
+    locked.push(hub.oracleId);
+
+    const ranked = group.partnerIds
+      .map((id) => cards.get(id))
+      .filter((c): c is CardRecord => !!c)
+      .filter((c) => pinned.has(c.oracleId) || Number.isFinite(generic(c)))
+      .sort((a, b) =>
+        Number(pinned.has(b.oracleId)) - Number(pinned.has(a.oracleId)) ||
+        a.cmc - b.cmc || generic(b) - generic(a) || a.oracleId.localeCompare(b.oracleId));
+    let partnerCopies = 0;
+    const partnerNames: string[] = [];
+    const budget = Math.min(PLAN_PARTNER_COPIES, Math.max(hubQty * 2, 4));
+    for (const partner of ranked) {
+      if (partnerCopies >= budget) break;
+      const qty = setQuantity(partner, Math.min(capFor(partner), budget - partnerCopies));
+      partnerCopies += qty;
+      plan.partnerIds.push(partner.oracleId);
+      planGroup.partnerIds.push(partner.oracleId);
+      locked.push(partner.oracleId);
+      partnerNames.push(`${qty} ${partner.name}`);
+    }
+
+    if (group.requireStarter && group.events.length > 0) {
+      plan.requireStarter = true;
+      for (const ev of group.events) if (!plan.events.includes(ev)) plan.events.push(ev);
+      const planned = new Set([...plan.hubIds, ...plan.partnerIds]);
+      const starters = pool
+        .filter((c) => !planned.has(c.oracleId) && !used.has(c.oracleId))
+        .filter((c) => !c.typeLine.includes("Land") && c.cmc <= 3)
+        .filter((c) => group.events.some((ev) => producesEvent(c.oracleText ?? "", ev)))
+        .filter((c) => Number.isFinite(generic(c)) && !hasSelfDrain(c))
+        // Starters must earn their slot: prefer ones that also answer threats.
+        .sort((a, b) => (generic(b) + 25 * interactionValue(b, options.metaProfile)) - (generic(a) + 25 * interactionValue(a, options.metaProfile)) || a.cmc - b.cmc || a.oracleId.localeCompare(b.oracleId));
+      const starterBudget = Math.max(0, PLAN_MAX_LOCKED_SLOTS - hubQty - partnerCopies);
+      let starterCopies = 0;
+      const starterNames: string[] = [];
+      for (const starter of starters) {
+        if (starterCopies >= starterBudget) break;
+        const qty = setQuantity(starter, Math.min(3, capFor(starter), starterBudget - starterCopies));
+        starterCopies += qty;
+        plan.starterIds.push(starter.oracleId);
+        locked.push(starter.oracleId);
+        starterNames.push(`${qty} ${starter.name}`);
+      }
+      reasoning.push(`Combo plan starters (${group.events.join("/")} producers, MV <= 3): ${starterNames.join(", ") || "none available in pool"}`);
+    }
+    reasoning.push(
+      `Combo plan: hub ${hubQty} ${hub.name}; ${partnerCopies} interchangeable partner cop${partnerCopies === 1 ? "y" : "ies"} (${partnerNames.join(", ")}) across ${group.packageIds.length} package(s)`,
+    );
+  }
+  if (plan.requireStarter && plan.starterIds.length === 0) reasoning.push("Combo plan: no starter available in the pool; the loop cannot be started");
+  return { plan, locked };
+}
+
+
+/**
+ * Run the interaction floor and the land floor until neither undoes the other.
+ * A floor swap is kept only if the early-game surrogate does not show the deck
+ * losing its early plays or mana use for a negligible answer gain.
+ */
+export function reconcileFloors(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  lockedIds: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+  landFloor: (list: DeckEntry[]) => void,
+): DeckEntry[] {
+  let current = entries;
+  const target = interactionTarget(options.metaProfile, options.archetype, generationMainboardSize(options));
+  for (let round = 0; round < 3; round++) {
+    const snapshot = cloneEntries(current);
+    const before = target ? surrogateMetrics(current, { trials: 800, plan: options.comboPlan }) : null;
+    const scratch: string[] = [];
+    enforceInteractionFloor(current, pool, lockedIds, options, targetAvgCmc, scratch);
+    if (before) {
+      const after = surrogateMetrics(current, { trials: 800, plan: options.comboPlan });
+      const earlyLoss = before.playByTurn2 - after.playByTurn2 > 0.08 || before.manaEfficiency - after.manaEfficiency > 0.05;
+      const answerGain = after.answerByTurn4 - before.answerByTurn4;
+      if (earlyLoss && answerGain < 0.05) {
+        reasoning.push("Interaction floor reverted: swaps cost early plays or mana use for a negligible answer gain (surrogate guard)");
+        current = snapshot;
+        landFloor(current);
+        return current;
+      }
+    }
+    reasoning.push(...scratch);
+    landFloor(current);
+    const now = countInteraction(current);
+    const stable = !target || (now.total >= target.total && now.cheap >= target.cheap && now.instant >= target.instant && now.sweeper >= target.sweeper);
+    if (stable) break;
+    if (JSON.stringify(snapshot.map((e) => [e.card.oracleId, e.quantity])) === JSON.stringify(current.map((e) => [e.card.oracleId, e.quantity]))) break;
+  }
+  return current;
+}
+
+/**
+ * Raise interaction to a floor set by how hard the field pressures the deck:
+ * the lowest-scoring unlocked non-interactive cards are traded for the best
+ * available answers (fast, instant, ward-proof first). Skipped when no field
+ * profile exists, so decks for unprofiled formats are unchanged.
+ */
+export function enforceInteractionFloor(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  lockedIds: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+): void {
+  const target = interactionTarget(options.metaProfile, options.archetype, generationMainboardSize(options));
+  if (!target) return;
+  const before = countInteraction(entries);
+  const cap = (card: CardRecord) => Math.min(maxCopiesForCard(card, options.format), 4);
+  const inDeck = (id: string) => entries.find((e) => e.board === "main" && e.card.oracleId === id);
+  const candidates = pool
+    .filter((c) => interactionValue(c, options.metaProfile) > 0)
+    .filter((c) => Number.isFinite(cardScore(c, entries, options, targetAvgCmc)))
+    .sort((a, b) =>
+      interactionValue(b, options.metaProfile) - interactionValue(a, options.metaProfile) ||
+      cardScore(b, entries, options, targetAvgCmc) - cardScore(a, entries, options, targetAvgCmc) ||
+      a.oracleId.localeCompare(b.oracleId));
+  let swapped = 0;
+  for (let guard = 0; guard < 24; guard++) {
+    const now = countInteraction(entries);
+    const needCheap = now.cheap < target.cheap;
+    const needInstant = now.instant < target.instant;
+    const needSweeper = now.sweeper < target.sweeper;
+    if (now.total >= target.total && !needCheap && !needInstant && !needSweeper) break;
+    const wants = (c: CardRecord) =>
+      needSweeper ? isEarlySweeper(c) : needInstant ? isInstantInteraction(c) && (!needCheap || isCheapInteraction(c)) : !needCheap || isCheapInteraction(c);
+    const open = (c: CardRecord) => (inDeck(c.oracleId)?.quantity ?? 0) < cap(c);
+    // Fall back to any answer when the pool lacks the wanted kind so total still rises.
+    const pick = candidates.find((c) => wants(c) && open(c)) ?? (now.total < target.total ? candidates.find(open) : undefined);
+    if (!pick) break;
+    const victim = entries
+      .filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId) && interactionValue(e.card) === 0)
+      .map((e) => ({ e, score: cardScore(e.card, entries, options, targetAvgCmc) }))
+      .sort((a, b) => (Number.isFinite(a.score) ? a.score : -1e9) - (Number.isFinite(b.score) ? b.score : -1e9))[0]?.e;
+    if (!victim) break;
+    victim.quantity -= 1;
+    if (victim.quantity <= 0) entries.splice(entries.indexOf(victim), 1);
+    const existing = inDeck(pick.oracleId);
+    if (existing) existing.quantity += 1;
+    else entries.push({ card: pick, quantity: 1, board: "main" });
+    swapped++;
+  }
+  const after = countInteraction(entries);
+  reasoning.push(
+    `Interaction floor (field pressure ${(Math.min(1, options.metaProfile?.pressure ?? 0) * 100).toFixed(0)}%): target ${target.total} total / ${target.cheap} cheap / ${target.instant} instant / ${target.sweeper} sweeper; had ${before.total}/${before.cheap}/${before.instant}/${before.sweeper}, now ${after.total}/${after.cheap}/${after.instant}/${after.sweeper} after ${swapped} swap(s)`,
+  );
+}
+
+
+/**
+ * Final human-playability gate. Trades the worst offenders (narrow answers over
+ * the cap, gated cards beyond the conditional budget, bodies that do nothing
+ * alone, orphan one-ofs) for the best-scoring cards that do not share the flaw,
+ * preferring card flow and mana sinks while the deck is short of them. Locked
+ * cards are never touched. Bounded, deterministic, and name-free.
+ */
+export function repairPlayability(
+  entries: DeckEntry[],
+  pool: CardRecord[],
+  lockedIds: Set<string>,
+  options: GenerateOptions,
+  targetAvgCmc: number,
+  reasoning: string[],
+  landFloor: (list: DeckEntry[]) => void,
+): DeckEntry[] {
+  const size = generationMainboardSize(options);
+  const isAnswer = (c: CardRecord) => interactionValue(c) > 0;
+  const rep = () => playabilityReport(entries, { archetype: options.archetype, deckSize: size, isAnswer, locked: lockedIds });
+  const before = rep();
+  if (before.issues.length === 0) {
+    reasoning.push("Playability gate: no issues");
+    return entries;
+  }
+  const inDeck = (id: string) => entries.find((e) => e.board === "main" && e.card.oracleId === id);
+  const cap = (card: CardRecord) => Math.min(maxCopiesForCard(card, options.format), 4);
+  const scoreOf = (c: CardRecord) => {
+    const s = cardScore(c, entries, options, targetAvgCmc);
+    return Number.isFinite(s) ? s : -1e9;
+  };
+  let swaps = 0;
+  for (let step = 0; step < 16; step++) {
+    const r = rep();
+    if (r.issues.length === 0) break;
+    const scale = size / 60;
+    const flowNeed = Math.round((options.archetype === "Aggro" ? 3 : options.archetype === "Control" ? 8 : 6) * scale);
+    const needFlow = r.flowCopies < flowNeed;
+    const narrowOver = r.narrowAnswerCopies > Math.max(2, Math.round(4 * scale));
+    const condOver = r.conditionalShare > 0.4;
+    const chaffOver = r.chaffShare > 0.1;
+    const needSink = r.sinkCopies < 3;
+    const main = entries.filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId));
+    const flaw = (e: DeckEntry): number => {
+      const c = e.card;
+      let f = 0;
+      if (narrowOver && isAnswer(c) && isNarrowAnswer(c)) f += 3;
+      if (condOver && isConditional(c)) f += 2;
+      if (chaffOver && /creature/i.test(c.typeLine.split("//")[0]) && !isAnswer(c) && !isCardFlow(c) && standaloneValue(c) < STANDALONE_FLOOR) f += 2;
+      if (r.orphanOneOfs > 0 && e.quantity === 1 && !isCardFlow(c) && !isAnswer(c)) f += 1;
+      return f;
+    };
+    const victims = main
+      .map((e) => ({ e, f: flaw(e), s: scoreOf(e.card) }))
+      .filter((x) => x.f > 0 || (needFlow || needSink) && x.s < 0)
+      .sort((a, b) => b.f - a.f || a.s - b.s || a.e.card.oracleId.localeCompare(b.e.card.oracleId));
+    const victim = victims[0]?.e;
+    if (!victim) break;
+    const ok = (c: CardRecord) =>
+      !c.typeLine.includes("Land") &&
+      c.oracleId !== victim.card.oracleId &&
+      (inDeck(c.oracleId)?.quantity ?? 0) < cap(c) &&
+      !isConditional(c) &&
+      !(isAnswer(c) && isNarrowAnswer(c)) &&
+      standaloneValue(c) >= STANDALONE_FLOOR;
+    const wanted = (c: CardRecord) => (needFlow && isCardFlow(c)) || (needSink && isManaSink(c)) || (narrowOver && isAnswer(c));
+    // Score each candidate once per step (cardScore is the expensive call).
+    const scored = pool
+      .filter(ok)
+      .map((c) => ({ c, s: scoreOf(c) }))
+      .filter((x) => x.s > -1e8)
+      .sort((a, b) => b.s - a.s || a.c.oracleId.localeCompare(b.c.oracleId));
+    const pick = (scored.find((x) => wanted(x.c)) ?? scored[0])?.c;
+    if (!pick) break;
+    victim.quantity -= 1;
+    if (victim.quantity <= 0) entries.splice(entries.indexOf(victim), 1);
+    const existing = inDeck(pick.oracleId);
+    if (existing) existing.quantity += 1;
+    else entries.push({ card: pick, quantity: 1, board: "main" });
+    swaps++;
+  }
+  landFloor(entries);
+  const after = rep();
+  reasoning.push(
+    `Playability gate: ${swaps} swap(s); narrow answers ${before.narrowAnswerCopies}->${after.narrowAnswerCopies}, conditional ${(before.conditionalShare * 100).toFixed(0)}%->${(after.conditionalShare * 100).toFixed(0)}%, chaff ${(before.chaffShare * 100).toFixed(0)}%->${(after.chaffShare * 100).toFixed(0)}%, card flow ${before.flowCopies}->${after.flowCopies}, mana sinks ${before.sinkCopies}->${after.sinkCopies}` +
+      (after.issues.length ? `; unresolved: ${after.issues.join(", ")}` : ""),
+  );
+  return entries;
+}
+
+export interface ColorExploration {
+  colors: string[];
+  issues: number;
+  deckScore: number;
+  chosen: boolean;
+}
+
+/**
+ * Seeds often sit in one or two colours whose Standard pool is too shallow for a
+ * playable deck (few unrestricted answers, little card flow). Build the seed
+ * colours and every single-colour extension, then keep the build with the fewest
+ * playability issues, breaking ties by deck score. Deterministic and name-free.
+ */
+export function generateDeckExploringColors(
+  options: GenerateOptions,
+  allCards: CardRecord[],
+): { result: GenerateResult; explored: ColorExploration[] } {
+  const baseColors = (options.colors ?? []) as ManaColor[];
+  const all: ManaColor[] = ["W", "U", "B", "R", "G"];
+  const variants: ManaColor[][] = [baseColors];
+  if (baseColors.length > 0 && baseColors.length < 3) {
+    for (const c of all) if (!baseColors.includes(c)) variants.push([...baseColors, c]);
+  }
+  const size = generationMainboardSize(options);
+  const scored = variants.map((colors) => {
+    const result = generateDeck({ ...options, colors }, allCards);
+    const report = playabilityReport(result.entries, {
+      archetype: options.archetype,
+      deckSize: size,
+      isAnswer: (c) => interactionValue(c) > 0,
+      locked: new Set(options.focusEntries?.map((e) => e.card.oracleId) ?? options.seedEntries?.map((e) => e.card.oracleId) ?? []),
+    });
+    return { colors, result, issues: report.issues.length, deckScore: result.diagnostics.deckScore };
+  });
+  const best = [...scored].sort((a, b) => a.issues - b.issues || b.deckScore - a.deckScore || a.colors.join("").localeCompare(b.colors.join("")))[0];
+  best.result.diagnostics.reasoning.push(
+    `Color exploration: ${scored.map((s) => `${s.colors.join("")} ${s.issues} issue(s)/score ${s.deckScore.toFixed(0)}`).join("; ")}; chose ${best.colors.join("")}`,
+  );
+  return {
+    result: best.result,
+    explored: scored.map((s) => ({ colors: s.colors, issues: s.issues, deckScore: s.deckScore, chosen: s === best })),
+  };
 }

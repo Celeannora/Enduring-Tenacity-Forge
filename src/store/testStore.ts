@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { GauntletProgress, MatchupOutcome } from "../lib/engine";
+import type { GauntletMode, GauntletProgress, MatchupOutcome } from "../lib/engine";
 import type { CardRecord } from "../lib/types";
 
 /**
@@ -46,6 +46,7 @@ function saveHistory(h: Record<string, RunSummary[]>) {
 
 interface TestState {
   scope: Scope;
+  gauntletMode: GauntletMode;
   selected: string[];
   games: number;
   aiProfile: string;
@@ -62,6 +63,7 @@ interface TestState {
   pendingChanges: { deckId: string; signature: string; changes: string[]; changeSet: { oracleId: string; name: string; delta: number }[] } | null;
 
   setScope: (u: Updater<Scope>) => void;
+  setGauntletMode: (u: Updater<GauntletMode>) => void;
   setSelected: (u: Updater<string[]>) => void;
   setGames: (u: Updater<number>) => void;
   setAiProfile: (u: Updater<string>) => void;
@@ -93,6 +95,7 @@ export interface TrialState {
 
 export const useTestStore = create<TestState>((set, get) => ({
   scope: "quick",
+  gauntletMode: "auto",
   selected: [],
   games: 12,
   aiProfile: "Default",
@@ -107,6 +110,7 @@ export const useTestStore = create<TestState>((set, get) => ({
   trial: null,
 
   setScope: (u) => set({ scope: apply(u, get().scope) }),
+  setGauntletMode: (u) => set({ gauntletMode: apply(u, get().gauntletMode) }),
   setSelected: (u) => set({ selected: apply(u, get().selected) }),
   setGames: (u) => set({ games: apply(u, get().games) }),
   setAiProfile: (u) => set({ aiProfile: apply(u, get().aiProfile) }),

@@ -26,6 +26,8 @@ Node.js or Java are needed.
   press **Run**. Forge plays the games AI vs. AI and the panel shows each
   matchup's record, win rate, 95% range and a meta-weighted overall rate.
   Real decks take roughly 15-40 seconds per game.
+- **Auto-improve** (same tab): type a target win rate and it tests, swaps cards
+  and retests until the deck reaches it. See [`docs/auto-improve.md`](docs/auto-improve.md).
 - Closing the terminal stops the app and the engine. Logs are in `.runtime/logs/`.
 - Forge is GPL-3.0 and runs as a separate local program; see
   [`bridges/forge-bridge/README.md`](bridges/forge-bridge/README.md).
@@ -43,6 +45,16 @@ Launcher checks (Windows): `node --test tests/launcher.test.mjs` and
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/launcher-gui.ps1`.
 Despite its historical filename, the acceptance script drives the real terminal
 menu through redirected stdin/stdout on an unused local port without opening a browser.
+
+## Reference-anchored deck building
+
+A deck is built and judged against proven lists of the same archetype, not by a modelled score.
+
+1. Save two or more current real lists of the archetype as Arena text files.
+2. `npm run consensus-build -- --ref a.txt --ref b.txt --lock "4 Card Name" --cards-jsonl oracle_cards.jsonl --out candidate.txt` builds a starting list from the cards those lists agree on.
+3. `npm run championship -- --anchor a.txt --anchor b.txt --deck candidate.txt --mode bo1 --cache runs.jsonl` plays every list against the same field on the same seeds and reports each candidate's gap to the best reference with a 95% interval.
+
+The engine's absolute win rate carries its pilot bias, so only the gap to a reference list is used to accept or reject a candidate.
 
 ## Build and verify
 

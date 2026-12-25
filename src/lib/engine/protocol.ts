@@ -372,6 +372,7 @@ export function validateMatchupRequest(req: MatchupRequest, maxGames = MAX_GAMES
   if (req.opponentAiProfile !== undefined) str(req.opponentAiProfile, "opponentAiProfile", 1, 64);
   if (req.perGameTimeoutSec !== undefined) int(req.perGameTimeoutSec, "perGameTimeoutSec", 10, 3600);
   if (req.earlyStop !== undefined) bool(req.earlyStop, "earlyStop");
+  if (req.allowUnsupported !== undefined) bool(req.allowUnsupported, "allowUnsupported");
   if (req.format !== undefined) str(req.format, "format", 1, 64);
   if (req.bestOf !== undefined && req.bestOf !== 1) throw new EngineProtocolError("bestOf", "v1 supports single games only");
 }

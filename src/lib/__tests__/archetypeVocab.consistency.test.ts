@@ -31,8 +31,8 @@ describe("archetype vocabulary consistency", () => {
     const asAxes: MechanicAxis[] = [...THEME_IDS];
     expect(asAxes.length).toBe(THEME_IDS.length);
 
-    // The three internal-only axes (draw, etb, selfMill) must NOT be themes.
-    const internalOnly: MechanicAxis[] = ["draw", "etb", "selfMill"];
+    // The internal-only axes (draw, etb, selfMill, donate) must NOT be themes.
+    const internalOnly: MechanicAxis[] = ["draw", "etb", "selfMill", "donate"];
     for (const axis of internalOnly) {
       expect(isThemeId(axis)).toBe(false);
     }

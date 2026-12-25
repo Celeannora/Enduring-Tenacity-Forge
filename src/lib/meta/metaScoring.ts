@@ -83,6 +83,11 @@ export interface MetaContext {
  * Lightweight manager for loading and querying meta stats.
  * Supports loading from JSON and runtime querying.
  */
+/** Card stats may be keyed by oracleId (harvested data) or by card name (snapshot bridge); accept both. */
+export function lookupCardStats(ctx: { cardStats: Map<string, CardMetaStats> }, card: { oracleId: string; name: string }): CardMetaStats | undefined {
+  return ctx.cardStats.get(card.oracleId) ?? ctx.cardStats.get(card.name);
+}
+
 export class MetaStatsManager {
   private context: MetaContext | null = null;
 
@@ -175,7 +180,7 @@ export function computeMetaAdjustedPower(
   if (!metaContext) return { adjustedPower: basePowerScore, metaImpact: 0 };
 
   const cfg = config ?? getMetaConfig();
-  const stats = metaContext.cardStats.get(card.oracleId);
+  const stats = lookupCardStats(metaContext, card);
 
   if (!stats) return { adjustedPower: basePowerScore, metaImpact: 0 };
 
@@ -303,7 +308,7 @@ export function computeMetaPerformance(
     // Bonus if deck includes cards flagged as effective against this archetype
     let effectiveCardBonus = 0;
     for (const entry of deckEntries) {
-      const stats = metaContext.cardStats.get(entry.card.oracleId);
+      const stats = lookupCardStats(metaContext, entry.card);
       if (stats?.effectiveAgainst?.includes(targetId)) {
         effectiveCardBonus += 2 * entry.quantity;
       }

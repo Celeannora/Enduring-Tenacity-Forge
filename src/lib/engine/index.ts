@@ -7,4 +7,5 @@ export * from "./protocol";
 export * from "./sidecarClient";
 export { makeEngine } from "./factory";
 export * from "./gauntlet";
+export * from "./gauntletField";
 export * from "./testSpeed";

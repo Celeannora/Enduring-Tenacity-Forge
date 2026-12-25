@@ -63,6 +63,7 @@ final class ForgeEngine {
         System.setProperty("java.awt.headless", "true");
         GuiBase.setInterface(new forge.GuiDesktop());
         FModel.initialize(null, null);
+        DonationAi.install();
         String v = BuildInfo.getVersionString();
         version = v == null || v.isBlank() ? "unknown" : (v.length() > 64 ? v.substring(0, 64) : v);
         aiProfiles = List.copyOf(AiProfileUtil.getProfilesDisplayList());
@@ -212,6 +213,7 @@ final class ForgeEngine {
         int timeout = (int) Json.optInteger(req, "perGameTimeoutSec", 10, 3600, 120);
         int reviewGames = (int) Json.optInteger(req, "reviewGames", 0, MAX_REVIEW_GAMES, DEFAULT_REVIEW_GAMES);
         boolean earlyStop = Json.optBool(req, "earlyStop", false);
+        boolean allowUnsupported = Json.optBool(req, "allowUnsupported", false);
         if (!hasProfile(profile) || !hasProfile(oppProfile)) {
             throw new Json.BadRequest("unknown AI profile; available: " + String.join(", ", aiProfiles));
         }
@@ -220,6 +222,9 @@ final class ForgeEngine {
         Set<String> poor = new LinkedHashSet<>();
         BuiltDeck mine = buildDeck(Json.obj(req, "deck"), "Deck", unsupported, poor);
         BuiltDeck theirs = buildDeck(Json.obj(req, "opponent"), "Opponent", unsupported, poor);
+        if (!unsupported.isEmpty() && !allowUnsupported) {
+            throw new Json.BadRequest("unsupported cards in matchup (" + unsupported.size() + "): " + String.join(", ", unsupported));
+        }
 
         MyRandom.setRandom(new Random(seed));
         GameRules rules = new GameRules(GameType.Constructed);
@@ -227,10 +232,9 @@ final class ForgeEngine {
         rules.setSimTimeout(timeout);
 
         RegisteredPlayer p1 = new RegisteredPlayer(mine.deck);
-        p1.setPlayer(GamePlayerUtil.createAiPlayer("Ai(1)-" + mine.deck.getName(), 0, profile));
+        p1.setPlayer(PilotAi.createPlayer("Ai(1)-" + mine.deck.getName(), 0, profile));
         RegisteredPlayer p2 = new RegisteredPlayer(theirs.deck);
-        p2.setPlayer(GamePlayerUtil.createAiPlayer("Ai(2)-" + theirs.deck.getName(), 1, oppProfile));
-        Match match = new Match(rules, List.of(p1, p2), "Enduring-Tenacity-Forge");
+        p2.setPlayer(PilotAi.createPlayer("Ai(2)-" + theirs.deck.getName(), 1, oppProfile));
 
         int wins = 0, losses = 0, draws = 0, timeouts = 0, played = 0;
         boolean stoppedEarly = false;
@@ -239,6 +243,11 @@ final class ForgeEngine {
 
         for (int i = 0; i < games; i++) {
             if (progress.cancelled()) return null;
+            // A fresh Match per game: inside one Match Forge lets the previous
+            // loser choose play or draw (the AI always plays), which makes
+            // every game after the first seat-dependent and pulls win rates
+            // toward 50%. A new Match tosses a fair coin each game.
+            final Match match = new Match(rules, List.of(p1, p2), "Enduring-Tenacity-Forge");
             final Game g = match.createGame();
             g.setNoGUIUser();
             progress.currentGame(g);

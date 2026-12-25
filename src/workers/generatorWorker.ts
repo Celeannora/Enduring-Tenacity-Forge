@@ -22,7 +22,7 @@
  * Worker. All Dexie/IndexedDB calls happen before the postMessage.
  */
 
-import { generateDecks } from "../lib/generator/generator";
+import { generateDecksWithComboContext } from "../lib/combos/comboContext";
 import type { GenerateOptions, GenerateMultiResult } from "../lib/generator/types";
 import type { CardRecord } from "../lib/types";
 
@@ -72,7 +72,14 @@ ctx.onmessage = async (event: MessageEvent<GeneratorWorkerRequest>) => {
   }
 
   try {
-    const result: GenerateMultiResult = await generateDecks(options, allCards);
+    // Resolve Commander Spellbook packages before the synchronous generator
+    // runs. When the caller already supplied a combo context this is a no-op;
+    // otherwise it is the only place headless generation can learn that the
+    // cards it is choosing between form a real package.
+    const { result }: { result: GenerateMultiResult } = await generateDecksWithComboContext(
+      options,
+      allCards,
+    );
     ctx.postMessage({
       type: "result",
       payload: result,

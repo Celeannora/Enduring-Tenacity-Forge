@@ -39,7 +39,12 @@ test('local agent workspace is ignored and no planning/history remains tracked',
 });
 
 test('only supported maintenance tooling and direct dependencies remain', () => {
-  assert.deepEqual(readdirSync(resolve(root, 'scripts')).sort(), ['DeckBuilderLauncher.psm1', 'Setup-EnduringTenacity.ps1', 'Start-DeckBuilder.ps1', 'buildForgeEditionMap.ts', 'refreshMetaSnapshot.ts']);
+  assert.deepEqual(readdirSync(resolve(root, 'scripts')).sort(), [
+    'DeckBuilderLauncher.psm1', 'Setup-EnduringTenacity.ps1', 'Start-DeckBuilder.ps1',
+    'buildForgeEditionMap.ts', 'calibrate-evaluator.ts', 'championship.ts', 'combos.ts',
+    'consensus-build.ts', 'forge-ai-hints.ts', 'generate.ts', 'harvestCombos.ts',
+    'refreshMetaSnapshot.ts', 'regress.ts', 'score-deck.ts', 'validate-fitness.ts',
+  ]);
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
   for (const name of ['js-yaml', '@types/js-yaml']) {
     assert.equal(Object.hasOwn(pkg.devDependencies, name), false, `Remove unused direct dependency ${name}`);

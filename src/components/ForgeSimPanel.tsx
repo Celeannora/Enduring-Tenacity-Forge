@@ -1,5 +1,5 @@
+import type { CardRecord } from "../lib/types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import gauntletJson from "../data/meta/standard-gauntlet.json";
 import { lookupCards } from "../lib/cardLookup";
 import { db } from "../lib/db";
 import {
@@ -7,12 +7,14 @@ import {
   SidecarEngine,
   defaultOpponents,
   fetchEngineSession,
+  getGauntletSnapshot,
   loadTestSpeed,
   lowMemoryFor,
   parallelSpeedup,
   PER_GAME_TIMEOUT_CHOICES,
   resolveEngineCount,
   resolveGauntletDecks,
+  resolveGauntletMode,
   saveTestSpeed,
   runGauntlet,
   summarizeGauntlet,
@@ -23,7 +25,7 @@ import {
   type EngineSession,
   type EngineSupport,
   type GauntletArchetype,
-  type GauntletSnapshot,
+  type GauntletMode,
   type MatchupOutcome,
 } from "../lib/engine";
 import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
@@ -34,13 +36,23 @@ import { DeckTuner } from "./DeckTuner";
 import { AddOpponentDialog, OpponentDeckDialog } from "./OpponentDecks";
 import { useCustomOpponents, isCustomOpponent } from "../lib/customOpponents";
 import { deckSignature, useTestStore, type Scope, type RunSummary, type TrialChange } from "../store/testStore";
-import { extractGames, type EvidenceRun } from "../lib/feedback/deckFeedback";
-import { compareRates, useEvidence } from "../lib/feedback/evidenceLedger";
+import { DEFAULT_TUNER_SETTINGS, extractGames, reportFromRuns, type EvidenceRun } from "../lib/feedback/deckFeedback";
+import { compareRates, failedAdds, useEvidence } from "../lib/feedback/evidenceLedger";
+import { DEFAULT_AUTOLOOP, runAutoLoop, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult, type Measurement } from "../lib/autoloop/autoloop";
+import { buildCandidates } from "../lib/autoloop/candidates";
+import { optimizeDeckChampionship, runMultiSeedChampionship } from "../lib/autoloop/championship";
+import type { OpponentArchetypeSummary } from "../lib/autoloop/packages";
+import { parseDecklistText } from "../lib/deckParser";
+import { AutoImprovePanel } from "./AutoImprovePanel";
+import {
+  ChampionshipPanel,
+  type ChampionshipOptimizeConfig,
+  type ChampionshipRunConfig,
+  type ResolvedVariantExport,
+} from "./ChampionshipPanel";
 import type { DeckEntry } from "../lib/legality";
 
-const GAUNTLET = gauntletJson as GauntletSnapshot;
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
-const GAMES_CHOICES = [12, 20, 30, 50, 100];
 /** Measured seconds per game on this computer, remembered between visits. */
 const SPEED_KEY = "etf-forge-speed-v1";
 const DEFAULT_SEC_PER_GAME = 6;
@@ -69,13 +81,43 @@ function withChanges(entries: readonly DeckEntry[], changes: readonly TrialChang
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? "n/a" : `${(n * 100).toFixed(0)}%`);
 const range = (ci: [number, number] | null) => (ci ? `${pct(ci[0])} to ${pct(ci[1])}` : "");
 
-const BY_SHARE = [...GAUNTLET.archetypes].sort((a, b) => b.metaShare - a.metaShare);
-const SCOPES: { id: Scope; label: string; blurb: string; opponents: number; games: number }[] = [
-  { id: "quick", label: "Quick check", blurb: "Top 5 decks, 12 games each. Enough to spot a clear problem.", opponents: 5, games: 12 },
-  { id: "top8", label: "Top 8 decks", blurb: "The eight most played decks, 20 games each.", opponents: 8, games: 20 },
-  { id: "full", label: "Full field", blurb: `All ${GAUNTLET.archetypes.length} decks, 20 games each. Runs in the background.`, opponents: GAUNTLET.archetypes.length, games: 20 },
-  { id: "custom", label: "Custom", blurb: "Pick opponents and games per matchup yourself.", opponents: 0, games: 0 },
-];
+type PresetId = "quick" | "top8" | "full";
+interface PresetValues { opponents: number; games: number }
+const DEFAULT_FIELD_SIZE = getGauntletSnapshot("bo3").archetypes.length;
+/** Starting quantities for each preset; the user can change them and the change is remembered. */
+const PRESET_DEFAULTS: Record<PresetId, PresetValues> = {
+  quick: { opponents: 5, games: 12 },
+  top8: { opponents: 8, games: 20 },
+  full: { opponents: DEFAULT_FIELD_SIZE, games: 20 },
+};
+const PRESETS_KEY = "etf-scope-defaults-v1";
+const MAX_GAMES = 200;
+const clampInt = (v: unknown, lo: number, hi: number, fallback: number) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+};
+function loadPresets(): Record<PresetId, PresetValues> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRESETS_KEY) ?? "null") as Partial<Record<PresetId, Partial<PresetValues>>> | null;
+    const out = { ...PRESET_DEFAULTS };
+    for (const id of Object.keys(PRESET_DEFAULTS) as PresetId[]) {
+      out[id] = {
+        opponents: clampInt(raw?.[id]?.opponents, 1, DEFAULT_FIELD_SIZE, PRESET_DEFAULTS[id].opponents),
+        games: clampInt(raw?.[id]?.games, 1, MAX_GAMES, PRESET_DEFAULTS[id].games),
+      };
+    }
+    return out;
+  } catch { return PRESET_DEFAULTS; }
+}
+function scopeList(p: Record<PresetId, PresetValues>, fieldSize: number): { id: Scope; label: string; blurb: string; opponents: number; games: number }[] {
+  const fullOpp = Math.min(p.full.opponents, fieldSize);
+  return [
+    { id: "quick", label: "Quick check", blurb: `Top ${Math.min(p.quick.opponents, fieldSize)} deck${p.quick.opponents === 1 ? "" : "s"}, ${p.quick.games} games each. Enough to spot a clear problem.`, opponents: Math.min(p.quick.opponents, fieldSize), games: p.quick.games },
+    { id: "top8", label: `Top ${Math.min(p.top8.opponents, fieldSize)} decks`, blurb: `The ${Math.min(p.top8.opponents, fieldSize)} most played decks, ${p.top8.games} games each.`, opponents: Math.min(p.top8.opponents, fieldSize), games: p.top8.games },
+    { id: "full", label: fullOpp >= fieldSize ? "Full field" : `Top ${fullOpp} (large)`, blurb: `${fullOpp >= fieldSize ? `All ${fieldSize} decks` : `The ${fullOpp} most played decks`}, ${p.full.games} games each. Runs in the background.`, opponents: fullOpp, games: p.full.games },
+    { id: "custom", label: "Custom", blurb: "Pick opponents and games per matchup yourself.", opponents: 0, games: 0 },
+  ];
+}
 
 type Verdict = "favored" | "behind" | "close" | "none";
 /** Plain-language call from the 95% interval: only "Favored"/"Behind" when the whole range is on one side of 50%. */
@@ -119,8 +161,16 @@ export function ForgeSimPanel() {
 
   const [engineState, setEngineState] = useState<EngineState>({ kind: "offline", message: "Looking for the local Forge engine..." });
   const scope = useTestStore((s) => s.scope), setScope = useTestStore((s) => s.setScope);
+  const gauntletMode = useTestStore((s) => s.gauntletMode), setGauntletMode = useTestStore((s) => s.setGauntletMode);
+  const resolvedMode = resolveGauntletMode(gauntletMode, sideEntries.length > 0);
+  const activeGauntlet = useMemo(() => getGauntletSnapshot(resolvedMode), [resolvedMode]);
+  const byShare = useMemo(() => [...activeGauntlet.archetypes].sort((a, b) => b.metaShare - a.metaShare), [activeGauntlet]);
+  const fieldSize = activeGauntlet.archetypes.length;
   const selected = useTestStore((s) => s.selected), setSelected = useTestStore((s) => s.setSelected);
   const games = useTestStore((s) => s.games), setGames = useTestStore((s) => s.setGames);
+  const [presets, setPresets] = useState(loadPresets);
+  const SCOPES = useMemo(() => scopeList(presets, fieldSize), [presets, fieldSize]);
+  useEffect(() => { try { localStorage.setItem(PRESETS_KEY, JSON.stringify(presets)); } catch { /* ignore */ } }, [presets]);
   const tested = useTestStore((s) => s.tested), setTested = useTestStore((s) => s.setTested);
   const aiProfile = useTestStore((s) => s.aiProfile), setAiProfile = useTestStore((s) => s.setAiProfile);
   const running = useTestStore((s) => s.running), setRunning = useTestStore((s) => s.setRunning);
@@ -133,14 +183,21 @@ export function ForgeSimPanel() {
   const activeDeckId = useDeckStore((s) => s.activeDeckId);
   const customOpponents = useCustomOpponents((s) => s.opponents);
   const removeCustom = useCustomOpponents((s) => s.remove);
-  const allOpponents = useMemo(() => [...GAUNTLET.archetypes, ...customOpponents], [customOpponents]);
+  const allOpponents = useMemo(() => [...activeGauntlet.archetypes, ...customOpponents], [activeGauntlet, customOpponents]);
   const [support, setSupport] = useState<EngineSupport[] | null>(null);
   const [viewing, setViewing] = useState<GauntletArchetype | null>(null);
   const [adding, setAdding] = useState(false);
-  // First visit: the Quick check preset.
+  // First visit or switching between Bo1 and Bo3 gauntlets: keep preset selection aligned with the active field.
   useEffect(() => {
-    if (useTestStore.getState().selected.length === 0 && !useTestStore.getState().tested) setSelected(defaultOpponents(GAUNTLET.archetypes, SCOPES[0].opponents));
-  }, [setSelected]);
+    const st = useTestStore.getState();
+    if (st.running) return;
+    const activeIds = new Set(activeGauntlet.archetypes.map((a) => a.id));
+    const hasActivePick = st.selected.some((id) => activeIds.has(id) || id.startsWith("custom-"));
+    if ((st.selected.length === 0 && !st.tested) || (!hasActivePick && st.scope !== "custom")) {
+      const want = st.scope === "custom" ? PRESET_DEFAULTS.quick.opponents : (SCOPES.find((x) => x.id === st.scope)?.opponents ?? PRESET_DEFAULTS.quick.opponents);
+      setSelected(defaultOpponents(activeGauntlet.archetypes, want));
+    }
+  }, [activeGauntlet, SCOPES, setSelected]);
   // Forget custom opponents that were deleted.
   useEffect(() => {
     setSelected((s) => s.filter((id) => allOpponents.some((a) => a.id === id)));
@@ -347,9 +404,22 @@ export function ForgeSimPanel() {
     setShowOpponents(id === "custom");
     const preset = SCOPES.find((x) => x.id === id)!;
     if (id === "custom") return;
-    setSelected(BY_SHARE.slice(0, preset.opponents).map((a) => a.id));
+    setSelected(byShare.slice(0, preset.opponents).map((a) => a.id));
     setGames(preset.games);
   };
+  /** Change the remembered quantities of the chosen preset and apply them now. */
+  const editPreset = (patch: Partial<PresetValues>) => {
+    if (scope === "custom") return;
+    const id = scope as PresetId;
+    const next = {
+      opponents: clampInt(patch.opponents ?? presets[id].opponents, 1, fieldSize, presets[id].opponents),
+      games: clampInt(patch.games ?? presets[id].games, 1, MAX_GAMES, presets[id].games),
+    };
+    setPresets((p) => ({ ...p, [id]: next }));
+    if (patch.opponents !== undefined) setSelected(byShare.slice(0, next.opponents).map((a) => a.id));
+    if (patch.games !== undefined) setGames(next.games);
+  };
+  const resetPreset = () => { if (scope !== "custom") { const d = PRESET_DEFAULTS[scope as PresetId]; setPresets((p) => ({ ...p, [scope]: d })); setSelected(byShare.slice(0, Math.min(d.opponents, fieldSize)).map((a) => a.id)); setGames(d.games); } };
   /** More games against one deck, started right away. */
   const retest = (id: string) => { setScope("custom"); setSelected([id]); setGames(30); void start(); };
 
@@ -453,6 +523,359 @@ export function ForgeSimPanel() {
     setTrial(null);
   };
 
+
+  // ── Auto-improve: test, swap, retest until the chosen win rate ──
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoRestorable, setAutoRestorable] = useState(false);
+  const autoBefore = useRef<DeckEntry[] | null>(null);
+  const noForge = useRef<Set<string>>(new Set());
+
+  const runAuto = async (opts: AutoLoopOptions, onEvent: (e: AutoLoopEvent) => void): Promise<AutoLoopResult> => {
+    const fail = (message: string): AutoLoopResult => ({ reason: "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: message });
+    if (!engine || running) return fail("Forge is not ready.");
+    const { selected: pickedIds } = useTestStore.getState();
+    const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
+    if (chosen.length === 0) return fail("Choose at least one opponent.");
+    const deckId = activeDeckId;
+    const ctrl = new AbortController();
+    autoBefore.current = useDeckStore.getState().entries.map((e) => ({ ...e }));
+    setAutoRestorable(false);
+    setAutoBusy(true); setRunning(true); setError(null); setAbort(ctrl);
+    appLog.info("test", `Auto-improve started: target ${Math.round(opts.target * 100)}%, up to ${opts.maxRounds} rounds.`, `${chosen.length} opponents`);
+    const mainNow = () => useDeckStore.getState().entries.filter((e) => e.board === "main");
+    const sideNow = () => useDeckStore.getState().entries.filter((e) => e.board === "side");
+    type AutoRun = { entries: DeckEntry[]; done: MatchupOutcome[] };
+    const box: { last: AutoRun | null; current: AutoRun | null } = { last: null, current: null };
+    try {
+      const decks = await resolveGauntletDecks(chosen, lookupCards);
+      const allOppNames = [...new Set(chosen.flatMap((a) => a.main.map((c) => c.name)))];
+      const oppRecords = await lookupCards(allOppNames);
+      const oppCardByName = new Map<string, CardRecord>();
+      for (const r of oppRecords) {
+        if (!oppCardByName.has(r.name)) oppCardByName.set(r.name, r);
+        const front = r.name.split(" // ")[0];
+        if (!oppCardByName.has(front)) oppCardByName.set(front, r);
+      }
+      const measure = async (changes: readonly TrialChange[], games: number): Promise<Measurement> => {
+        const entries = withChanges(mainNow(), changes);
+        const deck = toEngineDeck({
+          name: deckName || "My deck",
+          mainboard: entries.map((e) => ({ quantity: e.quantity, card: e.card })),
+          sideboard: sideNow().map((e) => ({ quantity: e.quantity, card: e.card })),
+        });
+        const done: MatchupOutcome[] = [];
+        await runGauntlet(engine, deck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
+          ...runOptions(), games, seed: Math.floor(Math.random() * 0xffffffff) >>> 0, aiProfile,
+          signal: ctrl.signal, onProgress: setProgress, onMatchup: (o) => { done.push(o); },
+        });
+        if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
+        const ordered = inOrder(done, chosen);
+        // Withheld matchups (unsupported cards, no decided games) never feed a keep decision.
+        const usable = ordered.filter((o) => o.assessment.status !== "withheld" && o.run.winRate !== null);
+        const wins = usable.reduce((n, o) => n + o.run.wins, 0), losses = usable.reduce((n, o) => n + o.run.losses, 0);
+        afterRun(deckId, entries, deckSignature(entries), ordered);
+        box.last = { entries, done: ordered };
+        if (changes.length === 0) box.current = box.last;
+        const rate = summarizeGauntlet(ordered).weightedWinRate;
+        if (wins + losses === 0 || rate === null) throw new Error("Every matchup was withheld, so there is nothing to compare. Check that Forge supports the deck's cards and try again.");
+        return { wins, losses, rate };
+      };
+      const result = await runAutoLoop({
+        measure,
+        signal: ctrl.signal,
+        onEvent: (e) => { onEvent(e); if (e.kind === "kept" || e.kind === "verify") appLog.info("test", e.text); },
+        async propose({ count, tried }) {
+          const main = mainNow();
+          const ev = useEvidence.getState().decks[deckId];
+          const report = reportFromRuns(ev?.runs ?? [], main, { kind: "meta" });
+          const st = useDeckStore.getState();
+          const latestByArch = new Map((box.current?.done ?? []).map((o) => [o.archetypeId, o.run.winRate]));
+          const oppSummaries: OpponentArchetypeSummary[] = chosen.map((a) => ({
+            id: a.id,
+            name: a.name,
+            metaShare: a.metaShare,
+            observedWinRate: latestByArch.get(a.id) ?? null,
+            cards: a.main.map((c) => {
+              const rec = oppCardByName.get(c.name);
+              return { qty: c.qty, oracleText: rec?.oracleText, typeLine: rec?.typeLine, cmc: rec?.cmc };
+            }),
+          }));
+          const cands = await buildCandidates({
+            report, main, format: st.format, pins: st.pins, protect: new Set(ev?.seeds ?? []),
+            exclude: new Set([...failedAdds(ev), ...noForge.current]), tried, count, settings: DEFAULT_TUNER_SETTINGS,
+            includeUntagged: opts.includeUntagged, opponents: oppSummaries,
+          });
+          // Never test a swap that adds a card Forge cannot play: the engine would drop it silently.
+          const adds = new Map<string, CardRecord>();
+          for (const c of cands) for (const ch of c.changes) if (ch.delta > 0 && ch.card && !adds.has(ch.oracleId)) adds.set(ch.oracleId, ch.card);
+          if (adds.size === 0) return cands;
+          try {
+            const probe = toEngineDeck({ name: "check", mainboard: [...adds.values()].map((card) => ({ quantity: 1, card })), sideboard: [] });
+            const checked = await engine.checkDeck(probe, ctrl.signal);
+            for (const s of checked) if (!s.supported) noForge.current.add(s.oracleId);
+          } catch { /* if the check fails, keep the candidates */ }
+          return cands.filter((c) => !c.changes.some((ch) => ch.delta > 0 && noForge.current.has(ch.oracleId)));
+        },
+        keep(c, confirm, base) {
+          for (const ch of c.changes) {
+            const st = useDeckStore.getState();
+            const e = st.entries.find((x) => x.board === "main" && x.card.oracleId === ch.oracleId);
+            if (!e && ch.card) st.addCard(ch.card, "main");
+            useDeckStore.getState().setQuantity(ch.oracleId, "main", Math.max(0, (e?.quantity ?? 0) + ch.delta));
+          }
+          const at = Date.now();
+          const cmp = compareRates(base, confirm);
+          addTrial(deckId, { at, changes: c.changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })), base, variant: { wins: confirm.wins, losses: confirm.losses }, diff: cmp.diff, ci95: cmp.ci95, outcome: "kept" });
+          box.current = box.last;
+          setAutoRestorable(true);
+        },
+        reject(c, confirm, base) {
+          const cmp = compareRates(base, confirm);
+          addTrial(deckId, { at: Date.now(), changes: c.changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })), base, variant: { wins: confirm.wins, losses: confirm.losses }, diff: cmp.diff, ci95: cmp.ci95, outcome: "reverted" });
+        },
+      }, opts);
+      const cur = box.current;
+      if (cur && cur.done.length > 0) {
+        const signature = deckSignature(cur.entries);
+        setResults(cur.done);
+        setTested({ signature, at: new Date(), scope: "Auto-improve", games: opts.confirmGames, opponents: chosen.length, deckId });
+        recordRun(deckId, {
+          at: Date.now(), signature, scope: "Auto-improve",
+          wins: cur.done.reduce((n, o) => n + o.run.wins, 0), losses: cur.done.reduce((n, o) => n + o.run.losses, 0),
+          weightedWinRate: summarizeGauntlet(cur.done).weightedWinRate,
+          matchups: cur.done.map((o) => ({ id: o.archetypeId, name: o.name, wins: o.run.wins, losses: o.run.losses })),
+          changes: result.kept.map((k) => k.label),
+        });
+      }
+      appLog.success("test", `Auto-improve finished: ${result.reason}, ${result.kept.length} swap${result.kept.length === 1 ? "" : "s"} kept.`);
+      return result;
+    } catch (e) {
+      const aborted = (e as Error).name === "AbortError";
+      if (!aborted) appLog.error("test", "Auto-improve stopped with an error.", e);
+      return { reason: aborted ? "cancelled" : "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: aborted ? undefined : (e as Error).message };
+    } finally {
+      setAutoBusy(false); setRunning(false); setProgress(null); setAbort(null);
+    }
+  };
+  const restoreAuto = () => {
+    const before = autoBefore.current;
+    if (!before) return;
+    try { useDeckStore.getState().importEntries(before, true); } catch (e) { appLog.error("deck", "Could not restore the earlier list.", e); return; }
+    setAutoRestorable(false);
+    appLog.info("deck", "Restored the list from before auto-improve.");
+  };
+
+  const [champBusy, setChampBusy] = useState(false);
+  const [champRestorable, setChampRestorable] = useState(false);
+  const champBefore = useRef<DeckEntry[] | null>(null);
+
+  const fallbackCardRecord = (name: string, setCode?: string, collectorNumber?: string): CardRecord => ({
+    id: `syn-${name}`,
+    oracleId: `name:${name.toLowerCase()}`,
+    name,
+    lang: "en",
+    layout: "normal",
+    cardFacesJson: null,
+    manaCost: "",
+    cmc: 0,
+    colorsJson: "[]",
+    colorIdentityJson: "[]",
+    typeLine: "Card",
+    oracleText: "",
+    keywordsJson: "[]",
+    power: null,
+    toughness: null,
+    loyalty: null,
+    producedManaJson: "[]",
+    legalityStandard: "legal",
+    legalityFuture: null,
+    bannedInStandard: 0,
+    legalitiesJson: '{"standard":"legal"}',
+    gamesJson: setCode && collectorNumber ? '["arena","paper"]' : undefined,
+    arenaId: setCode && collectorNumber ? 1 : null,
+    releasedAt: null,
+    setCode: (setCode ?? "").toUpperCase(),
+    setName: (setCode ?? "").toUpperCase(),
+    setType: null,
+    collectorNumber: collectorNumber ?? null,
+    rarity: "common",
+    imageNormal: null,
+    priceUsd: null,
+    priceUsdFoil: null,
+    priceEur: null,
+    edhrecRank: null,
+    gameChanger: 0,
+    flavorText: null,
+    artist: null,
+    searchText: name.toLowerCase(),
+    importedAt: "",
+  });
+
+  const runChampBenchmark = async (cfg: ChampionshipRunConfig, onLog: (line: string) => void) => {
+    if (!engine || running) throw new Error("Forge is busy or offline.");
+    const { selected: pickedIds } = useTestStore.getState();
+    const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
+    if (chosen.length === 0) throw new Error("Choose at least one opponent above.");
+
+    const ctrl = new AbortController();
+    setChampBusy(true); setRunning(true); setError(null); setAbort(ctrl);
+    try {
+      const oppDecks = await resolveGauntletDecks(chosen, lookupCards);
+      const opponents = chosen.map((a) => ({ archetype: a, deck: oppDecks.get(a.id)! }));
+
+      const curEntries = useDeckStore.getState().entries;
+      const activeMain = curEntries.filter((e) => e.board === "main");
+      const activeSide = curEntries.filter((e) => e.board === "side");
+      const activeName = deckName || "Active Deck";
+
+      const exports: Record<string, ResolvedVariantExport> = {
+        "active-deck": { id: "active-deck", name: activeName, main: activeMain, side: activeSide },
+      };
+      const entrants = [
+        {
+          id: "active-deck",
+          name: activeName,
+          deck: toEngineDeck({
+            name: activeName,
+            mainboard: activeMain.map((e) => ({ quantity: e.quantity, card: e.card })),
+            sideboard: activeSide.map((e) => ({ quantity: e.quantity, card: e.card })),
+          }),
+        },
+      ];
+
+      for (const v of cfg.variants) {
+        const parsed = parseDecklistText(v.rawText);
+        if (parsed.mainboard.length === 0) throw new Error(`Variant "${v.name}" has no mainboard cards.`);
+        const wantedNames = [...new Set([...parsed.mainboard, ...parsed.sideboard].map((r) => r.cardName))];
+        const found = await lookupCards(wantedNames);
+        const byName = new Map<string, CardRecord>();
+        for (const c of found) {
+          if (!byName.has(c.name)) byName.set(c.name, c);
+          const front = c.name.split(" // ")[0];
+          if (!byName.has(front)) byName.set(front, c);
+        }
+        const toBoard = (rows: typeof parsed.mainboard, board: "main" | "side"): DeckEntry[] =>
+          rows.map((r) => ({
+            quantity: r.quantity,
+            board,
+            card: byName.get(r.cardName) ?? byName.get(r.cardName.split(" // ")[0]) ?? fallbackCardRecord(r.cardName, r.setCode, r.collectorNumber),
+          }));
+        const vMain = toBoard(parsed.mainboard, "main");
+        const vSide = toBoard(parsed.sideboard, "side");
+        exports[v.id] = { id: v.id, name: v.name, main: vMain, side: vSide };
+        entrants.push({
+          id: v.id,
+          name: v.name,
+          deck: toEngineDeck({
+            name: v.name,
+            mainboard: vMain.map((e) => ({ quantity: e.quantity, card: e.card })),
+            sideboard: vSide.map((e) => ({ quantity: e.quantity, card: e.card })),
+          }),
+        });
+      }
+
+      onLog(`Starting ${cfg.seeds.length}-seed championship (${entrants.length} deck${entrants.length === 1 ? "" : "s"} vs ${opponents.length} opponents)...`);
+      const standings = await runMultiSeedChampionship(engine, entrants, opponents, {
+        seeds: cfg.seeds,
+        gamesPerOpponentPerSeed: cfg.gamesPerSeed,
+        aiProfile,
+        concurrency: runOptions().concurrency,
+        perGameTimeoutSec: runOptions().perGameTimeoutSec,
+        signal: ctrl.signal,
+        onSeedComplete: (ev) => {
+          onLog(`[${ev.entrantName}] seed ${ev.seedIndex + 1}/${ev.totalSeeds} (${ev.seed}): ${ev.wins}-${ev.losses}`);
+        },
+      });
+      appLog.success("test", `Championship finished: #1 ${standings[0]?.name ?? activeName}.`);
+      return { standings, exports };
+    } finally {
+      setChampBusy(false); setRunning(false); setProgress(null); setAbort(null);
+    }
+  };
+
+  const runChampOptimize = async (cfg: ChampionshipOptimizeConfig, onLog: (line: string) => void) => {
+    if (!engine || running) throw new Error("Forge is busy or offline.");
+    const { selected: pickedIds } = useTestStore.getState();
+    const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
+    if (chosen.length === 0) throw new Error("Choose at least one opponent above.");
+
+    const ctrl = new AbortController();
+    const st = useDeckStore.getState();
+    champBefore.current = st.entries.map((e) => ({ ...e }));
+    setChampRestorable(false);
+    setChampBusy(true); setRunning(true); setError(null); setAbort(ctrl);
+    try {
+      const oppDecks = await resolveGauntletDecks(chosen, lookupCards);
+      const allOppNames = [...new Set(chosen.flatMap((a) => a.main.map((c) => c.name)))];
+      const oppRecords = await lookupCards(allOppNames);
+      const oppByName = new Map<string, CardRecord>();
+      for (const r of oppRecords) {
+        if (!oppByName.has(r.name)) oppByName.set(r.name, r);
+        const front = r.name.split(" // ")[0];
+        if (!oppByName.has(front)) oppByName.set(front, r);
+      }
+      const opponents = chosen.map((a) => ({
+        archetype: a,
+        deck: oppDecks.get(a.id)!,
+        cards: a.main.map((c) => oppByName.get(c.name)).filter((x): x is CardRecord => Boolean(x)),
+      }));
+
+      const activeMain = st.entries.filter((e) => e.board === "main");
+      const activeSide = st.entries.filter((e) => e.board === "side");
+      const activeName = deckName || "Active Deck";
+      const ev = useEvidence.getState().decks[activeDeckId];
+
+      const result = await optimizeDeckChampionship({
+        engine,
+        deckName: activeName,
+        main: activeMain,
+        side: activeSide,
+        format: st.format,
+        pins: st.pins,
+        protect: new Set(ev?.seeds ?? []),
+        opponents,
+        maxRounds: cfg.maxRounds,
+        candidatesPerRound: cfg.candidatesPerRound,
+        confirmSeeds: cfg.seeds,
+        gamesPerOpponentPerSeed: cfg.gamesPerSeed,
+        concurrency: runOptions().concurrency,
+        signal: ctrl.signal,
+        onProgress: onLog,
+        onPromotion: (_promo, nextMain) => {
+          useDeckStore.getState().importEntries([...nextMain, ...activeSide], true);
+          setChampRestorable(true);
+        },
+      });
+
+      const championExport: ResolvedVariantExport = {
+        id: result.championStanding.id,
+        name: activeName,
+        main: result.championMain,
+        side: activeSide,
+      };
+      appLog.success("test", `Championship optimize finished: ${result.promotions.length} promotion${result.promotions.length === 1 ? "" : "s"}.`);
+      return { result, championExport };
+    } finally {
+      setChampBusy(false); setRunning(false); setProgress(null); setAbort(null);
+    }
+  };
+
+  const applyChampVariant = (variant: ResolvedVariantExport) => {
+    champBefore.current = useDeckStore.getState().entries.map((e) => ({ ...e }));
+    useDeckStore.getState().importEntries([...variant.main, ...variant.side], true);
+    if (variant.name) useDeckStore.getState().setDeckName(variant.name);
+    setChampRestorable(true);
+    appLog.info("deck", `Loaded "${variant.name}" from Championship standings.`);
+  };
+
+  const restoreChamp = () => {
+    const before = champBefore.current;
+    if (!before) return;
+    try { useDeckStore.getState().importEntries(before, true); } catch (e) { appLog.error("deck", "Could not restore pre-championship deck.", e); return; }
+    setChampRestorable(false);
+    appLog.info("deck", "Restored the decklist from before the Championship run.");
+  };
+
   // Matchups that stopped early played fewer games than planned.
   const skippedGames = results.reduce((n, o) => n + (o.run.stoppedEarly && o.run.gamesRequested ? o.run.gamesRequested - o.run.games : 0), 0);
   const totalGames = Math.max(0, selected.length * games - skippedGames);
@@ -515,9 +938,31 @@ export function ForgeSimPanel() {
       {ready && (
         <>
           <section aria-labelledby="sim-setup" className="panel space-y-4 p-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 id="sim-setup" className="text-sm font-semibold text-parchment">1. Choose how much to test</h3>
-              <p className="text-xs text-ink-subtle">Opponents: MTGGoldfish Standard, {GAUNTLET.updatedAt.slice(0, 10)}</p>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div role="group" aria-label="Metagame field mode" className="inline-flex rounded-lg border border-line bg-surface-1 p-0.5">
+                  {([
+                    ["auto", `Auto (${resolvedMode.toUpperCase()})`],
+                    ["bo1", "Arena Bo1"],
+                    ["bo3", "Tournament Bo3"],
+                  ] as [GauntletMode, string][]).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      disabled={running}
+                      aria-pressed={gauntletMode === m}
+                      onClick={() => setGauntletMode(m)}
+                      className={`rounded-md px-2.5 py-1 transition-colors disabled:opacity-60 ${gauntletMode === m ? "bg-surface-3 font-medium text-gold" : "text-ink-muted hover:text-ink"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-ink-subtle">
+                  {resolvedMode === "bo1" ? "Arena Bo1 ladder" : "Tournament Bo3"}, {activeGauntlet.updatedAt.slice(0, 10)}
+                </span>
+              </div>
             </div>
             <div role="radiogroup" aria-labelledby="sim-setup" className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
               {SCOPES.map((sc) => {
@@ -534,6 +979,23 @@ export function ForgeSimPanel() {
               })}
             </div>
 
+            {scope !== "custom" && (
+              <div className="flex flex-wrap items-end gap-4 text-sm" data-testid="preset-editor">
+                <label className="space-y-1">
+                  <span className="block text-ink">Opponents (most played first)</span>
+                  <input type="number" inputMode="numeric" min={1} max={fieldSize} className="field w-24" disabled={running}
+                    value={presets[scope as PresetId].opponents} onChange={(e) => editPreset({ opponents: Number(e.target.value) })} />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-ink">Games per opponent</span>
+                  <input type="number" inputMode="numeric" min={1} max={MAX_GAMES} className="field w-24" disabled={running}
+                    value={presets[scope as PresetId].games} onChange={(e) => editPreset({ games: Number(e.target.value) })} />
+                </label>
+                <button type="button" className="btn-secondary" disabled={running} onClick={resetPreset}>Reset to default</button>
+                <p className="text-xs text-ink-subtle">Remembered for next time.</p>
+              </div>
+            )}
+
             {scope !== "custom" && !showOpponents ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-1/40 px-3 py-2 text-sm">
                 <p className="min-w-0 text-ink-muted" data-testid="opponent-summary">
@@ -548,9 +1010,8 @@ export function ForgeSimPanel() {
                 <legend className="text-xs text-ink-subtle">Opponents ({selected.length} chosen). Check or uncheck decks to make your own selection.</legend>
                 {scope === "custom" && (
                   <label className="flex items-center gap-2">Games per matchup
-                    <select className="field w-auto" value={games} disabled={running} onChange={(e) => setGames(Number(e.target.value))}>
-                      {GAMES_CHOICES.map((n) => <option key={n} value={n}>{n}</option>)}
-                    </select>
+                    <input type="number" inputMode="numeric" min={1} max={MAX_GAMES} className="field w-24" value={games} disabled={running}
+                      onChange={(e) => setGames(clampInt(e.target.value, 1, MAX_GAMES, games))} />
                   </label>
                 )}
               </div>
@@ -650,7 +1111,7 @@ export function ForgeSimPanel() {
               </p>
             </div>
 
-            {running && (
+            {running && !autoBusy && !champBusy && (
               <div className="space-y-1.5" aria-live="polite">
                 <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={totalGames} aria-valuenow={doneGames} aria-label="Games completed">
                   <div className="h-full bg-flame transition-all" style={{ width: `${totalGames ? (doneGames / totalGames) * 100 : 0}%` }} />
@@ -666,6 +1127,38 @@ export function ForgeSimPanel() {
             )}
             {error && <p className="text-danger-ink" role="alert">{error}</p>}
           </section>
+
+          {ready && (
+            <AutoImprovePanel
+              blockedReason={selected.length === 0 ? "Choose at least one opponent above." : mainCount < 40 ? "Add at least 40 cards to the main deck first." : null}
+              busy={autoBusy}
+              otherRunning={running && !autoBusy}
+              opponents={selected.length}
+              gamesPerRound={selected.length * (DEFAULT_AUTOLOOP.candidatesPerRound * DEFAULT_AUTOLOOP.screenGames + DEFAULT_AUTOLOOP.confirmTop * DEFAULT_AUTOLOOP.confirmGames)}
+              minutesFor={(n) => minutesFor(n, selected.length)}
+              onStart={runAuto}
+              onStop={() => abortCtrl?.abort()}
+              onRestore={restoreAuto}
+              canRestore={autoRestorable}
+            />
+          )}
+
+          {ready && (
+            <ChampionshipPanel
+              blockedReason={selected.length === 0 ? "Choose at least one opponent above." : mainCount < 40 ? "Add at least 40 cards to the main deck first." : null}
+              busy={champBusy}
+              otherRunning={running && !champBusy}
+              opponents={selected.length}
+              fieldLabel={resolvedMode === "bo1" ? "MTG Arena Bo1" : "Tournament Bo3"}
+              minutesFor={(n) => minutesFor(n, selected.length)}
+              onRunBenchmark={runChampBenchmark}
+              onRunOptimize={runChampOptimize}
+              onStop={() => abortCtrl?.abort()}
+              onApplyVariant={applyChampVariant}
+              onRestore={restoreChamp}
+              canRestore={champRestorable}
+            />
+          )}
 
           {results.length > 0 && (
             <section aria-labelledby="sim-results" className="space-y-4">

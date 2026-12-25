@@ -2,6 +2,8 @@ import type { CardRecord, ManaColor } from "../types";
 import type { GenerateOptions } from "./types";
 import { cardMatchesTribe, cardReferencesTribe } from "./synergyModel";
 import { isCardLegalInFormat } from "../formats";
+import { computePowerScore, isSingletonFormat } from "../powerScore";
+import { getCompetitivePower } from "../competitivePower";
 
 /**
  * Filter the master card list down to the legal candidate pool for a generation run:
@@ -34,6 +36,23 @@ export function buildPool(allCards: CardRecord[], options: GenerateOptions): Car
 
     return true;
   });
+
+  // 60-card constructed: order by (format-aware) power, so the candidate pool
+  // leads with cards the format actually plays. Fall back to the legacy
+  // Commander-popularity ordering in singleton formats, where EDHREC rank and
+  // the game-changer flag are the meaningful signals.
+  if (!isSingletonFormat(options.format)) {
+    const powerOf = new Map<string, number>();
+    const power = (card: CardRecord): number => {
+      const key = `${card.oracleId}:${card.name}`;
+      const cached = powerOf.get(key);
+      if (cached !== undefined) return cached;
+      const value = computePowerScore(card, getCompetitivePower(card), options.format);
+      powerOf.set(key, value);
+      return value;
+    };
+    return filtered.sort((a, b) => power(b) - power(a));
+  }
 
   return filtered.sort((a, b) => {
     if (a.gameChanger !== b.gameChanger) return b.gameChanger - a.gameChanger;
