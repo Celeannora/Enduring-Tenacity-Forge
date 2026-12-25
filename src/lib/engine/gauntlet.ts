@@ -154,54 +154,112 @@ export function summarizeGauntlet(outcomes: readonly MatchupOutcome[]): Gauntlet
 }
 
 export interface GauntletProgress {
+  /** Matchups finished so far (also the index of the next one to report). */
   matchupIndex: number;
   matchupCount: number;
+  /** The matchup that most recently reported progress. */
   archetypeId: string;
+  /** Games finished in matchups that are still running. */
   gamesCompleted: number;
+  /** Games requested across the matchups that are still running. */
   gamesTotal: number;
+  /** Matchups being played right now. */
+  running: number;
 }
 
 export interface RunGauntletOptions {
   games: number;
   seed: number;
   aiProfile: string;
+  /** Matchups to run at once; the engine's limits.maxConcurrentJobs caps it. Default 1. */
+  concurrency?: number;
+  earlyStop?: boolean;
+  perGameTimeoutSec?: number;
   signal?: AbortSignal;
   onProgress?: (p: GauntletProgress) => void;
+  /** Called as each matchup finishes, in completion order. */
   onMatchup?: (o: MatchupOutcome) => void;
 }
 
-/** Run matchups one after another (bridges run a single job at a time). */
+/**
+ * Run every matchup, up to `concurrency` at a time (one per engine), and
+ * return the outcomes in opponent order. The first failure cancels the rest.
+ */
 export async function runGauntlet(
   engine: SimulationEngine,
   deck: EngineDeck,
   opponents: readonly { archetype: GauntletArchetype; deck: EngineDeck }[],
   opts: RunGauntletOptions,
 ): Promise<MatchupOutcome[]> {
-  const out: MatchupOutcome[] = [];
-  for (const [i, { archetype, deck: opponent }] of opponents.entries()) {
-    const req: MatchupRequest = {
-      deck,
-      opponent,
-      games: opts.games,
-      // Distinct, reproducible seed per matchup.
-      seed: (opts.seed + i * 7919) >>> 0,
-      aiProfile: opts.aiProfile,
-    };
-    opts.onProgress?.({ matchupIndex: i, matchupCount: opponents.length, archetypeId: archetype.id, gamesCompleted: 0, gamesTotal: opts.games });
-    const run = await engine.runMatchup(req, {
-      signal: opts.signal,
-      onProgress: (p) =>
-        opts.onProgress?.({ matchupIndex: i, matchupCount: opponents.length, archetypeId: archetype.id, gamesCompleted: p.gamesCompleted, gamesTotal: p.gamesTotal }),
-    });
-    const outcome: MatchupOutcome = {
-      archetypeId: archetype.id,
-      name: archetype.name,
-      metaShare: archetype.metaShare,
-      run,
-      assessment: assessRun(run, req),
-    };
-    out.push(outcome);
-    opts.onMatchup?.(outcome);
+  const out: (MatchupOutcome | undefined)[] = new Array(opponents.length);
+  const width = Math.max(1, Math.min(opponents.length, Math.floor(opts.concurrency ?? 1)));
+  const live = new Map<number, { done: number; total: number }>();
+  let finished = 0;
+  let next = 0;
+  const inner = new AbortController();
+  const onOuterAbort = () => inner.abort();
+  opts.signal?.addEventListener("abort", onOuterAbort, { once: true });
+  if (opts.signal?.aborted) inner.abort();
+
+  const report = (archetypeId: string) => {
+    let done = 0, total = 0;
+    for (const p of live.values()) { done += p.done; total += p.total; }
+    opts.onProgress?.({ matchupIndex: finished, matchupCount: opponents.length, archetypeId, gamesCompleted: done, gamesTotal: total, running: live.size });
+  };
+
+  const lane = async () => {
+    while (next < opponents.length && !inner.signal.aborted) {
+      const i = next++;
+      const { archetype, deck: opponent } = opponents[i];
+      const req: MatchupRequest = {
+        deck,
+        opponent,
+        games: opts.games,
+        // Distinct, reproducible seed per matchup.
+        seed: (opts.seed + i * 7919) >>> 0,
+        aiProfile: opts.aiProfile,
+        ...(opts.earlyStop !== undefined ? { earlyStop: opts.earlyStop } : {}),
+        ...(opts.perGameTimeoutSec !== undefined ? { perGameTimeoutSec: opts.perGameTimeoutSec } : {}),
+      };
+      live.set(i, { done: 0, total: opts.games });
+      report(archetype.id);
+      const run = await engine.runMatchup(req, {
+        signal: inner.signal,
+        onProgress: (p) => {
+          live.set(i, { done: p.gamesCompleted, total: p.gamesTotal });
+          report(archetype.id);
+        },
+      });
+      live.delete(i);
+      finished++;
+      const outcome: MatchupOutcome = {
+        archetypeId: archetype.id,
+        name: archetype.name,
+        metaShare: archetype.metaShare,
+        run,
+        assessment: assessRun(run, req),
+      };
+      out[i] = outcome;
+      opts.onMatchup?.(outcome);
+    }
+  };
+
+  try {
+    const lanes = Array.from({ length: width }, () => lane());
+    const settled = await Promise.allSettled(lanes.map((l) => l.catch((e: unknown) => { inner.abort(); throw e; })));
+    const failure = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failure) {
+      // Prefer a real error over the AbortErrors it caused in other lanes.
+      const real = settled.find((r): r is PromiseRejectedResult => r.status === "rejected" && (r.reason as Error)?.name !== "AbortError");
+      throw (real ?? failure).reason;
+    }
+    if (opts.signal?.aborted) {
+      const err = new Error("The engine run was cancelled.");
+      err.name = "AbortError";
+      throw err;
+    }
+    return out.filter((o): o is MatchupOutcome => o !== undefined);
+  } finally {
+    opts.signal?.removeEventListener("abort", onOuterAbort);
   }
-  return out;
 }

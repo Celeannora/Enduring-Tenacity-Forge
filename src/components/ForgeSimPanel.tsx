@@ -7,11 +7,19 @@ import {
   SidecarEngine,
   defaultOpponents,
   fetchEngineSession,
+  loadTestSpeed,
+  lowMemoryFor,
+  parallelSpeedup,
+  PER_GAME_TIMEOUT_CHOICES,
+  resolveEngineCount,
   resolveGauntletDecks,
+  saveTestSpeed,
   runGauntlet,
   summarizeGauntlet,
   toEngineDeck,
   type EngineCapabilities,
+  type EnginePoolStatus,
+  type TestSpeedSettings,
   type EngineSession,
   type EngineSupport,
   type GauntletArchetype,
@@ -42,6 +50,9 @@ function loadSpeed(): number {
 function saveSpeed(sec: number) {
   try { localStorage.setItem(SPEED_KEY, JSON.stringify({ secPerGame: sec, at: Date.now() })); } catch { /* ignore */ }
 }
+/** Matchups can finish out of order when several engines run; keep the opponent order. */
+const inOrder = (list: readonly MatchupOutcome[], order: readonly { id: string }[]) =>
+  [...list].sort((a, b) => order.findIndex((x) => x.id === a.archetypeId) - order.findIndex((x) => x.id === b.archetypeId));
 const toMatchupGames = (o: MatchupOutcome) => ({ archetypeId: o.archetypeId, name: o.name, metaShare: o.metaShare, games: o.run.gameRecords ?? [] });
 const deckRecord = (entries: readonly DeckEntry[]) => Object.fromEntries(entries.filter((e) => e.board === "main").map((e) => [e.card.oracleId, e.quantity]));
 /** Main deck after applying changes; new cards need their record in the change. */
@@ -182,6 +193,45 @@ export function ForgeSimPanel() {
     [token, engineId],
   );
   const profiles = engineState.kind === "ready" ? engineState.caps.aiProfiles.filter((p) => !p.startsWith("Random")) : [];
+  const caps = engineState.kind === "ready" ? engineState.caps : null;
+
+  // ── Test speed: engines side by side, early stop, per-game limit ──
+  const [speed, setSpeedState] = useState<TestSpeedSettings>(loadTestSpeed);
+  const setSpeed = (patch: Partial<TestSpeedSettings>) => setSpeedState((s) => { const next = { ...s, ...patch }; saveTestSpeed(next); return next; });
+  const [pool, setPool] = useState<EnginePoolStatus | null>(null);
+  const wantEngines = pool ? resolveEngineCount(speed.engines, pool) : 1;
+  // Ask the bridge for the chosen engine count, then watch new engines load.
+  useEffect(() => {
+    if (!engine?.pool || !engine.resizePool) { setPool(null); return; }
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ctrl = new AbortController();
+    const watch = async (first: boolean) => {
+      try {
+        let p = await engine.pool!(ctrl.signal);
+        if (p && first) {
+          const n = resolveEngineCount(speed.engines, p);
+          if (n !== p.engines) {
+            p = await engine.resizePool!(n, ctrl.signal);
+            if (p) appLog.info("engine", `Running ${n} Forge engine${n === 1 ? "" : "s"} side by side.`, `${p.cores} cores, ${Math.round(p.memoryMb / 1024)} GB memory`);
+          }
+        }
+        if (stop) return;
+        setPool(p);
+        if (p && (p.starting > 0 || p.ready < p.engines)) timer = setTimeout(() => void watch(false), 2000);
+      } catch {
+        if (!stop) timer = setTimeout(() => void watch(first), 5000);
+      }
+    };
+    void watch(true);
+    return () => { stop = true; ctrl.abort(); if (timer) clearTimeout(timer); };
+  }, [engine, speed.engines]);
+  const runOptions = () => ({
+    // The pool reports live engines; maxConcurrentJobs in cached capabilities can lag behind it.
+    concurrency: Math.max(1, caps?.features.enginePool ? pool?.ready ?? 1 : caps?.limits.maxConcurrentJobs ?? 1),
+    ...(caps?.features.earlyStop ? { earlyStop: speed.earlyStop } : {}),
+    perGameTimeoutSec: speed.perGameTimeoutSec,
+  });
 
   const myDeck = useMemo(
     () => toEngineDeck({
@@ -248,13 +298,14 @@ export function ForgeSimPanel() {
       const chosen = allOpponents.filter((a) => selected.includes(a.id));
       const decks = await resolveGauntletDecks(chosen, lookupCards);
       await runGauntlet(engine, myDeck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
+        ...runOptions(),
         games,
         seed: Math.floor(Math.random() * 0xffffffff) >>> 0,
         aiProfile,
         signal: ctrl.signal,
         onProgress: setProgress,
         onMatchup: (o) => {
-          setResults((r) => [...r, o]);
+          setResults((r) => inOrder([...r, o], chosen));
           const lvl = o.run.timeouts > 0 ? "warn" : "info";
           appLog[lvl]("test", `vs ${o.name}: ${o.run.wins} won, ${o.run.losses} lost${o.run.draws ? `, ${o.run.draws} drawn` : ""}.`,
             [o.run.timeouts ? `${o.run.timeouts} game${o.run.timeouts === 1 ? "" : "s"} timed out` : "", `${(o.run.durationMs / 1000).toFixed(0)}s`].filter(Boolean).join("; "));
@@ -286,8 +337,9 @@ export function ForgeSimPanel() {
   // Measured seconds per game from finished matchups; real Standard decks typically take 15-40 s per game.
   const measured = results.reduce((acc, o) => ({ ms: acc.ms + o.run.durationMs, games: acc.games + o.run.games }), { ms: 0, games: 0 });
   const secPerGame = measured.games > 0 ? measured.ms / measured.games / 1000 : storedSpeed;
-  const minutesFor = (n: number) => Math.max(1, Math.round((n * secPerGame) / 60));
-  const estimateMin = minutesFor(selected.length * games);
+  const engineCount = Math.max(1, pool?.ready ?? 1);
+  const minutesFor = (n: number, matchups: number) => Math.max(1, Math.round((n * secPerGame) / parallelSpeedup(engineCount, pool?.cores ?? 1, matchups) / 60));
+  const estimateMin = minutesFor(selected.length * games, selected.length);
   const [showOpponents, setShowOpponents] = useState(false);
   const toggle = (id: string) => { setScope("custom"); setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])); };
   const chooseScope = (id: Scope) => {
@@ -327,12 +379,13 @@ export function ForgeSimPanel() {
       const chosen = allOpponents.filter((a) => opponents.includes(a.id));
       const decks = await resolveGauntletDecks(chosen, lookupCards);
       await runGauntlet(engine, variantDeck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
+        ...runOptions(),
         games: perMatchup,
         seed: Math.floor(Math.random() * 0xffffffff) >>> 0,
         aiProfile,
         signal: ctrl.signal,
         onProgress: setProgress,
-        onMatchup: (o) => { done.push(o); setTrial((t) => (t && t.at === at ? { ...t, results: [...t.results, o] } : t)); },
+        onMatchup: (o) => { done.push(o); setTrial((t) => (t && t.at === at ? { ...t, results: inOrder([...t.results, o], chosen) } : t)); },
       });
     } catch (e) {
       if ((e as Error).name !== "AbortError") { setError((e as Error).message); appLog.error("test", "The comparison stopped with an error.", e); }
@@ -400,9 +453,12 @@ export function ForgeSimPanel() {
     setTrial(null);
   };
 
-  const totalGames = selected.length * games;
+  // Matchups that stopped early played fewer games than planned.
+  const skippedGames = results.reduce((n, o) => n + (o.run.stoppedEarly && o.run.gamesRequested ? o.run.gamesRequested - o.run.games : 0), 0);
+  const totalGames = Math.max(0, selected.length * games - skippedGames);
   const doneGames = measured.games + (progress?.gamesCompleted ?? 0);
-  const remainingMin = running ? minutesFor(Math.max(0, totalGames - doneGames)) : 0;
+  const remainingMin = running ? minutesFor(Math.max(0, totalGames - doneGames), Math.max(1, selected.length - results.length)) : 0;
+  const lowMemory = pool ? lowMemoryFor(wantEngines, pool) : false;
   const deckChanged = tested !== null && results.length > 0 && tested.signature !== deckSignature(mainEntries);
   const verdicts = results.map((o) => ({ o, v: verdictOf(o) }));
   const decided = results.reduce((acc, o) => ({ w: acc.w + o.run.wins, l: acc.l + o.run.losses }), { w: 0, l: 0 });
@@ -472,7 +528,7 @@ export function ForgeSimPanel() {
                     className={`choice min-h-[88px] p-3 disabled:opacity-60 ${on ? "choice-on" : ""}`}>
                     <span className={`block text-sm font-semibold ${on ? "text-gold" : "text-ink"}`}>{sc.label}</span>
                     <span className="mt-1 block text-xs leading-snug text-ink-muted">{sc.blurb}</span>
-                    <span className="mt-2 block text-xs tabular-nums text-ink-subtle">{n} games · about {minutesFor(n)} min</span>
+                    <span className="mt-2 block text-xs tabular-nums text-ink-subtle">{n} games · about {minutesFor(n, sc.id === "custom" ? selected.length : sc.opponents)} min</span>
                   </button>
                 );
               })}
@@ -526,13 +582,43 @@ export function ForgeSimPanel() {
 
             <details className="group text-sm">
               <summary className="flex min-h-[32px] cursor-pointer list-none items-center gap-2 text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
-                <IconChevron size={14} className="transition-transform group-open:rotate-90" /> AI opponent settings <span className="text-xs text-ink-subtle">({aiProfile})</span>
+                <IconChevron size={14} className="transition-transform group-open:rotate-90" /> Engine and AI settings <span className="text-xs text-ink-subtle">({aiProfile} · {engineCount} engine{engineCount === 1 ? "" : "s"})</span>
               </summary>
-              <label className="mt-2 flex items-center gap-2">Forge AI profile
-                <select className="field w-auto" value={aiProfile} disabled={running} onChange={(e) => setAiProfile(e.target.value)}>
-                  {profiles.map((p) => <option key={p} value={p}>{p}</option>)}
-                </select>
-              </label>
+              <div className="mt-2 space-y-3">
+                <label className="flex flex-wrap items-center gap-2">Forge AI profile
+                  <select className="field w-auto" value={aiProfile} disabled={running} onChange={(e) => setAiProfile(e.target.value)}>
+                    {profiles.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </label>
+                <fieldset className="space-y-2" aria-describedby="test-speed-help">
+                  <legend className="font-medium text-ink">Test speed</legend>
+                  <label className="flex flex-wrap items-center gap-2">Engines running at once
+                    <select
+                      className="field w-auto"
+                      value={String(speed.engines)}
+                      disabled={running || !pool}
+                      onChange={(e) => setSpeed({ engines: e.target.value === "auto" ? "auto" : Number(e.target.value) })}
+                    >
+                      <option value="auto">Auto{pool ? ` (${pool.recommended})` : ""}</option>
+                      {Array.from({ length: pool?.max ?? 1 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                    {pool && <span className="text-xs text-ink-subtle">{pool.ready} of {pool.engines} ready{pool.starting > 0 ? ", loading..." : ""} · {pool.cores} cores, {Math.round(pool.memoryMb / 1024)} GB memory</span>}
+                  </label>
+                  {lowMemory && <p className="text-xs text-ember-ink" role="status">{wantEngines} engines need about {Math.round(((wantEngines - 1) * (pool!.perEngineMb + 256) + 4096) / 1024)} GB of memory. This computer may slow down instead of speeding up.</p>}
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" className="h-4 w-4 accent-flame" checked={speed.earlyStop} disabled={running || caps?.features.earlyStop !== true} onChange={(e) => setSpeed({ earlyStop: e.target.checked })} />
+                    Stop a matchup early once the result is clear
+                  </label>
+                  <label className="flex flex-wrap items-center gap-2">Time limit per game
+                    <select className="field w-auto" value={speed.perGameTimeoutSec} disabled={running} onChange={(e) => setSpeed({ perGameTimeoutSec: Number(e.target.value) })}>
+                      {PER_GAME_TIMEOUT_CHOICES.map((t) => <option key={t} value={t}>{t} seconds</option>)}
+                    </select>
+                  </label>
+                  <p id="test-speed-help" className="text-xs text-ink-subtle">
+                    Each engine plays its own matchup, so more engines finish sooner when the computer has spare cores. A graphics card does not help: Forge&apos;s rules engine and AI run on the processor. Early stop ends a matchup after 16 or more games once its 95% range is clearly above 60% or below 40%. A game that runs past the time limit counts as a timeout.
+                  </p>
+                </fieldset>
+              </div>
             </details>
 
             <div className="space-y-1 text-sm">
@@ -560,7 +646,7 @@ export function ForgeSimPanel() {
                 </button>
               )}
               <p className="text-sm text-ink-muted">
-                About {estimateMin} minute{estimateMin === 1 ? "" : "s"} for {totalGames} games{measured.games > 0 ? " at this computer's measured speed" : ""}. You can keep building while it runs.
+                {speed.earlyStop && caps?.features.earlyStop ? "Up to" : "About"} {estimateMin} minute{estimateMin === 1 ? "" : "s"} for {totalGames} games{engineCount > 1 ? ` on ${engineCount} engines` : ""}{measured.games > 0 ? " at this computer's measured speed" : ""}. You can keep building while it runs.
               </p>
             </div>
 
@@ -571,7 +657,9 @@ export function ForgeSimPanel() {
                 </div>
                 <p className="text-xs text-ink-muted">
                   {doneGames} of {totalGames} games
-                  {progress && <> · now playing {allOpponents.find((a) => a.id === progress.archetypeId)?.name} (matchup {progress.matchupIndex + 1} of {progress.matchupCount})</>}
+                  {progress && (progress.running > 1
+                    ? <> · {progress.running} matchups at once ({progress.matchupIndex} of {progress.matchupCount} done)</>
+                    : <> · now playing {allOpponents.find((a) => a.id === progress.archetypeId)?.name} (matchup {Math.min(progress.matchupCount, progress.matchupIndex + 1)} of {progress.matchupCount})</>)}
                   {" "}· about {remainingMin} min left
                 </p>
               </div>

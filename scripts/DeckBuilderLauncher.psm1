@@ -27,7 +27,8 @@ function Get-ServerKind {
     $expectedRoot = if ($kind -eq 'Current') { [IO.Path]::GetFullPath($ProjectRoot) } else { [IO.Path]::GetFullPath($legacyRoot) }
     # Accept only our known CLI shape; root/config overrides and extra positionals are not proof.
     $tail = $CommandLine.Substring($m.Length).Trim()
-    $cli = [regex]::Match($tail, '^(?:"(?<root>[A-Za-z]:[^"]+)"\s+|(?<root>[A-Za-z]:[^\s"]+)\s+)?--host\s+localhost\s+--port\s+'+$Port+'\s+--strictPort\s*$')
+    # `preview` serves the pre-built app in dist/ (fast start); without it this is the dev server.
+    $cli = [regex]::Match($tail, '^(?:preview\s+)?(?:"(?<root>[A-Za-z]:[^"]+)"\s+|(?<root>[A-Za-z]:[^\s"]+)\s+)?--host\s+localhost\s+--port\s+'+$Port+'\s+--strictPort\s*$')
     if (-not $cli.Success) { return 'Foreign' }
     if ($cli.Groups['root'].Success) {
         try { if ([IO.Path]::GetFullPath($cli.Groups['root'].Value) -ine $expectedRoot) { return 'Foreign' } } catch { return 'Foreign' }
@@ -37,6 +38,18 @@ function Get-ServerKind {
         if ((Get-LauncherSourceRoot $Port) -ine $expectedRoot) { return 'Foreign' }
     }
     return $kind
+}
+function Test-LauncherBuildFresh {
+    <# True when dist/index.html is newer than every input that goes into the build. #>
+    param([Parameter(Mandatory)][string]$ProjectRoot)
+    $root = [IO.Path]::GetFullPath($ProjectRoot)
+    $index = Join-Path $root 'dist\index.html'
+    if (-not (Test-Path -LiteralPath $index -PathType Leaf)) { return $false }
+    $built = (Get-Item -LiteralPath $index).LastWriteTimeUtc
+    $inputs = @('index.html','package-lock.json','vite.config.ts','tailwind.config.ts','tailwind.config.js','postcss.config.js') | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { Get-Item -LiteralPath $_ }
+    $trees = @('src','public') | ForEach-Object { Join-Path $root $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -ErrorAction SilentlyContinue }
+    foreach ($f in @($inputs) + @($trees)) { if ($f -and $f.LastWriteTimeUtc -gt $built) { return $false } }
+    return $true
 }
 function Get-LauncherSourceRoot {
     param([ValidateRange(1,65535)][int]$Port)
@@ -75,7 +88,8 @@ function Get-LauncherServer {
     } catch { return [pscustomobject]@{Kind='Foreign';ProcessId=0;CommandLine=''} }
 }
 function Start-LauncherServer {
-    param([string]$ProjectRoot, [ValidateRange(1,65535)][int]$Port=5173)
+    <# Mode Auto serves the pre-built app when dist/ is up to date (about 1 s to first paint) and the dev server otherwise. #>
+    param([string]$ProjectRoot, [ValidateRange(1,65535)][int]$Port=5173, [ValidateSet('Auto','Preview','Dev')][string]$Mode='Auto')
     $env = Get-LauncherEnvironment $ProjectRoot
     if (-not $env.Ready) { throw $env.Message }
     if ((Get-LauncherServer $ProjectRoot $Port).Kind -ne 'Free') { throw 'The application address is already in use. No other process was stopped.' }
@@ -83,14 +97,15 @@ function Start-LauncherServer {
     New-Item -ItemType Directory -Path $logs -Force | Out-Null
     $name = [Guid]::NewGuid().ToString('N')
     $stdout = Join-Path $logs ($name+'.out.log'); $stderr = Join-Path $logs ($name+'.err.log')
-    $args = '"'+$env.VitePath+'" "'+$env.ProjectRoot+'" --host localhost --port '+$Port+' --strictPort'
+    $preview = $Mode -eq 'Preview' -or ($Mode -eq 'Auto' -and (Test-LauncherBuildFresh $env.ProjectRoot))
+    $args = '"'+$env.VitePath+'" '+$(if ($preview) { 'preview ' } else { '' })+'"'+$env.ProjectRoot+'" --host localhost --port '+$Port+' --strictPort'
     # The server stops itself when every app tab is closed, or when this launcher process goes away.
     $env:ETF_AUTO_EXIT = '1'
     $env:ETF_PARENT_PID = [string]$PID
     $p = Start-Process -FilePath $env.NodePath -ArgumentList $args -WorkingDirectory $env.ProjectRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     # Touch the handle now so ExitCode stays readable after the process exits.
     $null = $p.Handle
-    [pscustomobject]@{Process=$p;LogPath=$stderr;OutputPath=$stdout}
+    [pscustomobject]@{Process=$p;LogPath=$stderr;OutputPath=$stdout;Mode=$(if ($preview) { 'Preview' } else { 'Dev' })}
 }
 function Test-LauncherReady {
     param([ValidateRange(1,65535)][int]$Port=5173)
@@ -122,4 +137,4 @@ function Stop-LauncherServer {
     }
     return $true
 }
-Export-ModuleMember -Function Get-LauncherEnvironment,Get-ServerKind,Get-LauncherServer,Start-LauncherServer,Test-LauncherReady,Stop-LauncherServer
+Export-ModuleMember -Function Get-LauncherEnvironment,Get-ServerKind,Test-LauncherBuildFresh,Get-LauncherServer,Start-LauncherServer,Test-LauncherReady,Stop-LauncherServer

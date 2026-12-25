@@ -70,6 +70,13 @@ final class Json {
         return o.has(key) && !o.get(key).isJsonNull() ? integer(o, key, min, max) : fallback;
     }
 
+    static boolean optBool(JsonObject o, String key, boolean fallback) {
+        JsonElement e = o.get(key);
+        if (e == null || e.isJsonNull()) return fallback;
+        if (!e.isJsonPrimitive() || !e.getAsJsonPrimitive().isBoolean()) throw new BadRequest(key + " must be true or false");
+        return e.getAsBoolean();
+    }
+
     static String write(Object value) {
         return GSON.toJson(value);
     }

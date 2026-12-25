@@ -207,6 +207,33 @@ function Install-AppPackages {
     Write-Ok 'Installed'
 }
 
+function Test-AppBuildFresh {
+    # Same rule as Test-LauncherBuildFresh in DeckBuilderLauncher.psm1: dist/index.html newer than every build input.
+    $index = Join-Path $projectRoot 'dist/index.html'
+    if (-not (Test-Path -LiteralPath $index -PathType Leaf)) { return $false }
+    $built = (Get-Item -LiteralPath $index).LastWriteTimeUtc
+    $files = @('index.html','package-lock.json','vite.config.ts','tailwind.config.ts','tailwind.config.js','postcss.config.js') | ForEach-Object { Join-Path $projectRoot $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | ForEach-Object { Get-Item -LiteralPath $_ }
+    $trees = @('src','public') | ForEach-Object { Join-Path $projectRoot $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -ErrorAction SilentlyContinue }
+    foreach ($f in @($files) + @($trees)) { if ($f -and $f.LastWriteTimeUtc -gt $built) { return $false } }
+    return $true
+}
+
+function Build-App {
+    # The launcher serves the built app (about 1 s to open) instead of the dev server (5 s or more).
+    Write-Step 'App build'
+    if (Test-AppBuildFresh) { Write-Ok 'Up to date'; return }
+    Write-Note 'Building the app for a fast start (about a minute, only after updates)...'
+    Push-Location $projectRoot
+    try {
+        & (Get-NodeExe) (Join-Path $projectRoot 'node_modules/vite/bin/vite.js') build --logLevel error
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host '   The build failed; the app will start with the slower development server instead.' -ForegroundColor Yellow
+            return
+        }
+    } finally { Pop-Location }
+    Write-Ok 'Built'
+}
+
 function Get-EngineSession {
     try {
         $r = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $EnginePort + '/v1/session') -TimeoutSec 2 -UseBasicParsing
@@ -276,6 +303,7 @@ try {
 
     Install-Node
     Install-AppPackages
+    Build-App
     if (-not $NoEngine) {
         try {
             Install-Jre
@@ -293,7 +321,9 @@ try {
         Write-Note ('Open http://localhost:' + $Port + ' once the server below is ready. Closing every app tab or pressing Ctrl+C stops it.')
         $env:ETF_AUTO_EXIT = '1'
         $env:ETF_PARENT_PID = [string]$PID
-        & (Get-NodeExe) (Join-Path $projectRoot 'node_modules/vite/bin/vite.js') $projectRoot --host localhost --port $Port --strictPort
+        $viteArgs = @($projectRoot, '--host', 'localhost', '--port', $Port, '--strictPort')
+        if (Test-AppBuildFresh) { $viteArgs = @('preview') + $viteArgs }
+        & (Get-NodeExe) (Join-Path $projectRoot 'node_modules/vite/bin/vite.js') @viteArgs
         return
     }
     $launcherArgs = @{ Port = $Port }

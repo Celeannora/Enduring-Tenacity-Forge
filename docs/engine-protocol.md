@@ -79,10 +79,44 @@ with `Retry-After`.
   "bridgeVersion": "string (1..64)",
   "aiProfiles": ["string (1..64)"],          // 0..32 entries, e.g. ["Default","Reckless","Cautious"]
   "formats": ["string (1..64)"],             // 0..64 entries
-  "features": { "deckCheck": bool, "matchups": bool, "lineVerify": bool },
+  "features": { "deckCheck": bool, "matchups": bool, "lineVerify": bool,
+                "earlyStop": bool,               // optional: honours `earlyStop` on matchups
+                "enginePool": bool },            // optional: GET/POST /v1/pool exist
   "limits": { "maxGamesPerJob": 1..100000, "maxConcurrentJobs": 1..64 }
 }
 ```
+
+`maxConcurrentJobs` is the number of engines ready when capabilities were
+read. With `enginePool` the client reads the live count from `/v1/pool`
+instead, since engines keep loading after the first call.
+
+### `GET /v1/pool`, `POST /v1/pool` (bridges with `enginePool`)
+
+Forge keeps game state in process-wide statics (its random generator among
+them), so two games cannot safely share one JVM. The bundled bridge runs each
+extra engine as a worker process: the same jar started with `--worker`, bound
+to its own loopback port with its own random token, which `/v1/session` never
+returns. The main bridge is engine 1 and hands each job to the next free
+engine. A worker that exits, or that reports no progress for the per-game time
+limit plus 90 seconds, is killed and replaced, and its job is retried once on
+another engine.
+
+`POST` takes `{ "engines": 1..max }`; new engines take several seconds each to
+load their card database. Both methods return:
+
+```jsonc
+200 {
+  "engines": 1..max,        // engines asked for
+  "ready": 0..max,          // engines accepting jobs
+  "starting": 0..max,       // engines still loading
+  "max": 1..64,             // the bridge's cap (logical cores, at most 16)
+  "recommended": 1..max,    // every core up to 4 cores, one left free above that, within memory
+  "cores": int, "memoryMb": int, "perEngineMb": int   // perEngineMb is each worker's -Xmx
+}
+```
+
+A graphics card does not help: Forge's rules engine and AI are ordinary Java
+code on the processor, so speed scales with cores and memory only.
 
 ### `POST /v1/decks/check`
 
@@ -113,7 +147,8 @@ Request:
   "seed": 0..4294967295,                      // uint32; same seed + same inputs = same results
   "aiProfile": "string (1..64)",              // for both seats unless opponentAiProfile is set
   "opponentAiProfile": "string (1..64)",      // optional
-  "perGameTimeoutSec": 10..3600,              // optional, default 120
+  "perGameTimeoutSec": 10..3600,              // optional, default 120; a game past it is a timeout
+  "earlyStop": bool,                          // optional, default false; see below
   "format": "string (1..64)",                 // optional, e.g. "Standard"
   "reviewGames": 0..20,                       // optional, default 10: games that carry a turn-by-turn review
   "bestOf": 1                                 // v1 supports single games only
@@ -121,6 +156,18 @@ Request:
 ```
 
 Response: `202 { "jobId": "string (1..64, [A-Za-z0-9_-])" }`
+
+With `earlyStop: true` the bridge may end the job before `games` once the
+matchup is clearly lopsided: at least 16 decided games, with the 95% Wilson
+interval of wins / (wins + losses) entirely above 60% or entirely below 40%.
+The result then has `games` below the request, `stoppedEarly: true` and
+`gamesRequested` equal to the requested count. `progress.gamesTotal` stays at
+the requested count. Clients accept a short result only when they asked for
+early stopping.
+
+A game that passes `perGameTimeoutSec` is ended as a draw inside the engine,
+then its thread is interrupted and, if it still runs, stopped, so it cannot keep
+running alongside the next game.
 
 ### `GET /v1/jobs/{jobId}`
 
@@ -147,6 +194,8 @@ Response: `202 { "jobId": "string (1..64, [A-Za-z0-9_-])" }`
   "unsupportedCards": ["oracleId"],     // 0..500
   "aiPoorCards": ["oracleId"],          // 0..500
   "durationMs": int >= 0,
+  "stoppedEarly": true,                  // optional, only with earlyStop
+  "gamesRequested": int >= games,        // present when stoppedEarly
   "gameRecords": [                      // optional, 0..games entries
     { "game": 1..games, "outcome": "win"|"loss"|"draw"|"timeout", "turns": 0..1000, "onPlay": bool,
       "review": GameReview }            // optional, see below
@@ -215,6 +264,9 @@ which may include a `Retry-After` header), `unsupported` (501), `internal` (500)
 ## 5. Client behaviour summary
 
 - Calls `capabilities` before the first job and caches it for the session.
+- With `enginePool`, asks `/v1/pool` for the engine count chosen under Test
+  speed (Auto uses `recommended`) and runs up to `ready` matchups at once.
+  Results are kept in opponent order and the first failure cancels the rest.
 - Calls `decks/check` before `matchups`. If any card is unsupported, it does not
   start the job (results would be withheld anyway).
 - Polls `jobs/{id}` with backoff (250 ms, then up to 2 s). Cancelling the
