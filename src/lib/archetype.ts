@@ -306,6 +306,9 @@ const MIN_MACRO_FITNESS = 6;
  * Single unified detector. Returns the macro archetype (under both `archetype`
  * and `macro`), a confidence, the multi-label themes, and the signal trace.
  */
+/** Below this many nonland cards a deck is classified by its shape, not by role benchmarks. */
+const PARTIAL_NONLAND = 24;
+
 export function detectArchetype(entries: DeckEntry[]): ArchetypeDetectionResult {
   const comp = getRoleComposition(entries);
   const nonlands = entries.filter((e) => !e.card.typeLine.includes("Land"));
@@ -338,6 +341,19 @@ export function detectArchetype(entries: DeckEntry[]): ArchetypeDetectionResult 
   }
   if (comp.ramp >= 10 && avgCmc >= 3.0) {
     return finalize("Ramp", 0.75, themes, signals, archetypeScores);
+  }
+
+  // A partial deck (a handful of seeds) cannot be judged against 60-card role
+  // benchmarks: every count is far below target. Classify it by shape instead.
+  if (nonlandQty > 0 && nonlandQty < PARTIAL_NONLAND) {
+    const creatureQty = nonlands.filter((e) => e.card.typeLine.includes("Creature")).reduce((s, e) => s + e.quantity, 0);
+    const share = creatureQty / nonlandQty;
+    const interaction = (comp.removal + comp.counterspells + comp.boardWipes) / nonlandQty;
+    const macro: Archetype = share >= 0.6 ? (avgCmc <= 2.4 ? "Aggro" : "Midrange")
+      : interaction >= 0.4 && share < 0.35 ? "Control"
+      : "Midrange";
+    signals.push(`Partial deck (${nonlandQty} nonland cards): judged by creature share ${Math.round(share * 100)}% and average MV ${avgCmc.toFixed(1)}`);
+    return finalize(macro, Math.min(0.6, 0.3 + nonlandQty / 60), themes, signals, archetypeScores);
   }
 
   // Score-based detection across all macros.

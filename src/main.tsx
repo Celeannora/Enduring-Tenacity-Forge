@@ -7,10 +7,12 @@ import { registerServiceWorker } from "./pwa";
 import { requestPersistentStorage } from "./lib/persistence";
 import { appLog, captureGlobalErrors } from "./lib/appLog";
 import { startServerHeartbeat } from "./lib/serverLifecycle";
+import { startAutosave } from "./store/autosave";
 
 captureGlobalErrors();
 appLog.info("app", "App opened.");
 startServerHeartbeat();
+void startAutosave();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

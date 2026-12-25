@@ -110,3 +110,31 @@ describe("atomic generated deck application", () => {
     } finally { unsubscribe(); }
   });
 });
+
+describe("undo after generating", () => {
+  it("keeps the deck from before generating and can go back to it", () => {
+    const store = useDeckStore.getState();
+    const seed = card("Seed", { typeLine: "Creature" });
+    store.addCard(seed, "main");
+    store.setDeckName("My seeds");
+    store.applyGeneratedDeck(deck(60), "standard", "Generated");
+    expect(useDeckStore.getState().previousVersion?.deckName).toBe("My seeds");
+    // Switching variants keeps the original deck as the undo target.
+    useDeckStore.getState().applyGeneratedDeck(deck(60), "standard", "Variant B", { keepPrevious: true });
+    expect(useDeckStore.getState().previousVersion?.deckName).toBe("My seeds");
+    useDeckStore.getState().restorePreviousVersion();
+    const s = useDeckStore.getState();
+    expect(s.deckName).toBe("My seeds");
+    expect(s.entries.map((e) => e.card.oracleId)).toEqual(["Seed"]);
+    expect(s.previousVersion).toBeNull();
+  });
+
+  it("forgets the previous version on a new deck", () => {
+    const store = useDeckStore.getState();
+    store.addCard(card("Seed", { typeLine: "Creature" }), "main");
+    store.applyGeneratedDeck(deck(60), "standard", "Generated");
+    expect(useDeckStore.getState().previousVersion).not.toBeNull();
+    store.newDeck();
+    expect(useDeckStore.getState().previousVersion).toBeNull();
+  });
+});

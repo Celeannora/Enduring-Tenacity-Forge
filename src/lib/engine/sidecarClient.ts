@@ -186,9 +186,9 @@ export class SidecarEngine implements SimulationEngine {
         throw new EngineHttpError(0, "http", `Engine bridge is not reachable at ${this.baseUrl} (${(e as Error).message}).`);
       }
       const declared = Number(res.headers.get("content-length") ?? "0");
-      if (declared > MAX_RESPONSE_BYTES) throw new EngineProtocolError("$", "response exceeds 2 MiB");
+      if (declared > MAX_RESPONSE_BYTES) throw new EngineProtocolError("$", "response exceeds 16 MiB");
       const text = await res.text();
-      if (text.length > MAX_RESPONSE_BYTES) throw new EngineProtocolError("$", "response exceeds 2 MiB");
+      if (text.length > MAX_RESPONSE_BYTES) throw new EngineProtocolError("$", "response exceeds 16 MiB");
       let json: unknown = undefined;
       if (text.length > 0) {
         try {

@@ -6,6 +6,8 @@ import { detectArchetype } from "../lib/archetype";
 import type { DeckEntry } from "../lib/legality";
 import type { CardRecord } from "../lib/types";
 import { useCustomOpponents } from "../lib/customOpponents";
+import { useDeckStore } from "../store/deckStore";
+import { useEvidence } from "../lib/feedback/evidenceLedger";
 import {
   buildSideboardPlan,
   OPPONENT_MACROS,
@@ -68,9 +70,14 @@ export function SideboardPlanPanel({ mainboard, sideboard }: Props) {
     return () => { alive = false; };
   }, [choice, lists]);
 
+  // Seeds and locked cards are the deck's plan: the guide never takes them out.
+  const pins = useDeckStore((s) => s.pins);
+  const deckId = useDeckStore((s) => s.activeDeckId);
+  const seeds = useEvidence((s) => s.decks[deckId]?.seeds);
+  const protect = useMemo(() => new Set([...Object.keys(pins), ...(seeds ?? [])]), [pins, seeds]);
   const plan: SideboardPlan | null = useMemo(
-    () => (profile ? buildSideboardPlan(profile, mainboard, sideboard) : null),
-    [profile, mainboard, sideboard],
+    () => (profile ? buildSideboardPlan(profile, mainboard, sideboard, { protect }) : null),
+    [profile, mainboard, sideboard, protect],
   );
 
   return (

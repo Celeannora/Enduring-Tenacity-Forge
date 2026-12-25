@@ -29,7 +29,9 @@ function slotCount(slot: CurveSlot, key: TypeKey): number {
 
 export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile, avgMV: propAvgMV }: Props) {
   // When called with no props (Deck health view), derive from store
-  const entries = useDeckStore((s) => s.entries);
+  const allEntries = useDeckStore((s) => s.entries);
+  // Main deck only, so the numbers match Deck health (the sideboard is not part of the curve).
+  const entries = useMemo(() => allEntries.filter((e) => e.board !== "side"), [allEntries]);
 
   const curve = useMemo<CurveSlot[]>(() => {
     if (propCurve) return propCurve;
@@ -70,7 +72,7 @@ export function ManaCurveChart({ curve: propCurve, archetypeProfile: propProfile
       <div className="flex items-center justify-between">
         <span className="text-xs text-ink-subtle">Cards by mana value</span>
         <span className="text-xs text-ink-muted">
-          Avg MV: <span className="text-ink font-mono">{avgMV}</span>
+          Avg MV: <span className="text-ink font-mono">{avgMV.toFixed(2)}</span>
         </span>
       </div>
 

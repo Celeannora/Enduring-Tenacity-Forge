@@ -8,7 +8,7 @@
 
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
-import { buildSynergyProfile, type EngineRole, type MechanicAxis } from "../generator/synergyModel";
+import { axisLinks, buildSynergyProfile, type EngineRole, type MechanicAxis } from "../generator/synergyModel";
 
 export type SynergyEdgeKind = "source-to-payoff" | "mutual-engine" | "shared-axis";
 
@@ -119,7 +119,7 @@ export function buildCandidatePoolSynergyGraph(cards: CardRecord[]): SeedSynergy
 
       // A produces an axis B rewards.
       for (const axis of a.profile.sourceTags) {
-        if (b.profile.payoffTags.has(axis)) {
+        if (b.profile.payoffTags.has(axis) && axisLinks(axis, a.profile, b.profile)) {
           pushEdge(edges, seen, {
             fromOracleId: a.card.oracleId,
             toOracleId: b.card.oracleId,
@@ -134,7 +134,7 @@ export function buildCandidatePoolSynergyGraph(cards: CardRecord[]): SeedSynergy
 
       // Mutual engine relationship: both source and payoff for same axis.
       for (const axis of a.profile.sourceTags) {
-        if (a.profile.payoffTags.has(axis) && b.profile.sourceTags.has(axis) && b.profile.payoffTags.has(axis)) {
+        if (a.profile.payoffTags.has(axis) && b.profile.sourceTags.has(axis) && b.profile.payoffTags.has(axis) && axisLinks(axis, a.profile, b.profile)) {
           pushEdge(edges, seen, {
             fromOracleId: a.card.oracleId,
             toOracleId: b.card.oracleId,
@@ -151,7 +151,7 @@ export function buildCandidatePoolSynergyGraph(cards: CardRecord[]): SeedSynergy
       const aAxes = new Set<MechanicAxis>([...a.profile.sourceTags, ...a.profile.payoffTags]);
       const bAxes = new Set<MechanicAxis>([...b.profile.sourceTags, ...b.profile.payoffTags]);
       for (const axis of aAxes) {
-        if (bAxes.has(axis) && !a.profile.sourceTags.has(axis) && !b.profile.payoffTags.has(axis)) {
+        if (bAxes.has(axis) && !a.profile.sourceTags.has(axis) && !b.profile.payoffTags.has(axis) && (axis !== "typal" || axisLinks(axis, a.profile, b.profile) || axisLinks(axis, b.profile, a.profile))) {
           pushEdge(edges, seen, {
             fromOracleId: a.card.oracleId,
             toOracleId: b.card.oracleId,

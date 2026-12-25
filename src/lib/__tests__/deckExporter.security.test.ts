@@ -35,3 +35,14 @@ describe("spreadsheet-safe CSV", () => {
     expect(exportCSV(data)).toBe('name,quantity,board,setCode,collectorNumber,priceUsd\nIsland,4,main,TST,,');
   });
 });
+
+describe("Arena export", () => {
+  it("emits name-only lines so paper-only printings never block the import", async () => {
+    const { exportArena } = await import("../deckExporter");
+    const data = deck("Hope Estheim", "SOC", "12");
+    data.sideboard = [{ quantity: 2, card: { name: "Disenchant", setCode: "TRK", collectorNumber: "3" } as CardRecord }];
+    const text = exportArena(data);
+    expect(text).toBe("About\nName Test\n\nDeck\n4 Hope Estheim\n\nSideboard\n2 Disenchant");
+    expect(text).not.toMatch(/\(SOC\)|\(TRK\)/);
+  });
+});

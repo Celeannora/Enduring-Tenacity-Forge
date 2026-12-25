@@ -17,7 +17,7 @@ and this document is wrong.
 | CORS | Echo `Access-Control-Allow-Origin` only for allowlisted origins (default `http://localhost:5173`). Any other `Origin` → `403`. Preflight must allow `Authorization, Content-Type` and `GET, POST, DELETE`. |
 | Encoding | `application/json; charset=utf-8` only. Never Java serialization. |
 | Request size | Bodies over **256 KiB** → `413`. |
-| Response size | The client discards responses over **2 MiB**. |
+| Response size | The client discards responses over **16 MiB**. |
 | Versioning | Paths are prefixed with `/v1`. Breaking changes require `/v2`. |
 
 ## 2. Shared types

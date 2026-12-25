@@ -29,23 +29,25 @@ function game(n: number, outcome: GameRecord["outcome"], cast: string[], held: s
 }
 
 describe("analyzeGames", () => {
-  const games: GameRecord[] = [
-    game(1, "win", ["Star"], []), game(2, "win", ["Star"], []), game(3, "win", ["Star"], []),
-    game(4, "loss", ["Filler"], ["Dud"]), game(5, "loss", [], ["Dud"]), game(6, "loss", ["Dud"], []),
-    game(7, "win", ["Filler"], []), game(8, "loss", ["Dud"], []),
+  // The same eight games four times over: the evidence bars need about 30 games before a card is judged.
+  const eight = (o: number): GameRecord[] => [
+    game(o + 1, "win", ["Star"], []), game(o + 2, "win", ["Star"], []), game(o + 3, "win", ["Star"], []),
+    game(o + 4, "loss", ["Filler"], ["Dud"]), game(o + 5, "loss", [], ["Dud"]), game(o + 6, "loss", ["Dud"], []),
+    game(o + 7, "win", ["Filler"], []), game(o + 8, "loss", ["Dud"], []),
   ];
+  const games: GameRecord[] = [0, 8, 16, 24].flatMap(eight);
   const m: MatchupGames[] = [{ archetypeId: "a", name: "A", metaShare: 0.1, games }];
   const report = analyzeGames(m, deck, { kind: "equal" });
   const by = (n: string) => report.cards.find(c => c.name === n)!;
 
   it("counts drawn, cast, held-in-hand and stranded games per card", () => {
-    expect(report.gamesRaw).toBe(8);
+    expect(report.gamesRaw).toBe(32);
     expect(report.baseline).toBeCloseTo(0.5);
-    expect(by("Star").cast).toBe(3);
+    expect(by("Star").cast).toBe(12);
     expect(by("Star").winRateCast).toBe(1);
-    expect(by("Dud").samples).toBe(4);
-    expect(by("Dud").heldCastable).toBe(2);
-    expect(by("Dud").strandedInLoss).toBe(2);
+    expect(by("Dud").samples).toBe(16);
+    expect(by("Dud").heldCastable).toBe(8);
+    expect(by("Dud").strandedInLoss).toBe(8);
     expect(by("Star").impact!).toBeGreaterThan(0.2);
     expect(by("Dud").impact!).toBeLessThan(0);
   });
@@ -68,7 +70,9 @@ describe("analyzeGames", () => {
   it("is quieter when cautious", () => {
     const cautious = suggestChanges(report, { ...DEFAULT_TUNER_SETTINGS, strength: "cautious" }, () => 4, {});
     expect(cautious.suggestions).toHaveLength(0);
-    expect(cautious.notes[0]).toMatch(/stands out/);
+    expect(cautious.notes[0]).toMatch(/enough evidence/);
+    expect(cautious.watching.length).toBeGreaterThan(0);
+    expect(cautious.watching[0].moreGames).toBeGreaterThan(0);
   });
 
   it("focus weighting ignores other matchups", () => {
@@ -77,7 +81,7 @@ describe("analyzeGames", () => {
   });
 
   it("spots land screw and suggests one more land paired with a cut", () => {
-    const screwed = Array.from({ length: 6 }, (_, i) => game(i + 1, i < 2 ? "win" : "loss", ["Filler"], [], 0, [0, 0, 1, 1]));
+    const screwed = Array.from({ length: 18 }, (_, i) => game(i + 1, i % 3 === 0 ? "win" : "loss", ["Filler"], [], 0, [0, 0, 1, 1]));
     const r = analyzeGames([{ archetypeId: "a", name: "A", metaShare: 0.1, games: screwed }], deck, { kind: "equal" });
     expect(r.lands.screw).toBeGreaterThanOrEqual(4);
     const set = suggestChanges(r, DEFAULT_TUNER_SETTINGS, () => 99, {});

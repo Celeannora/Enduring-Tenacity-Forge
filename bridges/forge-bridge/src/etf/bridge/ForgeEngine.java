@@ -50,8 +50,8 @@ final class ForgeEngine {
     static final int MAX_GAMES_PER_JOB = 1000;
     static final int MAX_SECTION_ENTRIES = 250;
     /** Match reviews: at most this many reviewed games per job, events per game, chars per event. */
-    static final int MAX_REVIEW_GAMES = 20;
-    static final int DEFAULT_REVIEW_GAMES = 10;
+    static final int MAX_REVIEW_GAMES = 200;
+    static final int DEFAULT_REVIEW_GAMES = 100;
     static final int MAX_REVIEW_EVENTS = 600;
     static final int MAX_EVENT_CHARS = 240;
     private static final Set<GameLogEntryType> REVIEW_SKIP = EnumSet.of(

@@ -17,6 +17,9 @@
 import { db } from "../db";
 import type { CardRecord, ManaColor } from "../types";
 import {
+  axisLinks,
+  axisPhrase,
+  type CardSynergyProfile,
   buildSynergyProfile,
   type MechanicAxis,
 } from "../generator/synergyModel";
@@ -301,6 +304,7 @@ export async function recommendSynergyCards(
 
 interface SeedFeatures {
   oracleId: string;
+  profile: CardSynergyProfile;
   name: string;
   sourceAxes: MechanicAxis[];
   payoffAxes: MechanicAxis[];
@@ -329,6 +333,7 @@ function extractSeedFeatures(card: CardRecord): SeedFeatures {
 
   return {
     oracleId: card.oracleId,
+    profile,
     name: card.name,
     sourceAxes: [...profile.sourceTags],
     payoffAxes: [...profile.payoffTags],
@@ -363,29 +368,29 @@ function scoreCandidateAgainstSeeds(
   // ── Source/payoff axis matching ─────────────────────────────────────────────
   for (const sf of seedFeatures) {
     for (const axis of sf.payoffAxes) {
-      if (candidateProfile.sourceTags.has(axis)) {
+      if (candidateProfile.sourceTags.has(axis) && axisLinks(axis, candidateProfile, sf.profile)) {
         const axisScore = 4 + (rankedAxes.indexOf(axis) < 2 ? 2 : 0);
         score += axisScore;
         if (axisScore > bestAxisScore) { bestAxisScore = axisScore; primaryAxis = axis; }
         if (!connectsTo.includes(sf.name)) connectsTo.push(sf.name);
-        addReason(reasons, `Supplies ${axis} that ${sf.name} rewards.`);
+        addReason(reasons, `Supplies ${axisPhrase(axis)} that ${sf.name} rewards.`);
       }
     }
     for (const axis of sf.sourceAxes) {
-      if (candidateProfile.payoffTags.has(axis)) {
+      if (candidateProfile.payoffTags.has(axis) && axisLinks(axis, sf.profile, candidateProfile)) {
         const axisScore = 4 + (rankedAxes.indexOf(axis) < 2 ? 2 : 0);
         score += axisScore;
         if (axisScore > bestAxisScore) { bestAxisScore = axisScore; primaryAxis = axis; }
         if (!connectsTo.includes(sf.name)) connectsTo.push(sf.name);
-        addReason(reasons, `Rewards ${axis} that ${sf.name} supplies.`);
+        addReason(reasons, `Rewards ${axisPhrase(axis)} that ${sf.name} supplies.`);
       }
     }
     // Shared axes (both in deck already, candidate extends the axis)
     for (const axis of sf.sourceAxes) {
-      if (candidateProfile.sourceTags.has(axis) && sf.payoffAxes.includes(axis)) {
+      if (candidateProfile.sourceTags.has(axis) && sf.payoffAxes.includes(axis) && axisLinks(axis, candidateProfile, sf.profile)) {
         score += 2;
         if (!connectsTo.includes(sf.name)) connectsTo.push(sf.name);
-        addReason(reasons, `Extends ${axis} axis shared with ${sf.name}.`);
+        addReason(reasons, `More ${axisPhrase(axis)}, like ${sf.name}.`);
       }
     }
   }

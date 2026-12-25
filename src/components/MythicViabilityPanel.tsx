@@ -112,6 +112,17 @@ function CompetitiveTrack({ report }: { report: MythicViabilityReport }) {
   );
 }
 
+/** One entry per set of cards: the same cards found as a loop and as a chain, or in another order, read as duplicates. */
+function uniqueChains(chains: ComboChain[]): ComboChain[] {
+  const seen = new Set<string>();
+  return chains.filter((c) => {
+    const key = [...new Set(c.oracleIds)].sort().join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function MythicViabilityPanel({ report, tempoScore, cardAdvantageScore, comboChains = [], verifiedCombos = [] }: Props) {
   const s = report.structural;
   return (
@@ -159,7 +170,7 @@ export function MythicViabilityPanel({ report, tempoScore, cardAdvantageScore, c
         <div className="space-y-1 pt-1 border-t border-line-strong">
           <div className="text-xs font-semibold uppercase tracking-wide text-ink">Combo chains found</div>
           <div className="space-y-1">
-            {comboChains.slice(0, 5).map((chain) => (
+            {uniqueChains(comboChains).slice(0, 5).map((chain) => (
               <div key={`${chain.kind}:${chain.oracleIds.join("|")}`} className="rounded border border-flame-deep/50 bg-flame-deep/20 px-2 py-1.5 text-[11px] text-ink">
                 <span className="mr-1 font-semibold text-flame-light">{chain.kind === "loop" ? "Recurring loop" : "Chain"}</span>
                 <span>{chain.explanation}</span>
