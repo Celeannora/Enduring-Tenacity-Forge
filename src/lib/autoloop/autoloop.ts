@@ -51,6 +51,14 @@ export interface AutoLoopOptions {
   keepZ?: number;
   /** Also try swaps that do not feed the engine, as a control group. */
   includeUntagged?: boolean;
+  /**
+   * Continuous-loop variant: keep testing, swapping and retesting until the
+   * user stops it, the time limit runs out, or no new swaps are left. The
+   * target, round limit and stall limit are ignored, and swaps rejected
+   * against an earlier version of the list are reconsidered once a swap is
+   * kept, because the deck they were judged on has changed.
+   */
+  continuous?: boolean;
 }
 
 export const DEFAULT_AUTOLOOP: AutoLoopOptions = {
@@ -66,6 +74,20 @@ export const DEFAULT_AUTOLOOP: AutoLoopOptions = {
   stallRounds: 2,
   keepZ: 0.674,
   includeUntagged: false,
+};
+
+/**
+ * Continuous-loop preset: same game counts and keep bar as the bounded loop,
+ * but no target, round or stall limit. The time limit is the only automatic
+ * stop besides running out of swaps; `continuous` is what makes the loop
+ * ignore the other limits, the Infinity values just make that explicit.
+ */
+export const DEFAULT_CONTINUOUS_LOOP: AutoLoopOptions = {
+  ...DEFAULT_AUTOLOOP,
+  continuous: true,
+  maxRounds: Number.POSITIVE_INFINITY,
+  stallRounds: Number.POSITIVE_INFINITY,
+  maxMinutes: 360,
 };
 
 /** Smallest gain worth keeping, in win-rate points (0-1). */
@@ -140,6 +162,10 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
   const add = (a: Tally, b: Tally): Tally => ({ wins: a.wins + b.wins, losses: a.losses + b.losses });
 
   try {
+    const continuous = opts.continuous === true;
+    if (continuous) {
+      emit("info", "Continuous loop: no target, round or stall limit — runs until Stop, the time limit, or no new swaps are left.");
+    }
     emit("baseline", "Testing the current list.");
     const first = await deps.measure([], opts.baselineGames);
     base = { wins: first.wins, losses: first.losses };
@@ -150,7 +176,9 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
 
     for (;;) {
       if (cancelled()) return finish("cancelled");
-      if (rate != null && rate >= opts.target) {
+      // In the continuous variant a reached target is just a milestone, not
+      // a stop: keep hunting for further gains instead of verifying and ending.
+      if (!continuous && rate != null && rate >= opts.target) {
         if (!needsVerify) return finish("target");
         emit("verify", "Looks like the target. Playing the list again on fresh games to check.");
         const v = await deps.measure([], opts.verifyGames);
@@ -161,11 +189,11 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
         if (rate != null && rate >= opts.target) return finish("target");
         continue;
       }
-      if (round >= opts.maxRounds) return finish("rounds");
+      if (!continuous && round >= opts.maxRounds) return finish("rounds");
       if (overTime()) return finish("time");
-      if (stalled >= opts.stallRounds) return finish("stalled");
+      if (!continuous && stalled >= opts.stallRounds) return finish("stalled");
       round++;
-      emit("round", `Round ${round} of ${opts.maxRounds}.`);
+      emit("round", continuous ? `Round ${round} (continuous).` : `Round ${round} of ${opts.maxRounds}.`);
 
       const cands = (await deps.propose({ round, count: opts.candidatesPerRound, tried })).filter((c) => !tried.has(candidateKey(c)));
       if (cands.length === 0) return finish("noCandidates");
@@ -209,6 +237,13 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
         if (j.ok) {
           await deps.keep(s.c, m, base);
           kept.push(s.c);
+          if (continuous) {
+            // The deck changed, so a swap judged on the old list may now
+            // hold up. Forget prior rejections — but never re-try the swap
+            // just kept, which would apply it a second time.
+            tried.clear();
+            tried.add(candidateKey(s.c));
+          }
           base = { wins: m.wins, losses: m.losses };
           rate = m.rate;
           needsVerify = true;

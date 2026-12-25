@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { DEFAULT_AUTOLOOP, STOP_TEXT, synergySummary, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult } from "../lib/autoloop/autoloop";
 
 const KEY = "etf-autoloop-v1";
-interface Saved { targetPct: number; maxRounds: number; maxMinutes: number; includeUntagged: boolean }
-const DEFAULTS: Saved = { targetPct: Math.round(DEFAULT_AUTOLOOP.target * 100), maxRounds: DEFAULT_AUTOLOOP.maxRounds, maxMinutes: DEFAULT_AUTOLOOP.maxMinutes, includeUntagged: false };
+interface Saved { targetPct: number; maxRounds: number; maxMinutes: number; includeUntagged: boolean; continuous: boolean }
+const DEFAULTS: Saved = { targetPct: Math.round(DEFAULT_AUTOLOOP.target * 100), maxRounds: DEFAULT_AUTOLOOP.maxRounds, maxMinutes: DEFAULT_AUTOLOOP.maxMinutes, includeUntagged: false, continuous: false };
 function load(): Saved {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Saved> | null;
@@ -45,7 +45,7 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
 
   const start = async () => {
     setEvents([]); setResult(null); setStartPct(null);
-    const opts: AutoLoopOptions = { ...DEFAULT_AUTOLOOP, target: s.targetPct / 100, maxRounds: s.maxRounds, maxMinutes: s.maxMinutes, includeUntagged: s.includeUntagged };
+    const opts: AutoLoopOptions = { ...DEFAULT_AUTOLOOP, target: s.targetPct / 100, maxRounds: s.maxRounds, maxMinutes: s.maxMinutes, includeUntagged: s.includeUntagged, continuous: s.continuous };
     const r = await onStart(opts, (e) => {
       setEvents((xs) => [...xs, e].slice(-200));
       if (e.kind === "baseline" && e.rate != null) setStartPct((p) => p ?? Math.round(e.rate! * 100));
@@ -68,7 +68,7 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
           <span className="flex items-center gap-1.5">
             <input
               type="number" inputMode="numeric" min={50} max={95} step={1}
-              className="field w-20" value={s.targetPct} disabled={busy}
+              className="field w-20" value={s.targetPct} disabled={busy || s.continuous}
               onChange={(e) => setS({ ...s, targetPct: clamp(Number(e.target.value) || 0, 50, 95) })}
             />
             <span aria-hidden>%</span>
@@ -78,7 +78,7 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
           <span className="block text-ink">Most rounds</span>
           <input
             type="number" inputMode="numeric" min={1} max={500} step={1}
-            className="field w-20" value={s.maxRounds} disabled={busy}
+            className="field w-20" value={s.maxRounds} disabled={busy || s.continuous}
             onChange={(e) => setS({ ...s, maxRounds: clamp(Math.round(Number(e.target.value)) || 1, 1, 500) })}
           />
         </label>
@@ -92,6 +92,10 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
           <input type="checkbox" checked={s.includeUntagged} disabled={busy} onChange={(e) => setS({ ...s, includeUntagged: e.target.checked })} />
           Also test swaps with no synergy
         </label>
+        <label className="flex min-h-[44px] items-center gap-2 text-sm text-ink" title="Keeps testing, swapping and retesting until you stop it, the time limit runs out, or no new swaps are left. Ignores the target win rate, the round limit and the stall limit, and re-tries swaps rejected against an earlier version of the list once a swap is kept.">
+          <input type="checkbox" checked={s.continuous} disabled={busy} onChange={(e) => setS({ ...s, continuous: e.target.checked })} />
+          Continuous loop
+        </label>
         {!busy
           ? <button type="button" className="btn-secondary min-h-[44px]" disabled={disabled} onClick={() => void start()}>Start auto-improve</button>
           : <button type="button" className="btn-secondary min-h-[44px]" onClick={onStop}>Stop</button>}
@@ -99,7 +103,9 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
 
       <p className="text-xs text-ink-muted">
         Plays against the {opponents} deck{opponents === 1 ? "" : "s"} chosen above. A round takes about {perRoundMin} minute{perRoundMin === 1 ? "" : "s"} on this computer. The target is the meta-weighted win rate in Forge AI-versus-AI games, not a ladder win rate.
-        {s.targetPct >= 80 && " A target this high is rarely reachable against the top meta decks; expect it to stop at the round limit."}
+        {s.continuous
+          ? " Continuous loop runs until you press Stop, the time limit runs out, or no new swaps are left — the target win rate and round limit above are ignored."
+          : s.targetPct >= 80 && " A target this high is rarely reachable against the top meta decks; expect it to stop at the round limit."}
       </p>
       {blockedReason && <p className="text-sm text-ink-muted">{blockedReason}</p>}
 

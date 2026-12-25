@@ -541,7 +541,7 @@ export function ForgeSimPanel() {
     autoBefore.current = useDeckStore.getState().entries.map((e) => ({ ...e }));
     setAutoRestorable(false);
     setAutoBusy(true); setRunning(true); setError(null); setAbort(ctrl);
-    appLog.info("test", `Auto-improve started: target ${Math.round(opts.target * 100)}%, up to ${opts.maxRounds} rounds.`, `${chosen.length} opponents`);
+    appLog.info("test", opts.continuous ? `Continuous auto-improve loop started: runs until Stop, the time limit, or no new swaps are left.` : `Auto-improve started: target ${Math.round(opts.target * 100)}%, up to ${opts.maxRounds} rounds.`, `${chosen.length} opponents`);
     const mainNow = () => useDeckStore.getState().entries.filter((e) => e.board === "main");
     const sideNow = () => useDeckStore.getState().entries.filter((e) => e.board === "side");
     type AutoRun = { entries: DeckEntry[]; done: MatchupOutcome[] };

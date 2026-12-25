@@ -20,6 +20,17 @@ Auto-improve (Test tab, under the matchup setup) tests the deck, tries one-for-o
 
 Target reached, round limit, time limit, two rounds in a row with no kept swap, no new swaps left, an engine error, or Stop. After a run, "Restore the list from before" puts the starting deck back.
 
+## Continuous-loop variant
+
+Tick **Continuous loop** in the panel for the variant on the `feat/continuous-loop` branch. It keeps testing, swapping and retesting until the user presses Stop, the time limit runs out, or no new swaps are left:
+
+- The target win rate, the round limit and the stall limit are ignored — a reached target is a milestone, not a stop.
+- Swaps rejected against an earlier version of the list are reconsidered once a swap is kept, because the deck they were judged on has changed. The swap just kept is never re-tried.
+- The same screen/confirm keep bar applies every round, so a swap is still kept only when it clearly beats the current list on fresh games.
+- Candidate exhaustion is the natural end: a finite pool of swaps runs out, so the loop cannot spin forever on the same ideas.
+
+Code: `continuous` in `src/lib/autoloop/autoloop.ts` (preset `DEFAULT_CONTINUOUS_LOOP`), the checkbox in `src/components/AutoImprovePanel.tsx`.
+
 ## Limits worth knowing
 
 - Early stop and parallel engines (Test speed settings) apply, so a round takes far fewer games than the plan when matchups are lopsided.
