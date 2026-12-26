@@ -51,7 +51,7 @@ it("offers independent input analysis without generating a deck, and guides empt
   expect(button("Analyze inputs")?.disabled).toBe(true);
   expect(MockGeneratorWorker.instances).toHaveLength(0);
   expect(useDeckStore.getState()).toBe(before);
-  expect(button("Match my deck")).toBeUndefined(); // step 4 only appears once the deck has cards
+  expect(button("Analyze deck")).toBeUndefined(); // step 4 only appears once the deck has cards
   expect(button("Generate Deck")).toBeDefined();
 });
 it("requires AI Settings without an offline fallback or store writes", async () => {

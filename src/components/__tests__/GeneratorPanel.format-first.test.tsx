@@ -62,14 +62,39 @@ it("suggests strategy packages for the chosen style and keeps the rest behind Sh
   expect(has("Reanimator")).toBe(true);
 });
 
-it("shows seed controls and Match my deck only when the deck has cards to keep", async () => {
+it("shows seed controls and Analyze deck only when the deck has cards to keep", async () => {
   expect(container.querySelector('[data-testid="seed-controls"]')).toBeNull();
+  expect(container.querySelector('[data-testid="match-my-deck"]')).toBeNull();
   await act(async () => useDeckStore.getState().addCard(card("Input", { typeLine: "Creature", cmc: 2, colorIdentityJson: '["R"]' }), "main"));
-  expect(button("Match my deck")).toBeDefined();
+  expect(button("Analyze deck")).toBeDefined();
   const startOver = buttons().find((b) => b.textContent?.startsWith("Start over"))!;
   const build = buttons().find((b) => b.textContent?.startsWith("Build around them"))!;
   await click(build);
   expect(container.querySelector('[data-testid="seed-controls"]')).not.toBeNull();
   await click(startOver);
   expect(container.querySelector('[data-testid="seed-controls"]')).toBeNull();
+});
+
+it("analyzes current mainboard cards to prefill colors, play style, and synergies", async () => {
+  const tokenCard = (name: string) => card(name, {
+    typeLine: "Creature — Goblin",
+    manaCost: "{R}",
+    cmc: 1,
+    colorsJson: '["R"]',
+    colorIdentityJson: '["R"]',
+    oracleText: "Whenever this creature attacks, create a 1/1 red Goblin creature token.",
+  });
+  await act(async () => {
+    for (const name of ["Token Scout", "Goblin Runner", "Banner Captain"]) {
+      useDeckStore.getState().addCard(tokenCard(name), "main");
+    }
+  });
+
+  await click(button("Analyze deck"));
+
+  expect(button("Red")?.getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector('[data-style="Aggro"]')?.getAttribute("aria-checked")).toBe("true");
+  const goWide = buttons().find((b) => b.textContent?.startsWith("Go-Wide Tokens"));
+  expect(goWide?.getAttribute("aria-pressed")).toBe("true");
+  expect(container.textContent).toContain("Detected Aggro");
 });

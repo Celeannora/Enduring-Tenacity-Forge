@@ -1234,11 +1234,11 @@ export function GeneratorPanel() {
           </div>
           <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface-1/30 px-3 py-2 text-xs">
             <p className="leading-snug text-ink-muted">
-              Not sure what to pick above? Read your cards and fill in colors, play style and strategy packages.
+              Analyze mainboard cards to prefill colors, play style, and card synergies.
               {analysisSummary && <span className="mt-1 block text-ink-subtle">{analysisSummary}</span>}
             </p>
             <button type="button" onClick={analyzeCurrentDeck} className="btn-secondary shrink-0 px-3 py-1.5 text-xs" data-testid="match-my-deck">
-              Match my deck
+              Analyze deck
             </button>
           </div>
           {(currentDeckMode === "seeds" || currentDeckMode === "keep") && (
