@@ -11,6 +11,7 @@
  */
 import { create } from "zustand";
 import type { EvidenceRun, StoredGame } from "./deckFeedback";
+import type { PromotionDecision } from "../autoloop/promotion";
 
 export interface TrialChange { oracleId: string; name: string; delta: number }
 
@@ -21,9 +22,16 @@ export interface Trial {
   base: { wins: number; losses: number };
   variant: { wins: number; losses: number };
   /** Variant minus current, in win-rate points (0-1). */
-  diff: number;
-  ci95: [number, number];
-  outcome: "kept" | "reverted" | "pending";
+  diff: number | null;
+  ci95: [number, number] | null;
+  outcome: "kept" | "reverted" | "pending" | "inconclusive";
+  /** One fresh whole-list comparison, never cumulative or per-swap evidence. */
+  promotion?: {
+    baseSignature: string;
+    variantSignature: string;
+    sideSignature: string;
+    decision: PromotionDecision;
+  };
 }
 
 export interface DeckEvidence {
@@ -154,7 +162,8 @@ export const rememberSeeds = (deckId: string, seeds: string[]) => useEvidence.ge
 export function failedAdds(ev: DeckEvidence | undefined): Set<string> {
   const out = new Set<string>();
   for (const t of ev?.trials ?? []) {
-    if (t.outcome !== "reverted") continue;
+    // A rejected whole list is not evidence against each of its additions.
+    if (t.outcome !== "reverted" || t.promotion) continue;
     for (const c of t.changes) if (c.delta > 0) out.add(c.oracleId);
   }
   return out;

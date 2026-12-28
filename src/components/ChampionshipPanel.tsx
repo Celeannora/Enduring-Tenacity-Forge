@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_CHAMPIONSHIP_SEEDS,
+  DEFAULT_HOLDOUT_SEEDS,
+  championshipHoldoutGames,
   type ChampionshipOptimizeResult,
   type ChampionshipStanding,
 } from "../lib/autoloop/championship";
+import { PromotionSummary } from "./PromotionSummary";
 import { exportArena } from "../lib/deckExporter";
 import type { DeckEntry } from "../lib/legality";
 
@@ -66,11 +69,10 @@ export interface ResolvedVariantExport {
 function resolveSeeds(seedCount: number, customSeeds: string): number[] {
   const trimmed = customSeeds.trim();
   if (trimmed) {
-    const parsed = trimmed
-      .split(",")
-      .map((s) => Number(s.trim()))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    if (parsed.length > 0) return parsed.slice(0, 12);
+    const parsed = trimmed.split(",").map((s) => s.trim() ? Number(s.trim()) : NaN);
+    if (parsed.length > 12 || new Set(parsed).size !== parsed.length ||
+        parsed.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffffffff)) return [];
+    return parsed;
   }
   return Array.from(
     { length: clamp(seedCount, 1, 8) },
@@ -143,6 +145,7 @@ export function ChampionshipPanel({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
+  const [testedField, setTestedField] = useState(fieldLabel);
   const logRef = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
@@ -161,7 +164,8 @@ export function ChampionshipPanel({
   const entrantCount = 1 + variants.length;
   const benchmarkGames = opponents * seeds.length * prefs.gamesPerSeed * entrantCount;
   const benchmarkMin = minutesFor(benchmarkGames);
-  const disabled = busy || otherRunning || blockedReason !== null;
+  const challengeGames = opponents * DEFAULT_HOLDOUT_SEEDS * championshipHoldoutGames(opponents);
+  const disabled = busy || otherRunning || blockedReason !== null || !seeds.length;
 
   const pushLog = (line: string) => setLogs((prev) => [...prev, line].slice(-250));
 
@@ -185,6 +189,7 @@ export function ChampionshipPanel({
   };
 
   const startBenchmark = async () => {
+    setTestedField(fieldLabel);
     setLogs([]);
     setStandings(null);
     setOptResult(null);
@@ -205,6 +210,7 @@ export function ChampionshipPanel({
   };
 
   const startOptimize = async () => {
+    setTestedField(fieldLabel);
     setLogs([]);
     setStandings(null);
     setOptResult(null);
@@ -260,7 +266,7 @@ export function ChampionshipPanel({
   };
 
   const downloadJsonReport = () => {
-    const payload = optResult ? { field: fieldLabel, optimization: optResult } : { field: fieldLabel, standings };
+    const payload = optResult ? { field: testedField, optimization: optResult } : { field: testedField, status: "exploratory", standings };
     downloadBlob("championship-report.json", JSON.stringify(payload, null, 2), "application/json");
   };
 
@@ -276,7 +282,7 @@ export function ChampionshipPanel({
             Multi-Seed Championship &amp; Package Optimizer
           </h2>
           <p className="mt-1 text-sm text-ink-muted">
-            Benchmarks your deck across multiple deterministic RNG seeds against the {fieldLabel} field, compares variant decklists head-to-head, or runs multi-round coupled-package and meta-counter optimization.
+            Benchmarks and package searches on the {fieldLabel} field are exploratory. Auto-optimize applies a list only after one independent challenge against your original. These are Forge simulations, not ladder results.
           </p>
         </div>
         <button
@@ -444,7 +450,7 @@ export function ChampionshipPanel({
               Auto-optimize championship
             </button>
             {canRestore && (
-              <button type="button" className="btn-secondary min-h-[44px]" onClick={onRestore}>
+              <button type="button" disabled={otherRunning} className="btn-secondary min-h-[44px]" onClick={onRestore}>
                 Restore pre-championship list
               </button>
             )}
@@ -459,6 +465,14 @@ export function ChampionshipPanel({
         </p>
       </div>
 
+      {opponents > 0 && (
+        <p className="text-xs text-ink-muted">
+          Auto-optimize adds a final challenge if a finalist emerges: {challengeGames} fresh games per list
+          across {DEFAULT_HOLDOUT_SEEDS} new seeds each, {2 * challengeGames} extra games total (about {minutesFor(2 * challengeGames)} min).
+          Stopping before verification leaves your deck unchanged.
+        </p>
+      )}
+      {!seeds.length && <p className="text-sm text-danger-ink" role="alert">Enter 1 to 12 distinct integer seeds between 0 and 4294967295.</p>}
       {blockedReason && <p className="text-sm text-ink-muted">{blockedReason}</p>}
       {runError && (
         <p className="text-sm text-danger-ink" role="alert">
@@ -483,13 +497,14 @@ export function ChampionshipPanel({
 
       {optResult && !busy && (
         <div className="space-y-2 rounded-lg border border-line bg-surface-2/40 p-3 text-sm" role="status">
-          <p className="font-medium text-ink">
-            Baseline: {optResult.initialStanding.wins}-{optResult.initialStanding.losses} ({fmtPct(optResult.initialStanding.weightedWinRate)} meta-weighted) → Champion: {optResult.championStanding.wins}-{optResult.championStanding.losses} ({fmtPct(optResult.championStanding.weightedWinRate)} meta-weighted)
-          </p>
+          {optResult.holdout
+            ? <PromotionSummary decision={optResult.holdout} />
+            : <p className="text-ink">Exploratory only. No finalist reached the independent challenge.</p>}
           <p className="text-xs text-ink-muted">
-            {optResult.promotions.length === 0
-              ? `Tested ${optResult.testedCandidates} package and counter candidates; baseline held the championship.`
-              : `Promoted ${optResult.promotions.length} upgrade${optResult.promotions.length === 1 ? "" : "s"} across ${optResult.testedCandidates} screened candidates: ${optResult.promotions.map((p) => `R${p.round} [${p.label}]`).join("; ")}.`}
+            Screened {optResult.testedCandidates} candidates.{" "}
+            {optResult.holdout?.status === "promoted"
+              ? `Promoted 1 upgrade as a whole list: ${optResult.promotions.map((p) => p.label).join("; ")}.`
+              : "No changes applied."}
           </p>
         </div>
       )}
@@ -497,7 +512,9 @@ export function ChampionshipPanel({
       {standings && standings.length > 0 && !busy && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-parchment">Championship Standings ({fieldLabel})</h3>
+            <h3 className="text-sm font-semibold text-parchment">
+              {optResult?.holdout ? "Final challenge" : "Exploratory Championship Standings"} ({testedField})
+            </h3>
             <button type="button" className="btn-secondary text-xs" onClick={downloadJsonReport}>
               Download JSON report
             </button>
@@ -561,10 +578,11 @@ export function ChampionshipPanel({
                             >
                               Export .txt
                             </button>
-                            {idx === 0 && variants.length > 0 && s.id !== "active-deck" && (
+                            {!optResult && idx === 0 && variants.length > 0 && s.id !== "active-deck" && (
                               <button
                                 type="button"
                                 className="btn-secondary px-2 py-1 text-xs"
+                                disabled={otherRunning}
                                 onClick={() => onApplyVariant(exp)}
                               >
                                 Load into editor

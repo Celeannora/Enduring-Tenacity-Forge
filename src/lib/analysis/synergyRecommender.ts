@@ -49,6 +49,8 @@ export interface SynergyRecommendation {
 }
 
 export type RecommenderFilter = {
+  /** When supplied, only score these printings. An empty pool stays empty. */
+  cardPool?: readonly CardRecord[];
   /** Only show cards within this CMC range; undefined = no filter */
   maxCmc?: number;
   /** Restrict to these card types; empty = no restriction */
@@ -207,7 +209,7 @@ const PROTECTION_PATTERNS = [/hexproof/i, /indestructible/i, /shroud/i, /protect
 
 /**
  * Analyse seed cards and return synergy candidate recommendations
- * pulled entirely from the local Dexie database.
+ * from a supplied pool or the local Dexie database.
  */
 export async function recommendSynergyCards(
   seeds: CardRecord[],
@@ -246,19 +248,14 @@ export async function recommendSynergyCards(
   const seedIds = new Set(seeds.map((s) => s.oracleId));
   const excluded = new Set([...seedIds, ...excludeOracleIds]);
 
-  let query = db.cards.toCollection();
-
-  // Apply CMC filter if requested
-  if (maxCmc !== undefined) {
-    query = db.cards.where("cmc").belowOrEqual(maxCmc);
-  }
-
-  const allCandidates = await query.toArray();
+  const allCandidates = filter.cardPool
+    ?? await (maxCmc === undefined ? db.cards.toCollection() : db.cards.where("cmc").belowOrEqual(maxCmc)).toArray();
 
   // ── 3. Score candidates ────────────────────────────────────────────────────
   const scored: SynergyCandidate[] = [];
 
   for (const card of allCandidates) {
+    if (maxCmc !== undefined && card.cmc > maxCmc) continue;
     if (excluded.has(card.oracleId)) continue;
 
     // Color identity check — must be a subset of combined seed colors (or colorless)

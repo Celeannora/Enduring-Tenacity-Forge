@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChampionshipPanel, type ResolvedVariantExport } from "../ChampionshipPanel";
 import type { CardRecord } from "../../lib/types";
 import type { ChampionshipStanding } from "../../lib/autoloop/championship";
+import { evaluatePromotion, measurementFromMatchups } from "../../lib/autoloop/promotion";
 
 // Tell React 18 act() environment is active.
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -141,6 +142,20 @@ describe("ChampionshipPanel", () => {
     expect(container.textContent).toContain("Multi-Seed Championship & Package Optimizer");
     expect(container.textContent).toContain("MTG Arena Bo1");
 
+    const seedInput = container.querySelector<HTMLInputElement>('input[placeholder="20261210, 8844221"]')!;
+    const setSeeds = async (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(seedInput, value);
+      seedInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    for (const invalid of ["42,42", "42,4294967338", "1.5"]) {
+      await setSeeds(invalid);
+      expect(container.textContent).toContain("distinct integer seeds");
+      expect(container.querySelector<HTMLButtonElement>("button.btn-primary")!.disabled).toBe(true);
+    }
+    await setSeeds("0,4294967295");
+    expect(container.textContent).toContain("Benchmark deck (2 seeds)");
+    await setSeeds("");
+
     // Open comparison drawer and add a decklist variant.
     const compareBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes("Compare variants"));
     expect(compareBtn).toBeTruthy();
@@ -169,7 +184,8 @@ describe("ChampionshipPanel", () => {
     });
 
     expect(onRunBenchmark).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("Championship Standings");
+    expect(container.textContent).toContain("Exploratory Championship Standings");
+    expect(container.textContent).toContain("608 fresh games per list");
     expect(container.textContent).toContain("Challenger Brew");
     expect(container.textContent).toContain("42-22");
     expect(container.textContent).toContain("65.6%");
@@ -196,13 +212,19 @@ describe("ChampionshipPanel", () => {
 
   it("wires multi-round championship auto-optimization and promotion summary", async () => {
     const card = makeCard("Iroh, Tea Master");
-    const standing = makeStanding("champion", "Infernal Tea-House", 164, 92);
+    const standing = makeStanding("champion", "Infernal Tea-House", 410, 230);
+    const initialStanding = makeStanding("baseline", "Infernal Tea-House", 350, 290);
+    const holdout = evaluatePromotion(
+      measurementFromMatchups(initialStanding.matchups), measurementFromMatchups(standing.matchups), 640, 1,
+    );
     const onRestore = vi.fn();
     const onRunOptimize = vi.fn(async (_cfg, onLog) => {
       onLog("Round 1 promoted +2 Sheltered by Ghosts");
       return {
         result: {
-          initialStanding: makeStanding("baseline", "Infernal Tea-House", 140, 116),
+          initialStanding, holdout,
+          provisionalPromotions: [],
+          seedPlan: { screen: [1], confirm: [2], holdout: [3], holdoutVariant: [4], holdoutGamesPerOpponentPerSeed: 640 },
           championStanding: standing,
           championMain: [{ card, quantity: 4, board: "main" as const }],
           promotions: [
@@ -256,7 +278,9 @@ describe("ChampionshipPanel", () => {
     expect(container.textContent).toContain("Promoted 1 upgrade");
     expect(container.textContent).toContain("54.7%");
     expect(container.textContent).toContain("64.1%");
-    expect(container.textContent).toContain("164-92");
+    expect(container.textContent).toContain("410-230");
+    expect(container.textContent).toContain("Verified improvement in Forge");
+    expect(container.textContent).toContain("One-sided 95% lower bound");
 
     const restoreBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Restore pre-championship list");
     expect(restoreBtn).toBeTruthy();
