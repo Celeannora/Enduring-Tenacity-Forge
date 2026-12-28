@@ -104,7 +104,7 @@ const SOURCE_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /if you would gain life.{0,40}instead/i,
   ],
   tokens: [
-    /create[sd]? [a2-9\d]/i,
+    /creates? [^.\n]{1,90}\btokens?\b/i,
     /put[s]? .{0,20}token/i,
     /creates? a .{0,30}token/i,
   ],
@@ -126,6 +126,7 @@ const SOURCE_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /draw cards? equal/i,
   ],
   etb: [
+    /\bwhen [^.,\n]{1,55} enters(?:,| or attacks)/i,
     // A self-ETB triggered ability — i.e. a good blink/flicker target. Uses the
     // literal "when " templating of a single self-trigger (\bwhen\b excludes the
     // "whenever a/another creature enters" payoff wording, handled in
@@ -197,10 +198,8 @@ const SOURCE_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /deals damage to (any target|target player|each opponent) equal/i,
   ],
   artifacts: [
-    /\baffinity for artifacts\b/i,
-    /\baffinity\b/i,
-    /create[sd]? .{0,20}(treasure|clue|food|map|blood|powerstone|gold) token/i,
-    /\bartifact creature\b/i,
+    /creates? [^.\n]{0,55}\b(treasure|clue|food|map|blood|powerstone|gold|artifact)\b[^.\n]{0,30}tokens?\b/i,
+    /\binvestigate\b/i,
   ],
   landfall: [
     /\blandfall\b/i,
@@ -248,6 +247,7 @@ const SOURCE_PATTERNS: Record<MechanicAxis, RegExp[]> = {
 /** Regular expressions that detect PAYOFF cards for each axis. */
 const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
   lifegain: [
+    /\byour life total\b|\byou have \d+ or more life\b/i,
     /whenever you gain life/i,
     /each time you gain life/i,
     /whenever (a player |you |)gains? life/i,
@@ -272,6 +272,7 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /whenever you create/i,
   ],
   sacrifice: [
+    /whenever (?:another |a |one or more )creatures? (?:you control )?dies?\b/i,
     /whenever .{0,80} (?:a|another|or another) creature (?:you control )?dies/i,
     /whenever you sacrifice (?:a|another)/i,
     /each creature that dies/i,
@@ -289,6 +290,7 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /for each card (?:drawn|you draw)/i,
   ],
   etb: [
+    /whenever [^,.\n]{0,65}\bcreatures?(?: or artifacts?)? (?:you control )?enters?(?:,| the battlefield under your control| under your control)/i,
     /whenever (?:a |another )creature enters/i,
     /whenever .{0,30} enters the battlefield under your control/i,
     /each time a creature enters/i,
@@ -322,6 +324,7 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /for each enchantment you control/i,
   ],
   blink: [
+    /\bwhen [^.,\n]{1,55} enters(?:,| or attacks)/i,
     /whenever .{0,40} enters the battlefield/i,
     /when .{0,40} enters the battlefield/i,
   ],
@@ -333,6 +336,7 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /choose a creature type/i,
   ],
   spellslinger: [
+    /\b(?:prowess|magecraft)\b|whenever you cast (?:or copy )?(?:an? )?(?:instant|sorcery|noncreature|spell)\b/i,
     /for each (?:instant or sorcery|other spell|spell) (?:you'?ve )?cast this turn/i,
     /number of (?:instants?|sorceries|spells).*cast this turn/i,
     /spells? you cast this turn/i,
@@ -346,10 +350,11 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /can't gain life/i,
   ],
   artifacts: [
+    /affinity for artifacts/i,
     /for each artifact you control/i,
     /whenever (?:an|another) artifact (?:you control )?enters/i,
     /metalcraft/i,
-    /artifacts? you control/i,
+    /\bartifacts you control\b|\b(?:another|an) artifact you control (?:dies|enters|leaves|is put)/i,
   ],
   landfall: [
     /whenever a land enters/i,
@@ -569,7 +574,7 @@ export function typalSuppliesOf(card: Pick<CardRecord, "typeLine" | "oracleText"
   const out = new Set<string>();
   const text = (card.oracleText ?? "").toLowerCase();
   if (/\bchangeling\b|all creature types/.test(text)) out.add("*");
-  if (card.typeLine.includes("Creature")) {
+  if (card.typeLine?.includes("Creature")) {
     for (const t of (card.typeLine.split("—")[1] ?? "").trim().split(/\s+/)) if (t) out.add(t.toLowerCase());
   }
   for (const m of text.matchAll(/(?:create[^.]*?creature tokens?|becomes? [^.]{0,50}creature)/g)) {
@@ -605,8 +610,8 @@ export function axisLinks(axis: MechanicAxis, source: CardSynergyProfile, payoff
 }
 
 export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
-  const oracle = (card.oracleText ?? "").toLowerCase();
-  const tl = card.typeLine;
+  const oracle = (card.oracleText ?? "").replace(/\([^)]*\)/g, " ").toLowerCase();
+  const tl = card.typeLine ?? "";
   const kw: string[] = (() => {
     try { return JSON.parse(card.keywordsJson || "[]") as string[]; } catch { return []; }
   })();
@@ -621,6 +626,8 @@ export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
   if (!isLand) {
     // Enchantments are themselves enchantress sources
     if (tl.includes("Enchantment")) sourceTags.add("enchantress");
+    if (tl.includes("Artifact")) sourceTags.add("artifacts");
+    if (/\b(?:Instant|Sorcery)\b/.test(tl)) sourceTags.add("spellslinger");
 
     for (const [axis, patterns] of Object.entries(SOURCE_PATTERNS) as [MechanicAxis, RegExp[]][]) {
       if (patterns.some(p => p.test(haystack))) sourceTags.add(axis);
@@ -642,6 +649,9 @@ export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
       else sourceTags.delete("mill");
       if (hasSelfMillClause(haystack)) sourceTags.add("selfMill");
       else sourceTags.delete("selfMill");
+    }
+    if (/\b(?:an?|your|target) opponent['’]s control/.test(oracle) && !/under your control/.test(oracle)) {
+      payoffTags.delete("etb");
     }
     for (const [tag, pattern] of Object.entries(BROAD_PATTERNS)) {
       if (pattern.test(haystack)) broadTags.add(tag);

@@ -1,5 +1,5 @@
 /**
- * candidates.ts — Which one-for-one swaps the auto-improve loop tries next.
+ * candidates.ts — Single swaps and coordinated packages for the auto-improve loop.
  *
  * Cuts come from the weakest cards in the recorded games (the tuner's own
  * cut suggestions first, then the lowest measured impact). Replacements come
@@ -12,10 +12,12 @@ import { maxCopiesForCard } from "../legality";
 import { suggestChanges, type FeedbackReport, type TunerSettings } from "../feedback/deckFeedback";
 import { findReplacements, rankReplacements, type Replacement } from "../feedback/replacements";
 import { db } from "../db";
-import { isCardLegalInFormat } from "../formats";
+import { isCardLegalInFormat, type ConstructedFormat } from "../formats";
+import { discoverDirectionalPackages } from "../generator/packageSearch";
 import type { SynergyCandidate } from "../analysis/synergyRecommender";
-import { feedsEngine, givesOf, needsOf } from "./synergy";
+import { feedsEngine, needsOf } from "./synergy";
 import {
+  allocateCuts,
   analyzeFieldHazards,
   discoverCoupledPackages,
   discoverMetaCounterSwaps,
@@ -46,33 +48,21 @@ export function pickCuts(
 
 const colorsOf = (c: CardRecord): string[] => { try { return JSON.parse(c.colorIdentityJson) as string[]; } catch { return []; } };
 
-/** Cards from the whole database whose rules text feeds the engine cards. Skipped when no seed has an engine need. */
-async function synergyPool(seeds: readonly CardRecord[], main: readonly DeckEntry[], format: string, exclude: ReadonlySet<string>, maxCmc: number, cardPool?: readonly CardRecord[]): Promise<SynergyCandidate[]> {
-  if (!seeds.some((s) => needsOf(s).size > 0)) return [];
-  const deckColors = new Set(main.flatMap((e) => colorsOf(e.card)));
-  const inDeck = new Set(main.map((e) => e.card.oracleId));
-  const rows = cardPool ?? await db.cards.where("cmc").belowOrEqual(maxCmc).toArray();
+/** Cards from the prefiltered pool whose rules text feeds the engine cards. */
+function synergyPool(seeds: readonly CardRecord[], rows: readonly CardRecord[]): SynergyCandidate[] {
+  if (!seeds.length) return [];
   const out: SynergyCandidate[] = [];
-  const seen = new Set<string>();
   for (const c of rows) {
-    if (inDeck.has(c.oracleId) || exclude.has(c.oracleId) || seen.has(c.oracleId)) continue;
-    if (c.typeLine.includes("Land") || givesOf(c).size === 0) continue;
-    if (!colorsOf(c).every((x) => deckColors.has(x))) continue;
-    if (!isCardLegalInFormat(c, format as never)) continue;
+    // Amplifiers can legally support a source without being sources themselves.
     if (!feedsEngine(c, seeds)) continue;
-    seen.add(c.oracleId);
     out.push({ card: c, score: 10, reasons: [], connectsTo: [], primaryAxis: "color-support" });
   }
   return out;
 }
 
 /** A random sample of legal cards in the deck's colours that do not feed the engine. The control group for the synergy picks. */
-async function untaggedPool(seeds: readonly CardRecord[], main: readonly DeckEntry[], format: string, exclude: ReadonlySet<string>, maxCmc: number, cardPool?: readonly CardRecord[]): Promise<SynergyCandidate[]> {
-  const deckColors = new Set(main.flatMap((e) => colorsOf(e.card)));
-  const inDeck = new Set(main.map((e) => e.card.oracleId));
-  const rows = cardPool ?? await db.cards.where("cmc").belowOrEqual(maxCmc).toArray();
-  const ok = rows.filter((c) => !inDeck.has(c.oracleId) && !exclude.has(c.oracleId) && !c.typeLine.includes("Land")
-    && colorsOf(c).every((x) => deckColors.has(x)) && isCardLegalInFormat(c, format as never) && !feedsEngine(c, seeds));
+function untaggedPool(seeds: readonly CardRecord[], rows: readonly CardRecord[]): SynergyCandidate[] {
+  const ok = rows.filter((c) => !feedsEngine(c, seeds));
   const out: SynergyCandidate[] = [];
   for (let i = 0; i < 500 && ok.length > 0; i++) {
     const j = Math.floor(Math.random() * ok.length);
@@ -85,6 +75,8 @@ async function untaggedPool(seeds: readonly CardRecord[], main: readonly DeckEnt
 export async function buildCandidates(args: {
   report: FeedbackReport;
   main: readonly DeckEntry[];
+  /** Unchanged sideboard; its copies still count against each addition. */
+  side?: readonly DeckEntry[];
   format: string;
   pins: Readonly<Record<string, number>>;
   protect: ReadonlySet<string>;
@@ -96,16 +88,32 @@ export async function buildCandidates(args: {
   includeUntagged?: boolean;
   /** Opponent gauntlet summaries used to detect active metagame hazards (ward, O-ring punish, swarm, lifegain, graveyard). */
   opponents?: readonly OpponentArchetypeSummary[];
-  /** Enable multi-card coupled packages and 2-copy meta-counter swaps (default true). */
+  /** Enable coordinated pairs/triples, coupled packages and meta counters (default true). */
   enablePackages?: boolean;
   /** Optional preloaded legal card pool for headless/CLI execution outside IndexedDB. */
   cardPool?: readonly CardRecord[];
 }): Promise<Candidate[]> {
   const { report, main, format, pins, protect, exclude, tried, count } = args;
+  if (!Number.isSafeInteger(count) || count < 1) return [];
   const byId = new Map(main.map((e) => [e.card.oracleId, e]));
-  const maxCopies = (id: string) => { const e = byId.get(id); return e ? maxCopiesForCard(e.card, format as never) : 4; };
-  const sug = suggestChanges(report, { ...args.settings, strength: "bold" }, maxCopies, pins, protect);
-  const cutIds = pickCuts(report, main, pins, protect, sug.suggestions.filter((s) => s.delta < 0 && s.kind !== "cutLand").map((s) => s.oracleId), Math.max(count, 4));
+  const sideCopies = new Map<string, number>();
+  for (const { card, quantity } of args.side ?? []) {
+    sideCopies.set(card.oracleId, (sideCopies.get(card.oracleId) ?? 0) + quantity);
+  }
+  const maxMain = (card: CardRecord) =>
+    maxCopiesForCard(card, format as ConstructedFormat) - (sideCopies.get(card.oracleId) ?? 0);
+  const maxCopies = (id: string) => {
+    const e = byId.get(id);
+    return e ? maxMain(e.card) : 0;
+  };
+  const canAdd = (card: CardRecord) => {
+    const current = byId.get(card.oracleId);
+    return !exclude.has(card.oracleId) && !current?.quantityLocked && !Object.hasOwn(pins, card.oracleId)
+      && (current?.quantity ?? 0) < maxMain(card) && isCardLegalInFormat(card, format as ConstructedFormat);
+  };
+  const protectedCuts = new Set([...protect, ...main.filter((e) => e.quantityLocked).map((e) => e.card.oracleId)]);
+  const sug = suggestChanges(report, { ...args.settings, strength: "bold" }, maxCopies, pins, protectedCuts);
+  const cutIds = pickCuts(report, main, pins, protectedCuts, sug.suggestions.filter((s) => s.delta < 0 && s.kind !== "cutLand").map((s) => s.oracleId), Math.max(count, 4));
   const seedCards = main.filter((e) => protect.has(e.card.oracleId)).map((e) => e.card);
   // Cards that feed the engine are the last to be cut; the rest keep their weakest-first order.
   const cuts = cutIds.map((id) => byId.get(id)?.card).filter((c): c is CardRecord => !!c)
@@ -115,13 +123,22 @@ export async function buildCandidates(args: {
   const maxCutCmc = Math.max(...cuts.map((c) => c.cmc ?? 0)) + 1;
   // A CLI pool already encodes the chosen printing/platform snapshot. Never
   // backfill it from browser storage, including when filters leave zero cards.
-  const cardPool = args.cardPool?.filter((c) => !exclude.has(c.oracleId) && isCardLegalInFormat(c, format as never));
-  const cappedPool = cardPool?.filter((c) => c.cmc <= maxCutCmc);
+  // In the browser, use one read per round for packages, singles and controls.
+  const ceiling = args.enablePackages === false ? maxCutCmc : Math.max(4, maxCutCmc);
+  const broadPool = (args.cardPool ?? await db.cards.where("cmc").belowOrEqual(ceiling).toArray()).filter(canAdd);
+  const colors = new Set(main.flatMap((e) => colorsOf(e.card)));
+  const available = new Map<string, CardRecord>();
+  for (const card of broadPool) {
+    if (byId.has(card.oracleId) || available.has(card.oracleId) || card.typeLine.includes("Land")
+      || card.cmc > ceiling || !colorsOf(card).every((c) => colors.has(c))) continue;
+    available.set(card.oracleId, card);
+  }
+  const cappedPool = [...available.values()].filter((c) => c.cmc <= maxCutCmc);
   const reps = await findReplacements(cuts, main, { format, exclude, limit: 6, cardPool: cappedPool });
-  const pool = await synergyPool(seedCards, main, format, exclude, maxCutCmc, cappedPool);
+  const pool = synergyPool(seedCards, cappedPool);
   const synFor = (card: CardRecord) => feedsEngine(card, seedCards)?.reason;
   const hasEngine = seedCards.some((c) => needsOf(c).size > 0);
-  const rnd = args.includeUntagged && hasEngine ? await untaggedPool(seedCards, main, format, exclude, maxCutCmc, cappedPool) : [];
+  const rnd = args.includeUntagged && hasEngine ? untaggedPool(seedCards, cappedPool) : [];
   const rndPicks = new Map<string, Replacement[]>();
   const usedRnd = new Set<string>();
   for (const cut of cuts) {
@@ -140,7 +157,20 @@ export async function buildCandidates(args: {
   const out: Candidate[] = [];
   const seen = new Set<string>();
   const push = (changes: TrialChange[], label: string, synergy?: string) => {
-    if (changes.some((ch) => ch.delta > 0 && exclude.has(ch.oracleId))) return;
+    // Guard every proposal source before deduplication and budget truncation.
+    if (new Set(changes.map((ch) => ch.oracleId)).size !== changes.length ||
+      changes.reduce((sum, ch) => sum + ch.delta, 0) !== 0) return;
+    for (const { oracleId, delta, card } of changes) {
+      const current = byId.get(oracleId);
+      const next = (current?.quantity ?? 0) + delta;
+      if (!Number.isSafeInteger(delta) || !delta || next < 0 || current?.quantityLocked ||
+        (Object.hasOwn(pins, oracleId) && next !== pins[oracleId])) return;
+      if (delta < 0 && (!current || protect.has(oracleId))) return;
+      if (delta > 0) {
+        const added = current?.card ?? card;
+        if (!added || added.oracleId !== oracleId || !canAdd(added) || next > maxMain(added)) return;
+      }
+    }
     const c: Candidate = { changes, label, synergy };
     const k = candidateKey(c);
     if (seen.has(k) || tried.has(k)) return;
@@ -148,9 +178,21 @@ export async function buildCandidates(args: {
     out.push(c);
   };
 
-  // Propose coupled 2-card synergy packages and metagame-hazard counter swaps first so multi-card combos are reachable.
+  // A source and payoff may both be weak in isolation. Give the whole move
+  // one screen slot rather than requiring either card to win a solo trial.
   if (args.enablePackages !== false) {
-    const broadPool = cardPool ?? (await db.cards.where("cmc").belowOrEqual(Math.max(4, maxCutCmc)).toArray());
+    const ranked = [...available.values()].sort((a, b) => a.cmc - b.cmc || a.oracleId.localeCompare(b.oracleId));
+    const anchors = seedCards.length ? seedCards
+      : main.filter((e) => !cuts.includes(e.card) && !e.card.typeLine.includes("Land")).map((e) => e.card);
+    const directional: Candidate[] = [];
+    for (const { cards, reason } of discoverDirectionalPackages(ranked, anchors, Math.min(24, count * 4))) {
+      if (hasEngine && !args.includeUntagged && !cards.some((card) => synFor(card))) continue;
+      const removed = allocateCuts(cuts, byId, pins, cards.length, new Set(cards.map((card) => card.oracleId)));
+      if (!removed) continue;
+      const changes = [...removed, ...cards.map((card) => ({ oracleId: card.oracleId, name: card.name, delta: 1, card }))];
+      const label = changes.map((c) => `${c.delta > 0 ? "+" : ""}${c.delta} ${c.name}`).join(", ");
+      directional.push({ changes, label, synergy: `coordinated package: ${reason}` });
+    }
     const hazards = analyzeFieldHazards(args.opponents ?? []);
     const coupled = discoverCoupledPackages({
       pool: broadPool,
@@ -173,9 +215,15 @@ export async function buildCandidates(args: {
           limit: 3,
         })
       : [];
-    for (const pkg of coupled.slice(0, 2)) push(pkg.changes, pkg.label, pkg.synergy);
-    for (const ctr of counters.slice(0, 2)) push(ctr.changes, ctr.label, ctr.synergy);
+    // Interleave proposal families so a long list of semantic matches cannot
+    // consume the entire screening budget before counters get a chance.
+    for (let i = 0; i < Math.max(directional.length, coupled.length, counters.length); i++) {
+      for (const c of [directional[i], coupled[i], counters[i]]) {
+        if (c) push(c.changes, c.label, c.synergy);
+      }
+    }
   }
+  const packageCount = out.length;
 
   const swap = (cut: CardRecord, r: Replacement) => {
     const synergy = synFor(r.card);
@@ -203,5 +251,9 @@ export async function buildCandidates(args: {
     const cut = cuts[i % cuts.length];
     if (cut.oracleId !== b.oracleId) push([{ oracleId: cut.oracleId, name: cut.name, delta: -1 }, { oracleId: b.oracleId, name: b.name, delta: 1 }], `-1 ${cut.name}, +1 ${b.name}`);
   });
+  // Leave room for at least one single-card alternative when one exists.
+  if (count > 1 && packageCount >= count && out.length > packageCount) {
+    return [...out.slice(0, count - 1), out[packageCount]];
+  }
   return out.slice(0, count);
 }

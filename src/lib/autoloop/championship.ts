@@ -441,6 +441,7 @@ export async function optimizeDeckChampionship(
     let candidates: Candidate[] = await buildCandidates({
       report,
       main: currentMain,
+      side: sideEntries,
       format: input.format,
       pins: input.pins ?? {},
       protect: input.protect ?? new Set(),
@@ -495,8 +496,7 @@ export async function optimizeDeckChampionship(
       const nextEntries = applyTrialChanges(currentMain, cand.changes);
       const key = candidateKey(cand);
       tried.add(key);
-      // Candidate generation sees only the main deck. Count sideboard copies
-      // too before allowing any addition (including an existing-card boost).
+      // Recheck sideboard copies before screening any addition, including boosts.
       const combined = [...nextEntries, ...sideEntries];
       const exceedsLimit = cand.changes.some(({ oracleId, delta }) => {
         if (delta <= 0) return false;

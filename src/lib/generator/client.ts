@@ -1,11 +1,13 @@
 import type { GenerateMultiResult, GenerateOptions } from "./types";
 import type { CardRecord } from "../types";
+import { MACRO_LABELS } from "../archetypeVocab";
 import type { GeneratorWorkerRequest } from "../../workers/generatorWorker";
 
 let nextRequestId = 0;
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const strings = (value: unknown): value is string[] => Array.isArray(value) && Array.from(value).every(item => typeof item === "string");
 const finiteFields = (value: Record<string, unknown>, keys: string[]) => keys.every(key => Number.isFinite(value[key]));
+const countFields = (value: Record<string, unknown>, keys: string[]) => keys.every(key => Number.isSafeInteger(value[key]) && (value[key] as number) >= 0);
 const optionalNumbers = (value: Record<string, unknown>, keys: string[]) => keys.every(key => value[key] === undefined || Number.isFinite(value[key]));
 
 function isCardScore(value: unknown): boolean {
@@ -67,10 +69,36 @@ function isSynergyViolation(value: unknown): boolean {
     finiteFields(value, ["sourceCount", "requiredSources"]) && (value.severity === "error" || value.severity === "warning");
 }
 
-function isResult(value: unknown): value is GenerateMultiResult {
+/** Validate the ranked strategy and the color boundary used when the editor
+ * rechecks a list. Never trust an arbitrary worker-supplied options object. */
+function validDiscovery(variant: Record<string, unknown>, report: unknown, options: GenerateOptions): boolean {
+  if (!options.discovery) return report === undefined;
+  if (!record(variant.validation) || variant.validation.legal !== true ||
+      !record(report) || !Array.isArray(report.candidates) ||
+      !countFields(report, ["attempted", "legal", "maxCandidates", "trials", "fieldSize", "refinements", "seed"]) ||
+      typeof report.timedOut !== "boolean") return false;
+  const rows: unknown[] = Array.from(report.candidates);
+  if (report.attempted !== rows.length || rows.length > (options.discovery.maxCandidates ?? 15) ||
+      report.legal !== rows.filter((row) => record(row) && row.legal).length) return false;
+  if (!rows.every((row) => record(row) && MACRO_LABELS.some((label) => label === row.archetype) &&
+      strings(row.colors) && row.colors.every((color) => /^[WUBRG]$/.test(color)) &&
+      new Set(row.colors).size === row.colors.length &&
+      typeof row.chosen === "boolean" && typeof row.legal === "boolean" &&
+      (!row.legal || Number.isFinite(row.fitness)) && countFields(row, ["packageSteps"]))) return false;
+  const selected = rows.filter((row) => record(row) && row.chosen);
+  const winner = selected[0];
+  if (selected.length !== 1 || !record(winner) || !winner.legal || !strings(winner.colors) ||
+      winner.archetype !== variant.archetype) return false;
+  if (options.discovery.fixedArchetype && variant.archetype !== options.archetype) return false;
+  return !(options.discovery.fixedColors ?? (options.colors.length > 0)) ||
+    [...winner.colors].sort().join("") === [...options.colors].sort().join("");
+}
+
+function isResult(value: unknown, options: GenerateOptions): value is GenerateMultiResult {
   if (!record(value) || !Array.isArray(value.variants) || !value.variants.length ||
       !Number.isInteger(value.bestIndex) || (value.bestIndex as number) < 0 ||
       (value.bestIndex as number) >= value.variants.length) return false;
+  if (options.discovery && (value.bestIndex !== 0 || value.variants.length > (options.variants ?? 1))) return false;
   return Array.from(value.variants).every((variant: unknown) => {
     if (!record(variant) || !Array.isArray(variant.entries) || typeof variant.archetype !== "string" ||
         !Number.isFinite(variant.totalCards) || !record(variant.diagnostics) ||
@@ -81,6 +109,9 @@ function isResult(value: unknown): value is GenerateMultiResult {
         !Array.isArray(variant.focusedCards) || !record(variant.cardReasons) || !Object.values(variant.cardReasons).every(strings) ||
         !record(variant.scoreBreakdown) || !record(variant.scoreBreakdown.totals) ||
         !Array.isArray(variant.scoreBreakdown.cardScores) || !Array.from(variant.scoreBreakdown.cardScores).every(isCardScore)) return false;
+    if (!validDiscovery(variant, variant.diagnostics.discovery, options)) return false;
+    const search = variant.diagnostics.fitnessSearch;
+    if (search !== undefined && (!record(search) || !countFields(search, ["packageAttempts", "packageEvaluated", "accepted"]))) return false;
     if (variant.warnings !== undefined && !strings(variant.warnings)) return false;
     if (!["aiSummary", "aiGamePlan"].every(key => variant[key] === undefined || typeof variant[key] === "string")) return false;
     if (variant.validation !== undefined && !isValidation(variant.validation)) return false;
@@ -137,7 +168,7 @@ export function generateDecksInWorker(
       if (message.requestId !== requestId) { finish(new Error("Stale generator worker response.")); return; }
       if (message.type === "error" && typeof message.message === "string") {
         finish(new Error(message.message));
-      } else if (message.type === "result" && isResult(message.payload)) {
+      } else if (message.type === "result" && isResult(message.payload, options)) {
         finish(undefined, message.payload);
       } else finish(new Error("Malformed generator worker response."));
     };

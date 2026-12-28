@@ -8,6 +8,7 @@ import { maxCopiesForCard, validateDeck } from "../src/lib/legality";
 import type { ManaColor } from "../src/lib/types";
 import type { FocusEntry, GenerateOptions, GenerateResult } from "../src/lib/generator/types";
 import { generateDeck, generateDeckExploringColors } from "../src/lib/generator/generator";
+import { MAX_FITNESS_EVALUATIONS } from "../src/lib/generator/fitnessSearch";
 import { buildMetaProfile } from "../src/lib/meta/metaProfile";
 import { getGauntletSnapshot } from "../src/lib/engine/gauntletField";
 import { exportArena } from "../src/lib/deckExporter";
@@ -29,7 +30,15 @@ const HELP = [
   "  --no-combos              Skip combo discovery.",
   "  --online | --offline     Allow Spellbook queries or use offline discovery (default).",
   "  --explore-colors         Try one-color extensions; default keeps colors fixed.",
-  "  --fitness [n]            Standard only: model-based swaps (default 250).",
+  "  --discover               Explore strategies and mono/pair palettes. Explicit colors",
+  "                           and archetype stay fixed. Supplied seeds and counts stay binding.",
+  "  --max-candidates <n>     Discovery hypotheses (1..105, default 15).",
+  "  --discovery-seed <n>     Reproducible uint32 seed (default 12648430).",
+  "  --max-ms <n>             Optional soft discovery deadline between builds (1..600000).",
+  `  --fitness [n]            Standard only: model-based swaps (default 250, max ${MAX_FITNESS_EVALUATIONS}).`,
+  "  --fitness-mode <mode>    With --fitness: single (default) or package.",
+  "  --no-quantity-synergy    Disable quantity-aware synergy for comparisons.",
+  "  --strategy-scoring       Opt into the experimental evaluator for --discover or --fitness.",
   "  --name <deck name>       Title for the output.",
   "  --out <path>             Write a validated decklist instead of stdout.",
 ].join("\n");
@@ -38,6 +47,7 @@ interface Args {
   seeds: string[];
   seedMode: "focus" | "seed";
   archetype: MacroLabel;
+  fixedArchetype?: boolean;
   colors?: ManaColor[];
   format: ConstructedFormat;
   platform?: CardPlatform;
@@ -47,6 +57,13 @@ interface Args {
   combos: boolean;
   online: boolean;
   exploreColors: boolean;
+  discover?: boolean;
+  maxCandidates?: number;
+  maxMs?: number;
+  discoverySeed?: number;
+  fitnessMode?: "single" | "package";
+  quantitySynergy?: boolean;
+  strategyScoring?: boolean;
   fitness: number;
   name: string;
   out?: string;
@@ -65,6 +82,12 @@ function parseArgs(argv: string[]): Args {
       if (!value?.trim() || value.startsWith("--")) throw new Error(flag + " requires a value");
       return value;
     };
+    const integer = (min: number, max: number) => {
+      const raw = next();
+      const value = Number(raw);
+      if (!/^\d+$/.test(raw) || value < min || value > max) throw new Error(`${flag} requires an integer in ${min}..${max}`);
+      return value;
+    };
     switch (flag) {
       case "--seed": args.seeds.push(next()); break;
       case "--seed-mode": {
@@ -78,6 +101,7 @@ function parseArgs(argv: string[]): Args {
         const label = MACRO_LABELS.find(a => a.toLowerCase() === value.toLowerCase());
         if (!label) throw new Error("Unknown archetype: " + value);
         args.archetype = label;
+        args.fixedArchetype = true;
         break;
       }
       case "--colors": {
@@ -100,6 +124,18 @@ function parseArgs(argv: string[]): Args {
       case "--online": args.online = true; break;
       case "--offline": args.online = false; break;
       case "--explore-colors": args.exploreColors = true; break;
+      case "--discover": args.discover = true; break;
+      case "--max-candidates": args.maxCandidates = integer(1, 105); break;
+      case "--max-ms": args.maxMs = integer(1, 600_000); break;
+      case "--discovery-seed": args.discoverySeed = integer(0, 0xffffffff); break;
+      case "--no-quantity-synergy": args.quantitySynergy = false; break;
+      case "--strategy-scoring": args.strategyScoring = true; break;
+      case "--fitness-mode": {
+        const mode = next();
+        if (mode !== "single" && mode !== "package") throw new Error("--fitness-mode must be single or package");
+        args.fitnessMode = mode;
+        break;
+      }
       case "--fitness": args.fitness = /^\d+$/.test(argv[i + 1] ?? "") ? Number(argv[++i]) : 250; break;
       case "--name": args.name = next(); break;
       case "--out": args.out = next(); break;
@@ -107,7 +143,15 @@ function parseArgs(argv: string[]): Args {
     }
   }
   if (FORMAT_RULES[args.format].usesCommander) throw new Error("Commander formats require commander validation, not supported by this CLI");
-  if (!Number.isSafeInteger(args.fitness)) throw new Error("Invalid --fitness iteration count");
+  if (!Number.isSafeInteger(args.fitness) || args.fitness > MAX_FITNESS_EVALUATIONS) {
+    throw new Error(`Invalid --fitness iteration count (maximum ${MAX_FITNESS_EVALUATIONS})`);
+  }
+  if (args.discover && args.exploreColors) throw new Error("Choose --discover or --explore-colors, not both");
+  if (!args.discover && (args.maxCandidates != null || args.maxMs != null || args.discoverySeed != null)) {
+    throw new Error("--max-candidates, --max-ms and --discovery-seed require --discover");
+  }
+  if (args.fitnessMode && !args.fitness) throw new Error("--fitness-mode requires --fitness");
+  if (args.strategyScoring && !args.discover && !args.fitness) throw new Error("--strategy-scoring requires --discover or --fitness");
   if (args.fitness > 0 && args.format !== "standard") throw new Error("--fitness requires the Standard field");
   if (!args.cardsJsonl) throw new Error("Supply --cards-jsonl or set ETF_CARDS_JSONL");
   return args;
@@ -175,17 +219,24 @@ async function main(): Promise<void> {
   const colors = args.colors ?? [...new Set(seeds.flatMap(e => JSON.parse(e.card.colorIdentityJson) as ManaColor[]))];
   const options: GenerateOptions = {
     engine: "offline", format: args.format, archetype: args.archetype, colors,
+    quantitySynergy: args.quantitySynergy,
+    strategyScoring: args.strategyScoring === true,
+    discovery: args.discover ? {
+      maxCandidates: args.maxCandidates, maxMs: args.maxMs, seed: args.discoverySeed,
+      fixedArchetype: args.fixedArchetype, fixedColors: args.colors !== undefined,
+    } : undefined,
     ...(args.seedMode === "focus" ? { focusEntries: seeds } : { seedEntries: seeds }),
   };
 
   if (args.format === "standard") {
     options.metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), profilePool) ?? undefined;
-    if (args.fitness > 0) options.fitnessSearch = { iterations: args.fitness };
+    if (args.fitness > 0) options.fitnessSearch = { iterations: args.fitness, mode: args.fitnessMode };
     console.error(options.metaProfile ? "Field profile: built from the bundled Bo1 gauntlet" : "Field profile: unavailable");
   }
 
   console.error(`Pool: ${pool.length} ${platform} ${args.format} cards as of ${index.asOf}; seeds: ${seeds.map((s) => s.card.name).join(", ") || "none"}`);
   if (platform === "any") console.error("Printing platform unrestricted; output does not imply Arena support.");
+  if (args.discover || args.fitness) console.error(`Evaluator: ${args.strategyScoring ? "experimental strategy scoring" : "baseline"}`);
 
   if (args.combos) {
     const context = await buildComboSynergyContext(options, pool, {
@@ -213,9 +264,19 @@ async function main(): Promise<void> {
   } else {
     result = generateDeck(options, pool);
   }
+  const discovery = result.diagnostics.discovery;
+  if (discovery) {
+    for (const row of discovery.candidates) {
+      const score = row.legal ? `model ${row.fitness?.toFixed(4)}` : `rejected: ${row.error}`;
+      console.error(`Candidate ${row.archetype} ${row.colors.join("") || "C"}: ${score}, ${row.packageSteps} package attempts` +
+        (row.search ? `, ${row.search.mode} ${row.search.evaluated}/${row.search.budget} evaluated, ${row.search.accepted} kept in refinement` : "") +
+        (row.refinedFitness !== undefined ? `, refinement ${row.refined ? "selected" : "declined"}` : "") +
+        (row.refinementError ? `, refinement rejected: ${row.refinementError}` : "") + (row.chosen ? " (chosen)" : ""));
+    }
+  }
   const decklist = exportGeneratedDeck(result, index, args.name);
   const total = result.validation?.mainCount;
-  const comboReasoning = result.diagnostics.reasoning.filter((line) => /combo|playability|interaction/i.test(line));
+  const comboReasoning = result.diagnostics.reasoning.filter((line) => /combo|playability|interaction|discovery|fitness/i.test(line));
   for (const line of comboReasoning) console.error(`Reasoning: ${line}`);
   console.error(`Deck: ${total} cards, deck score ${result.diagnostics.deckScore.toFixed(0)}`);
 

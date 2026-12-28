@@ -71,6 +71,24 @@ describe("evidence ledger", () => {
     ] };
     expect([...failedAdds(ev)]).toEqual(["bad"]);
   });
+
+  it("retains joint failures as trials without blacklisting their components", () => {
+    const change = (oracleId: string, delta: number) => ({ oracleId, name: oracleId, delta });
+    const reverted = {
+      at: 1, outcome: "reverted" as const, base: { wins: 5, losses: 5 },
+      variant: { wins: 3, losses: 7 }, diff: -0.2, ci95: null,
+    };
+    const ev: DeckEvidence = { runs: [], seeds: [], updatedAt: 0, trials: [
+      { ...reverted, changes: [change("a", 1), change("b", 1), change("old", -2)] },
+      { ...reverted, changes: [change("c", 2), change("old", -1), change("other", -1)] },
+      { ...reverted, changes: [change("d", 2), change("old", -2)] },
+      { ...reverted, outcome: "inconclusive", changes: [change("e", 1)] },
+    ] };
+    expect([...failedAdds(ev)]).toEqual(["d"]);
+    expect(ev.trials).toHaveLength(4);
+    ev.trials.push({ ...reverted, changes: [change("b", 1), change("old", -1)] });
+    expect([...failedAdds(ev)]).toEqual(["d", "b"]);
+  });
 });
 
 describe("rankReplacements", () => {

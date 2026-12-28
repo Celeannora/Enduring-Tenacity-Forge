@@ -94,6 +94,8 @@ const ARCHETYPES: Exclude<Archetype, "Unknown">[] = [
   "Aggro", "Midrange", "Control", "Tempo", "Combo", "Ramp", "Prison",
 ];
 
+const DISCOVERY_LIMITS = { maxCandidates: 15, maxMs: 60_000 };
+
 interface OfflineFallbackInput {
   options: GenerateOptions;
   allCards: CardRecord[];
@@ -193,6 +195,10 @@ export function GeneratorPanel() {
   // Explicit opt-in for a colorless deck. Distinguishes "no colors picked yet" from "colorless on purpose".
   const [colorlessOnly, setColorlessOnly] = useState(false);
   const [colorAttempted, setColorAttempted] = useState(false);
+  const [discover, setDiscover] = useState(false);
+  const [fixedArchetype, setFixedArchetype] = useState(false);
+  const [searchPackages, setSearchPackages] = useState(false);
+  const discoveryEnabled = engine === "offline" && discover;
   const [speed, setSpeed] = useState<SpeedProfile | "">("");
   const [spellRatio, setSpellRatio] = useState<SpellRatio | "">("");
   const [keywordFocus, setKeywordFocus] = useState<KeywordFocus[]>([]);
@@ -227,7 +233,7 @@ export function GeneratorPanel() {
   const [analysisSummary, setAnalysisSummary] = useState<string | null>(null);
   const [blueprintSettings, setBlueprintSettings] = useState<InputBlueprintSettings>({});
   const applyBlueprintSettings = (settings: InputBlueprintSettings) => {
-    if (settings.archetype !== undefined) setArchetype(settings.archetype);
+    if (settings.archetype !== undefined) { setArchetype(settings.archetype); setFixedArchetype(true); }
     if (settings.speed !== undefined) setSpeed(settings.speed);
     if (settings.spellRatio !== undefined) setSpellRatio(settings.spellRatio);
     if (settings.colors !== undefined) setColors(settings.colors);
@@ -341,12 +347,12 @@ export function GeneratorPanel() {
   }, [mainEntries]);
   // Colorless-deck guard: with no colors picked, no explicit "Colorless only", and no colored
   // cards in the deck to infer from, the generator would silently build a colorless pile.
-  const colorProblem = colors.length === 0 && !colorlessOnly && detectedDeckColors.length === 0;
+  const colorProblem = !discoveryEnabled && colors.length === 0 && !colorlessOnly && detectedDeckColors.length === 0;
   const colorSummary = colorlessOnly
     ? "Colorless"
     : colors.length
     ? colors.map((c) => COLOR_NAMES[c]).join(" + ")
-    : detectedDeckColors.length ? `From your deck: ${detectedDeckColors.join("")}` : undefined;
+    : discoveryEnabled ? "Search colors" : detectedDeckColors.length ? `From your deck: ${detectedDeckColors.join("")}` : undefined;
   const toggleKeyword = (k: KeywordFocus) => {
     setKeywordFocus((p) => {
       const enabled = p.includes(k);
@@ -590,7 +596,9 @@ export function GeneratorPanel() {
       return;
     }
     setColorAttempted(false);
-    appLog.info("generator", `Generating ${/^[AEIOU]/.test(archetype) ? "an" : "a"} ${archetype} ${getFormatRules(format).label} deck (${colorSummary ?? "any colors"}) with the ${engine === "ai" ? "AI" : "offline"} engine.`);
+    appLog.info("generator", discoveryEnabled
+      ? `Searching ${getFormatRules(format).label} strategies (${colorSummary}, ${fixedArchetype ? archetype : "all play styles"}).`
+      : `Generating ${/^[AEIOU]/.test(archetype) ? "an" : "a"} ${archetype} ${getFormatRules(format).label} deck (${colorSummary ?? "any colors"}) with the ${engine === "ai" ? "AI" : "offline"} engine.`);
     const startedAt = performance.now();
     abortRef.current?.abort();
     const abortController = new AbortController();
@@ -614,7 +622,9 @@ export function GeneratorPanel() {
         return;
       }
 
-      const overrides = buildAutoDetectedOverrides();
+      // In discovery mode a blank color selection means search, not colorless.
+      // The worker derives required colors from the actual seed and focus entries.
+      const overrides: ReturnType<typeof buildAutoDetectedOverrides> = discoveryEnabled ? {} : buildAutoDetectedOverrides();
       const effectiveColors = overrides.colors ?? colors;
       const effectiveArchetype = overrides.archetype ?? archetype;
       const effectiveThemes = overrides.themes ?? themes;
@@ -639,6 +649,10 @@ export function GeneratorPanel() {
         archetype: effectiveArchetype,
         themes: effectiveThemes,
         colors: effectiveColors,
+        ...(discoveryEnabled ? {
+          discovery: { ...DISCOVERY_LIMITS, fixedArchetype, fixedColors: colorlessOnly || colors.length > 0 },
+        } : {}),
+        ...(engine === "offline" && format === "standard" && searchPackages ? { fitnessSearch: { iterations: 12, mode: "package" as const } } : {}),
         ...currentDeck,
         seedPolicy: deriveSeedPolicy(),
         speed: effectiveSpeed || undefined,
@@ -656,7 +670,7 @@ export function GeneratorPanel() {
       curveTargets: blueprintSettings.curveTargets,
       targetAverageManaValue: blueprintSettings.targetAverageManaValue,
       roleTargetOverrides: blueprintSettings.roleTargetOverrides,
-        variants,
+        variants: discoveryEnabled ? 3 : variants,
         optimizationIterations: iterations,
         aiIterations,
         aiPicksAsFinal: engine === "ai" && lockAIPicks,
@@ -728,7 +742,14 @@ export function GeneratorPanel() {
 
       if (abortController.signal.aborted || abortRef.current !== abortController) return;
 
-      for (const result of produced) resultOptionsRef.current.set(result, capturedOptions);
+      for (const result of produced) {
+        // The worker client checks that the chosen row is legal and respects
+        // fixed colors/style. Only auto-colors can vary between alternatives.
+        const chosen = result.diagnostics.discovery?.candidates.find((c) => c.chosen);
+        const validationOptions = chosen && capturedOptions.discovery && !capturedOptions.discovery.fixedColors
+          ? { ...capturedOptions, colors: [...chosen.colors] } : capturedOptions;
+        resultOptionsRef.current.set(result, validationOptions);
+      }
       applyToDeck(produced[0]);
       if (engine === "ai") {
         const aiResult = produced[0] as GenerateResult & { transcript?: AIChatTranscript };
@@ -889,6 +910,12 @@ export function GeneratorPanel() {
     if (!checked.legal) throw new Error([
       ...checked.violations.map((v) => `${v.rule}: ${v.message}`), ...(result.warnings ?? []),
     ].join(" "));
+    if (capturedOptions.discovery && capturedOptions.totalBudgetUsd != null) {
+      const knownCost = result.entries.reduce((sum, e) => sum + (e.card.priceUsd ?? 0) * e.quantity, 0);
+      if (!Number.isFinite(knownCost) || knownCost > capturedOptions.totalBudgetUsd + 1e-6) {
+        throw new Error("Known card costs exceed the requested total budget.");
+      }
+    }
     // Build a rich deck name from the generated result — tribe, theme, archetype, format.
     const tmpDeck = {
       name: "",
@@ -929,6 +956,8 @@ export function GeneratorPanel() {
   };
 
   const active = results[activeIdx];
+  const discovery = active?.diagnostics.discovery;
+  const search = active?.diagnostics.fitnessSearch;
 
   // Seed count for sequential preview
   const seedNonlandCount = useMemo(() => {
@@ -939,7 +968,7 @@ export function GeneratorPanel() {
 
   const advancedSummary = [
     engine === "ai" ? "AI feed" : "Offline",
-    variants > 1 && engine === "offline" ? `${variants} variants` : null,
+    discoveryEnabled ? "strategy search" : variants > 1 && engine === "offline" ? `${variants} variants` : null,
     maxCardPrice || totalBudget ? "budget set" : "no budget",
   ].filter(Boolean).join(" · ");
 
@@ -955,11 +984,13 @@ export function GeneratorPanel() {
       keywordFocus.length + themes.length > 0 ? `${keywordFocus.length + themes.length} package${keywordFocus.length + themes.length === 1 ? "" : "s"}` : null,
     ].filter(Boolean).join(" · "),
     budget: maxCardPrice || totalBudget
-      ? [maxCardPrice ? `≤ $${maxCardPrice} a card` : null, totalBudget ? `about $${totalBudget} total` : null].filter(Boolean).join(" · ")
+      ? [maxCardPrice ? `≤ $${maxCardPrice} a card` : null, totalBudget
+          ? discoveryEnabled ? `≤ $${totalBudget} in known prices` : `about $${totalBudget} total`
+          : null].filter(Boolean).join(" · ")
       : "No limit",
     engine: engine === "ai"
       ? `AI feed · temperature ${temperature.toFixed(2)}`
-      : `Offline · ${variants} variant${variants === 1 ? "" : "s"} · ${iterations} refinement steps`,
+      : discoveryEnabled ? "Offline · up to 3 ranked lists" : `Offline · ${variants} variant${variants === 1 ? "" : "s"} · ${iterations} refinement steps`,
   };
 
   return (
@@ -1015,6 +1046,38 @@ export function GeneratorPanel() {
 
       <section aria-labelledby="gen-step-colors" className="space-y-2">
         <StepHeading n={2} id="gen-step-colors" aside={colorSummary}>Choose your colors</StepHeading>
+        {engine === "offline" && (
+          <div className="space-y-1 rounded-lg border border-line bg-abyss-2/60 px-3 py-2">
+            <label className="flex min-h-9 items-center gap-2 font-medium">
+              <input type="checkbox" data-testid="discover-strategies" checked={discover}
+                onChange={(e) => setDiscover(e.target.checked)} />
+              Discover strategies
+            </label>
+            <p className="text-xs text-ink-muted">
+              Turn on discovery to explore colors, or pick colors to restrict the search. Pins and build-around rules still apply.
+            </p>
+            {discoveryEnabled && (
+              <>
+                <label className="flex min-h-9 items-center gap-2 text-xs">
+                  <input type="checkbox" checked={fixedArchetype} data-testid="lock-discovery-archetype"
+                    onChange={(e) => setFixedArchetype(e.target.checked)} />
+                  Only search {archetype}
+                </label>
+                <p className="text-xs text-ink-muted">
+                  {fixedArchetype ? "Keep the play style below." : "Compare across seven play styles."}{" "}
+                  Up to {DISCOVERY_LIMITS.maxCandidates} strategies and 3 refinements. The {DISCOVERY_LIMITS.maxMs / 1000}-second limit is checked between builds.
+                </p>
+              </>
+            )}
+            {format === "standard" && (
+              <label className="flex min-h-9 items-center gap-2 text-xs">
+                <input type="checkbox" checked={searchPackages} data-testid="search-packages"
+                  onChange={(e) => setSearchPackages(e.target.checked)} />
+                Try card packages together (score up to 12 moves per refined list)
+              </label>
+            )}
+          </div>
+        )}
         <div role="group" aria-labelledby="gen-step-colors" className="grid grid-cols-3 gap-1.5">
           {COLORS.map((c) => {
             const on = colors.includes(c.code);
@@ -1049,30 +1112,34 @@ export function GeneratorPanel() {
             <IconAlert size={14} className="mt-0.5 shrink-0" />
             Pick at least one color. Choose &ldquo;Colorless&rdquo; if you really want a colorless deck.
           </p>
-        ) : colors.length === 0 && !colorlessOnly && detectedDeckColors.length > 0 ? (
+        ) : !discoveryEnabled && colors.length === 0 && !colorlessOnly && detectedDeckColors.length > 0 ? (
           <p className="text-xs text-ink-muted">No colors picked, so the Forge will use your deck&apos;s colors: {detectedDeckColors.map((c) => COLOR_NAMES[c]).join(" + ")}.</p>
         ) : null}
       </section>
 
       <section aria-labelledby="gen-step-style" className="space-y-2">
         <StepHeading n={3} id="gen-step-style" aside={groupSummary.strategy}>Pick a play style</StepHeading>
+        {discoveryEnabled && !fixedArchetype && (
+          <p className="text-xs text-ink-muted">Searching across styles. Pick one below to restrict discovery.</p>
+        )}
         <div role="radiogroup" aria-labelledby="gen-step-style" className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {ARCHETYPES.map((a, i) => {
-            const on = archetype === a;
+            const on = archetype === a && (!discoveryEnabled || fixedArchetype);
             return (
               <button
                 key={a}
                 type="button"
                 role="radio"
                 aria-checked={on}
-                tabIndex={on ? 0 : -1}
-                onClick={() => setArchetype(a)}
+                tabIndex={archetype === a ? 0 : -1}
+                onClick={() => { setArchetype(a); setFixedArchetype(true); }}
                 onKeyDown={(e) => {
                   const d = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
                   if (!d) return;
                   e.preventDefault();
                   const next = ARCHETYPES[(i + d + ARCHETYPES.length) % ARCHETYPES.length];
                   setArchetype(next);
+                  setFixedArchetype(true);
                   (e.currentTarget.parentElement?.querySelector(`[data-style="${next}"]`) as HTMLElement | null)?.focus();
                 }}
                 data-style={a}
@@ -1431,14 +1498,20 @@ export function GeneratorPanel() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-ink-muted">Total budget $ (soft target)</label>
+            <label htmlFor="gen-total-budget" className="mb-1 block text-xs font-medium text-ink-muted">
+              {discoveryEnabled ? "Total budget $ (known-price cap)" : "Total budget $ (soft target)"}
+            </label>
             <input
+              id="gen-total-budget"
               type="number" min={0} step="1"
               value={totalBudget}
               onChange={(e) => setTotalBudget(e.target.value)}
               placeholder="—"
               className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs"
             />
+            {discoveryEnabled && (
+              <p className="mt-1 text-xs text-ink-muted">Discovery counts main deck and sideboard prices. Unpriced cards are excluded, so the actual cost may be higher.</p>
+            )}
           </div>
         </div>
         </OptionGroup>
@@ -1479,7 +1552,8 @@ export function GeneratorPanel() {
             <div>
               <label className="mb-1 block text-xs font-medium text-ink-muted">Variants</label>
               <select
-                value={variants}
+                disabled={discoveryEnabled}
+                value={discoveryEnabled ? 3 : variants}
                 onChange={(e) => setVariants(Number(e.target.value))}
                 className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs disabled:opacity-50"
               >
@@ -1488,7 +1562,8 @@ export function GeneratorPanel() {
                 <option value={3}>3</option>
               </select>
               <p className="mt-1 text-[11px] leading-snug text-ink-subtle">
-                1 = fastest single result. 2–3 = alternate seeded runs with more diversity, but slower.
+                {discoveryEnabled ? "Discovery returns up to three distinct legal lists from one search." :
+                  "1 = fastest single result. 2–3 = alternate seeded runs with more diversity, but slower."}
               </p>
             </div>
             <div>
@@ -1710,7 +1785,36 @@ export function GeneratorPanel() {
         </details>
       )}
 
-      {results.length > 1 && (
+      {discovery && (
+        <section aria-label="Ranked strategies" className="space-y-2 rounded-lg border border-line bg-abyss-2/60 p-3 text-xs">
+          <h3 className="text-sm font-semibold text-parchment">Ranked strategies</h3>
+          <p className="text-ink-muted">
+            {discovery.legal} legal out of {discovery.attempted} strategies. {discovery.refinements} refinements.{" "}
+            {discovery.timedOut && "Time limit reached. Only completed builds are ranked. "}
+            Model scores use {discovery.trials} shared shuffles{discovery.fieldSize ? ` and ${discovery.fieldSize} field profiles` : " without a field comparison"}.
+            These are estimates, not win rates. {results.length > 1 && "Choose a list to apply it."}
+          </p>
+          {results.map((result, i) => {
+            const strategy = result.diagnostics.discovery?.candidates.find((c) => c.chosen);
+            if (!strategy) return null;
+            return (
+              <button key={i} type="button" aria-pressed={i === activeIdx} disabled={busy}
+                onClick={() => switchVariant(i)}
+                className={`choice flex min-h-11 w-full flex-wrap items-center justify-between gap-1 p-2 text-left ${i === activeIdx ? "choice-on" : ""}`}>
+                <span>{i + 1}. {strategy.colors.map((c) => COLOR_NAMES[c]).join(" + ") || "Colorless"} {strategy.archetype}</span>
+                <span className="tabular-nums">Model {strategy.fitness?.toFixed(3)}{strategy.packageSteps > 0 ? ` · ${strategy.packageSteps} package attempts` : ""}</span>
+              </button>
+            );
+          })}
+        </section>
+      )}
+      {search?.mode === "package" && (
+        <p className="text-xs text-ink-muted">
+          Package search: {search.packageEvaluated} of {search.packageAttempts} proposed packages scored.
+          {" "}The model retained {search.accepted} total moves, including single swaps. This is not a playtest.
+        </p>
+      )}
+      {!discovery && results.length > 1 && (
         <div className="flex gap-1.5">
           {results.map((r, i) => (
             <button

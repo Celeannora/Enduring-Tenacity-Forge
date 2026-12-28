@@ -162,9 +162,12 @@ export const rememberSeeds = (deckId: string, seeds: string[]) => useEvidence.ge
 export function failedAdds(ev: DeckEvidence | undefined): Set<string> {
   const out = new Set<string>();
   for (const t of ev?.trials ?? []) {
-    // A rejected whole list is not evidence against each of its additions.
+    // A failed challenge or a manual bundle is not a rejection of its parts.
+    // Preserve the original trial and only exclude isolated replacements.
     if (t.outcome !== "reverted" || t.promotion) continue;
-    for (const c of t.changes) if (c.delta > 0) out.add(c.oracleId);
+    const added = new Set(t.changes.filter((c) => c.delta > 0).map((c) => c.oracleId));
+    const cut = new Set(t.changes.filter((c) => c.delta < 0).map((c) => c.oracleId));
+    if (added.size === 1 && cut.size <= 1) for (const id of added) out.add(id);
   }
   return out;
 }

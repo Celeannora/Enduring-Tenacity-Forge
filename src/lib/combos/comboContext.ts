@@ -61,7 +61,8 @@ export function comboCandidateCards(options: GenerateOptions, allCards: CardReco
   ];
   let pooled: CardRecord[] = [];
   try {
-    pooled = buildPool(allCards, options);
+    const auto = options.discovery && !(options.discovery.fixedColors ?? options.colors.length > 0);
+    pooled = buildPool(allCards, auto ? { ...options, colors: ["W", "U", "B", "R", "G"] } : options);
   } catch {
     // A malformed options object must never turn an optional enrichment into a
     // hard failure; the pinned cards still give the search something to work with.
@@ -103,6 +104,13 @@ export async function buildComboSynergyContext(
     ...(options.seedEntries ?? []).map((entry) => entry.card.oracleId),
     ...(options.focusEntries ?? []).map((entry) => entry.card.oracleId),
   ];
+  // A discovery request can encompass an entire format. Never issue one
+  // network lookup per palette or more than one 600-card batch for that run.
+  if (options.discovery && searchOptions.allowNetwork && candidates.length > 600) {
+    const pinned = new Set(anchorOracleIds);
+    candidates.sort((a, b) => Number(pinned.has(b.oracleId)) - Number(pinned.has(a.oracleId)));
+    candidates.length = 600;
+  }
   const report = await searchCombosForCards(candidates, {
     format: (searchOptions.format ?? options.format ?? "standard"),
     // Ranking is truncating, and the generator needs every package that touches

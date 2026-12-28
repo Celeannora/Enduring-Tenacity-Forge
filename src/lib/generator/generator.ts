@@ -23,8 +23,9 @@ import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, is
 import { buildMetaProfile } from "../meta/metaProfile";
 import { fitnessSearch } from "./fitnessSearch";
 import { buildFieldProfiles } from "./fitness";
-import { resolveFieldDecks, type FieldDeckSource } from "../meta/fieldDecks";
-import { getGauntletSnapshot } from "../engine/gauntletField";
+import { discoverDecks, generationGauntlet } from "./discovery";
+import type { FieldProfile } from "./matchupModel";
+import { resolveFieldDecks } from "../meta/fieldDecks";
 import { compileComboGroups, planAssemblyProbability, producesEvent, type ComboPlan } from "./comboPlan";
 import { optimize, makeRng } from "./optimizer";
 import { generateSideboard } from "./sideboard";
@@ -193,6 +194,7 @@ export function generateDecks(
   allCards: CardRecord[]
 ): GenerateMultiResult {
   const scenarioOptions = withActiveScenarios(options);
+  if (options.discovery) return discoverDecks(scenarioOptions, allCards, generateOne);
   const variantCount = Math.max(1, Math.min(3, options.variants ?? 1));
   const variants: GenerateResult[] = [];
   for (let i = 0; i < variantCount; i++) {
@@ -207,13 +209,14 @@ export function generateDeck(
   options: GenerateOptions,
   allCards: CardRecord[]
 ): GenerateResult {
+  if (options.discovery) return generateDecks({ ...options, variants: 1 }, allCards).variants[0];
   return generateOne(withActiveScenarios(options), allCards, 0xc0ffee);
 }
 
 /** Supply the shared meta-derived scenario set once, unless a caller opted in explicitly. */
 function withActiveScenarios(options: GenerateOptions): GenerateOptions {
   return options.activeScenarios === undefined
-    ? { ...options, activeScenarios: getActiveScenarios(BUNDLED_STANDARD_SNAPSHOT) }
+    ? { ...options, activeScenarios: generationGauntlet(options) ? getActiveScenarios(BUNDLED_STANDARD_SNAPSHOT) : [] }
     : options;
 }
 
@@ -261,7 +264,8 @@ function deriveSeedSynergyContext(
 function generateOne(
   options: GenerateOptions,
   allCards: CardRecord[],
-  seed: number
+  seed: number,
+  sharedField?: FieldProfile[],
 ): GenerateResult {
   const errors = generationInputViolations(options);
   if (errors.length) throw new Error(errors.map(e => `${e.rule}: ${e.message}`).join(" "));
@@ -642,11 +646,11 @@ function generateOne(
   if (options.metaTargets?.length) {
     reasoning.push(`Meta targets recorded: ${options.metaTargets.join(", ")} (field features come from the bundled gauntlet profile)`);
   }
-  // Field profile: aggression, protection and toughness of the bundled Standard
-  // Bo1 gauntlet, derived from card data. Drives interaction scoring and floors.
+  // Never borrow a Standard field for another format.
+  const gauntlet = generationGauntlet(options);
   let metaProfile = options.metaProfile;
-  if (!metaProfile && (options.format === "standard" || options.format === undefined)) {
-    metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), allCards) ?? undefined;
+  if (!metaProfile && gauntlet && !sharedField) {
+    metaProfile = buildMetaProfile(gauntlet, allCards) ?? undefined;
   }
   if (metaProfile && metaProfile.resolvedShare >= 0.5) {
     reasoning.push(
@@ -1394,10 +1398,11 @@ function generateOne(
     enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
   finalEntries = repairPlayability(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
     enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
-  if (effectiveOptions.fitnessSearch) {
-    const field = buildFieldProfiles(
-      resolveFieldDecks(getGauntletSnapshot("bo1").archetypes as unknown as FieldDeckSource[], allCards),
-    );
+  let searchDiagnostics: GenerationDiagnostic["fitnessSearch"];
+  if (effectiveOptions.fitnessSearch && validateGenerationResult(finalEntries, options).legal) {
+    const field = sharedField ?? (gauntlet
+      ? buildFieldProfiles(resolveFieldDecks(gauntlet.archetypes, allCards), 150, effectiveOptions.strategyScoring === true)
+      : []);
     const basics = allCards.filter((c) => /^Basic Land/.test(c.typeLine) && !/Snow/.test(c.typeLine) && c.name !== "Wastes" && effectiveColors.some((k) => c.producedManaJson?.includes(`"${k}"`)));
     const found = fitnessSearch(finalEntries, {
       pool,
@@ -1405,13 +1410,20 @@ function generateOne(
       options: effectiveOptions,
       locked: lockedIds,
       targetAvgCmc,
-      fitness: { field, plan: effectiveOptions.comboPlan, archetype: effectiveOptions.archetype, deckSize: targetMainboardSize, locked: lockedIds },
+      fitness: { field, plan: effectiveOptions.comboPlan, archetype: effectiveOptions.archetype, deckSize: targetMainboardSize,
+        locked: lockedIds, strategyScoring: effectiveOptions.strategyScoring === true },
+      landFloor: landBudget,
+      mode: effectiveOptions.fitnessSearch.mode,
       iterations: effectiveOptions.fitnessSearch.iterations,
       seed: effectiveOptions.fitnessSearch.seed,
     });
     finalEntries = found.entries;
+    searchDiagnostics = found.diagnostics;
+    const holdout = searchDiagnostics.heldOutPassed === null ? "no improvement" : searchDiagnostics.heldOutPassed ? "passed" : "reverted";
     reasoning.push(
-      `Fitness search: ${found.accepted}/${found.evaluated} swaps kept, modelled field win rate ${(found.before.total * 100).toFixed(1)}% -> ${(found.after.total * 100).toFixed(1)}% (screw ${(found.after.goldfish.screwRate * 100).toFixed(0)}%, colour screw ${(found.after.goldfish.colourScrewRate * 100).toFixed(0)}%, flood ${(found.after.goldfish.floodRate * 100).toFixed(0)}%, mean goldfish kill turn ${found.after.goldfish.meanKillTurn.toFixed(1)})`,
+      `Fitness search (${searchDiagnostics.mode}): ${found.accepted}/${found.evaluated} moves kept; ` +
+      `${searchDiagnostics.packageAttempts} package attempts, ${searchDiagnostics.packageEvaluated} evaluated (${searchDiagnostics.packageOutsideShortlist} beyond shortlist), ${searchDiagnostics.packageAccepted} improved during search; ` +
+      `holdout: ${holdout}; model score ${found.before.total.toFixed(4)} -> ${found.after.total.toFixed(4)} (${field.length ? field.length + " field lists" : "execution only"})`,
       ...found.log.map((l) => `  Fitness swap ${l}`),
     );
   }
@@ -1504,6 +1516,7 @@ function generateOne(
 
   const diagnostics: GenerationDiagnostic = {
     reasoning,
+    ...(searchDiagnostics ? { fitnessSearch: searchDiagnostics } : {}),
     surrogate,
     deckScore: finalScore.total,
     cardScoreSum: finalScore.cardScoreSum,

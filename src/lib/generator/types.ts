@@ -85,8 +85,57 @@ export interface FocusEntry extends DeckEntry {
   quantityMode?: "auto" | "minimum" | "exact";
 }
 
+export interface DiscoveryOptions {
+  /** Number of distinct strategy/palette hypotheses, 1..105 (default 15). */
+  maxCandidates?: number;
+  /** Optional soft deadline checked between builds; omitted for exact replay. */
+  maxMs?: number;
+  /** Keep the supplied archetype rather than exploring the seven macro strategies. */
+  fixedArchetype?: boolean;
+  /** Defaults to true with explicit colors. Set true for an explicitly colorless deck. */
+  fixedColors?: boolean;
+  /** Shared unsigned 32-bit shuffle seed for all candidates. */
+  seed?: number;
+}
+
+export interface DiscoveryCandidate {
+  archetype: Archetype;
+  colors: ManaColor[];
+  legal: boolean;
+  chosen: boolean;
+  /** Model score on common shuffles, never measured game results. */
+  fitness?: number;
+  error?: string;
+  packageSteps: number;
+  /** Refinement work is recorded even if the original screen wins. */
+  search?: import("./fitnessSearch").FitnessSearchDiagnostics;
+  refined?: boolean;
+  refinementError?: string;
+  screenFitness?: number;
+  refinedFitness?: number;
+}
+
+export interface DiscoveryDiagnostic {
+  attempted: number;
+  legal: number;
+  maxCandidates: number;
+  timedOut: boolean;
+  refinements: number;
+  seed: number;
+  fieldSize: number;
+  strategyScoring: boolean;
+  trials: number;
+  candidates: DiscoveryCandidate[];
+}
+
 export interface GenerateOptions {
   engine: GenerationEngine;
+  /** Opt in to bounded offline strategy and color search. */
+  discovery?: DiscoveryOptions;
+  /** Use quantitative directed package access when scoring candidate cards; false for ablation. */
+  quantitySynergy?: boolean;
+  /** Explicitly opt into the experimental evaluator for fitness search and discovery. */
+  strategyScoring?: boolean;
   /** Derived mechanical context shared by fill, optimizer and final/AI scoring. */
   synergyAxes?: MechanicAxis[];
   /** Constructed legality/card-pool target. */
@@ -252,11 +301,13 @@ export interface GenerateOptions {
    * Opt-in fitness search after generation: swaps cards to raise the modelled
    * win rate (goldfish execution + matchup spread against the bundled field).
    */
-  fitnessSearch?: { iterations?: number; seed?: number };
+  fitnessSearch?: { iterations?: number; seed?: number; mode?: "single" | "package" };
 }
 
 
 export interface GenerationDiagnostic {
+  discovery?: DiscoveryDiagnostic;
+  fitnessSearch?: import("./fitnessSearch").FitnessSearchDiagnostics;
   /** Per-step human-readable trace. */
   reasoning: string[];
   /** Offline early-game surrogate metrics for the finished mainboard. */
