@@ -47,11 +47,11 @@ export function pickCuts(
 const colorsOf = (c: CardRecord): string[] => { try { return JSON.parse(c.colorIdentityJson) as string[]; } catch { return []; } };
 
 /** Cards from the whole database whose rules text feeds the engine cards. Skipped when no seed has an engine need. */
-async function synergyPool(seeds: readonly CardRecord[], main: readonly DeckEntry[], format: string, exclude: ReadonlySet<string>, maxCmc: number): Promise<SynergyCandidate[]> {
+async function synergyPool(seeds: readonly CardRecord[], main: readonly DeckEntry[], format: string, exclude: ReadonlySet<string>, maxCmc: number, cardPool?: readonly CardRecord[]): Promise<SynergyCandidate[]> {
   if (!seeds.some((s) => needsOf(s).size > 0)) return [];
   const deckColors = new Set(main.flatMap((e) => colorsOf(e.card)));
   const inDeck = new Set(main.map((e) => e.card.oracleId));
-  const rows = await db.cards.where("cmc").belowOrEqual(maxCmc).toArray();
+  const rows = cardPool ?? await db.cards.where("cmc").belowOrEqual(maxCmc).toArray();
   const out: SynergyCandidate[] = [];
   const seen = new Set<string>();
   for (const c of rows) {
@@ -67,10 +67,10 @@ async function synergyPool(seeds: readonly CardRecord[], main: readonly DeckEntr
 }
 
 /** A random sample of legal cards in the deck's colours that do not feed the engine. The control group for the synergy picks. */
-async function untaggedPool(seeds: readonly CardRecord[], main: readonly DeckEntry[], format: string, exclude: ReadonlySet<string>, maxCmc: number): Promise<SynergyCandidate[]> {
+async function untaggedPool(seeds: readonly CardRecord[], main: readonly DeckEntry[], format: string, exclude: ReadonlySet<string>, maxCmc: number, cardPool?: readonly CardRecord[]): Promise<SynergyCandidate[]> {
   const deckColors = new Set(main.flatMap((e) => colorsOf(e.card)));
   const inDeck = new Set(main.map((e) => e.card.oracleId));
-  const rows = await db.cards.where("cmc").belowOrEqual(maxCmc).toArray();
+  const rows = cardPool ?? await db.cards.where("cmc").belowOrEqual(maxCmc).toArray();
   const ok = rows.filter((c) => !inDeck.has(c.oracleId) && !exclude.has(c.oracleId) && !c.typeLine.includes("Land")
     && colorsOf(c).every((x) => deckColors.has(x)) && isCardLegalInFormat(c, format as never) && !feedsEngine(c, seeds));
   const out: SynergyCandidate[] = [];
@@ -113,11 +113,15 @@ export async function buildCandidates(args: {
     .sort((a, b) => a.feeds - b.feeds || a.i - b.i).map((x) => x.c);
   if (cuts.length === 0) return [];
   const maxCutCmc = Math.max(...cuts.map((c) => c.cmc ?? 0)) + 1;
-  const reps = await findReplacements(cuts, main, { format, exclude, limit: 6 });
-  const pool = await synergyPool(seedCards, main, format, exclude, maxCutCmc);
+  // A CLI pool already encodes the chosen printing/platform snapshot. Never
+  // backfill it from browser storage, including when filters leave zero cards.
+  const cardPool = args.cardPool?.filter((c) => !exclude.has(c.oracleId) && isCardLegalInFormat(c, format as never));
+  const cappedPool = cardPool?.filter((c) => c.cmc <= maxCutCmc);
+  const reps = await findReplacements(cuts, main, { format, exclude, limit: 6, cardPool: cappedPool });
+  const pool = await synergyPool(seedCards, main, format, exclude, maxCutCmc, cappedPool);
   const synFor = (card: CardRecord) => feedsEngine(card, seedCards)?.reason;
   const hasEngine = seedCards.some((c) => needsOf(c).size > 0);
-  const rnd = args.includeUntagged && hasEngine ? await untaggedPool(seedCards, main, format, exclude, maxCutCmc) : [];
+  const rnd = args.includeUntagged && hasEngine ? await untaggedPool(seedCards, main, format, exclude, maxCutCmc, cappedPool) : [];
   const rndPicks = new Map<string, Replacement[]>();
   const usedRnd = new Set<string>();
   for (const cut of cuts) {
@@ -136,6 +140,7 @@ export async function buildCandidates(args: {
   const out: Candidate[] = [];
   const seen = new Set<string>();
   const push = (changes: TrialChange[], label: string, synergy?: string) => {
+    if (changes.some((ch) => ch.delta > 0 && exclude.has(ch.oracleId))) return;
     const c: Candidate = { changes, label, synergy };
     const k = candidateKey(c);
     if (seen.has(k) || tried.has(k)) return;
@@ -145,7 +150,7 @@ export async function buildCandidates(args: {
 
   // Propose coupled 2-card synergy packages and metagame-hazard counter swaps first so multi-card combos are reachable.
   if (args.enablePackages !== false) {
-    const broadPool = args.cardPool ?? (await db.cards.where("cmc").belowOrEqual(Math.max(4, maxCutCmc)).toArray());
+    const broadPool = cardPool ?? (await db.cards.where("cmc").belowOrEqual(Math.max(4, maxCutCmc)).toArray());
     const hazards = analyzeFieldHazards(args.opponents ?? []);
     const coupled = discoverCoupledPackages({
       pool: broadPool,

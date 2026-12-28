@@ -79,6 +79,12 @@ export interface TribalSupportOptions {
   mode: TribalSupportMode;
 }
 
+/** A bare name uses auto with quantity 1 as a placeholder, not a ceiling.
+ * Existing DeckEntry callers supply explicit counts. A pin always wins. */
+export interface FocusEntry extends DeckEntry {
+  quantityMode?: "auto" | "minimum" | "exact";
+}
+
 export interface GenerateOptions {
   engine: GenerationEngine;
   /** Derived mechanical context shared by fill, optimizer and final/AI scoring. */
@@ -100,8 +106,8 @@ export interface GenerateOptions {
 
   /** Cards already in the deck. Counted toward role budgets, never swapped out. */
   seedEntries?: DeckEntry[];
-  /** Build-around cards. Generator chooses appropriate quantities instead of locking current counts. */
-  focusEntries?: DeckEntry[];
+  /** Required build-arounds, one per Oracle identity. Unmarked counts are exact. */
+  focusEntries?: FocusEntry[];
   /** Soft-preferred cards: not forced into the deck but receive a strong score bonus so the optimizer is likely to pick them. */
   preferEntries?: DeckEntry[];
   /** With lock-exact seeding: allow the optimizer to drop up to N seed copies (lowest-scoring first), letting it swap them for better options. 0 = strict lock. */

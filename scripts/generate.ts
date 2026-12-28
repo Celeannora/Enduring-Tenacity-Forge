@@ -1,54 +1,49 @@
-/**
- * generate.ts — CLI deck generation with combo-aware scoring.
- *
- * This is the headless equivalent of pressing Generate in the app: it resolves
- * verified Commander Spellbook packages for the generator's own candidate pool,
- * feeds them into combo scoring, then runs the synchronous generator.
- *
- * Usage (from the repository root):
- *   npx tsx scripts/generate.ts --seed "Enduring Tenacity" --seed "Bloodthirsty Conqueror"
- *   npx tsx scripts/generate.ts --seed "Ygra, Eater of All" --archetype Combo --colors B
- *   npx tsx scripts/generate.ts --seed "Enduring Tenacity" --no-combos --out deck.txt
- *
- * Flags:
- *   --seed <name>        Repeatable. A card the deck must include.
- *   --seed-mode <mode>   "focus" pins seeds as focus entries (default), "seed"
- *                        locks them as seed entries.
- *   --archetype <name>   Generator archetype, default Midrange.
- *   --colors <letters>   Color identity, default derived from the seeds.
- *   --format <id>        Constructed format, default standard.
- *   --cards-jsonl <path> Scryfall Oracle bulk file.
- *   --no-combos          Skip combo discovery entirely (empty combo context).
- *   --online             Also query Commander Spellbook. Off by default: combo
- *                        discovery is offline using local Oracle text.
- *   --explore-colors     Also build every single-color extension and keep the most playable.
- *   --fitness [n]        Run n (default 250) fitness-search swaps that raise the modelled field win rate.
- *   --name <deck name>   Deck name for the Arena export header.
- *   --out <path>         Write the decklist here instead of stdout.
- */
-
+/** Headless combo-aware deck generation. Run with --help for usage. */
 import fs from "node:fs";
-import readline from "node:readline";
-import type { CardRecord, ScryfallCard } from "../src/lib/types";
-import type { DeckEntry } from "../src/lib/legality";
-import type { ConstructedFormat } from "../src/lib/formats";
-import type { GenerateOptions } from "../src/lib/generator/types";
-import { toCardRecord } from "../src/lib/scryfall";
+import { pathToFileURL } from "node:url";
+import { MACRO_LABELS, type MacroLabel } from "../src/lib/archetypeVocab";
+import { forDeckExport, printingSupport, type CardPlatform } from "../src/lib/cardPrinting";
+import { FORMAT_RULES, type ConstructedFormat } from "../src/lib/formats";
+import { maxCopiesForCard, validateDeck } from "../src/lib/legality";
+import type { ManaColor } from "../src/lib/types";
+import type { FocusEntry, GenerateOptions, GenerateResult } from "../src/lib/generator/types";
 import { generateDeck, generateDeckExploringColors } from "../src/lib/generator/generator";
 import { buildMetaProfile } from "../src/lib/meta/metaProfile";
 import { getGauntletSnapshot } from "../src/lib/engine/gauntletField";
 import { exportArena } from "../src/lib/deckExporter";
 import { buildComboSynergyContext } from "../src/lib/combos/comboContext";
+import { loadCardIndex, parseFormat, type CardIndex } from "./cardIndex";
 
-const DEFAULT_CARDS_JSONL = "/home/user/workspace/etf_runtime/downloads/oracle_cards.jsonl";
+const HELP = [
+  "Usage: npm run generate -- --cards-jsonl cards.jsonl --seed \"Enduring Tenacity\"",
+  "  --cards-jsonl <path>     Scryfall JSON Lines (or set ETF_CARDS_JSONL).",
+  "  --printings-jsonl <path> Additional printings and aliases by Oracle ID.",
+  "  --as-of YYYY-MM-DD       Printing cutoff (UTC today); legality comes from the file.",
+  "  --seed <name>            Repeatable. Bare name = auto; '2 Name' exact; '2+ Name' minimum.",
+  "  --seed-mode focus|seed   Focus (default) or locked seed (one if no count).",
+  "  --archetype <name>       " + MACRO_LABELS.join(", ") + " (default Midrange).",
+  "  --colors <letters>       WUBRG subset or C for colorless; defaults to seed identities.",
+  "  --format <id>            Non-commander constructed (default standard); legal rows only.",
+  "  --platform arena|any     Arena for Standard/Alchemy/Explorer/Historic/Timeless;",
+  "                           any otherwise. Any emits names, not an Arena compatibility claim.",
+  "  --no-combos              Skip combo discovery.",
+  "  --online | --offline     Allow Spellbook queries or use offline discovery (default).",
+  "  --explore-colors         Try one-color extensions; default keeps colors fixed.",
+  "  --fitness [n]            Standard only: model-based swaps (default 250).",
+  "  --name <deck name>       Title for the output.",
+  "  --out <path>             Write a validated decklist instead of stdout.",
+].join("\n");
 
 interface Args {
   seeds: string[];
   seedMode: "focus" | "seed";
-  archetype: string;
-  colors?: string;
+  archetype: MacroLabel;
+  colors?: ManaColor[];
   format: ConstructedFormat;
-  cardsJsonl: string;
+  platform?: CardPlatform;
+  cardsJsonl?: string;
+  printingsJsonl?: string;
+  asOf?: string;
   combos: boolean;
   online: boolean;
   exploreColors: boolean;
@@ -59,22 +54,15 @@ interface Args {
 
 function parseArgs(argv: string[]): Args {
   const args: Args = {
-    seeds: [],
-    seedMode: "focus",
-    archetype: "Midrange",
-    format: "standard",
-    cardsJsonl: DEFAULT_CARDS_JSONL,
-    combos: true,
-    online: false,
-    exploreColors: false,
-    fitness: 0,
-    name: "Generated Deck",
+    seeds: [], seedMode: "focus", archetype: "Midrange", format: "standard",
+    cardsJsonl: process.env.ETF_CARDS_JSONL, combos: true, online: false,
+    exploreColors: false, fitness: 0, name: "Generated Deck",
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     const next = () => {
       const value = argv[++i];
-      if (value === undefined) throw new Error(`${flag} requires a value`);
+      if (!value?.trim() || value.startsWith("--")) throw new Error(flag + " requires a value");
       return value;
     };
     switch (flag) {
@@ -85,81 +73,109 @@ function parseArgs(argv: string[]): Args {
         args.seedMode = mode;
         break;
       }
-      case "--archetype": args.archetype = next(); break;
-      case "--colors": args.colors = next().toUpperCase(); break;
-      case "--format": args.format = next() as ConstructedFormat; break;
+      case "--archetype": {
+        const value = next();
+        const label = MACRO_LABELS.find(a => a.toLowerCase() === value.toLowerCase());
+        if (!label) throw new Error("Unknown archetype: " + value);
+        args.archetype = label;
+        break;
+      }
+      case "--colors": {
+        const letters = next().toUpperCase();
+        if (!/^(?:[WUBRG]+|C)$/.test(letters)) throw new Error("Use WUBRG letters or C for --colors");
+        args.colors = letters === "C" ? [] : [...new Set(letters)] as ManaColor[];
+        break;
+      }
+      case "--format": args.format = parseFormat(next()); break;
+      case "--platform": {
+        const platform = next();
+        if (platform !== "arena" && platform !== "any") throw new Error("--platform must be arena or any");
+        args.platform = platform;
+        break;
+      }
       case "--cards-jsonl": args.cardsJsonl = next(); break;
+      case "--printings-jsonl": args.printingsJsonl = next(); break;
+      case "--as-of": args.asOf = next(); break;
       case "--no-combos": args.combos = false; break;
       case "--online": args.online = true; break;
+      case "--offline": args.online = false; break;
       case "--explore-colors": args.exploreColors = true; break;
       case "--fitness": args.fitness = /^\d+$/.test(argv[i + 1] ?? "") ? Number(argv[++i]) : 250; break;
       case "--name": args.name = next(); break;
-      case "--offline": break; // default; accepted for backwards compatibility
       case "--out": args.out = next(); break;
-      default: throw new Error(`Unknown flag: ${flag}`);
+      default: throw new Error("Unknown flag: " + flag);
     }
   }
+  if (FORMAT_RULES[args.format].usesCommander) throw new Error("Commander formats require commander validation, not supported by this CLI");
+  if (!Number.isSafeInteger(args.fitness)) throw new Error("Invalid --fitness iteration count");
+  if (args.fitness > 0 && args.format !== "standard") throw new Error("--fitness requires the Standard field");
+  if (!args.cardsJsonl) throw new Error("Supply --cards-jsonl or set ETF_CARDS_JSONL");
   return args;
 }
 
-async function loadPool(path: string, wanted: Set<string>): Promise<{ pool: CardRecord[]; profilePool: CardRecord[]; byName: Map<string, CardRecord> }> {
-  const pool: CardRecord[] = [];
-  const profilePool: CardRecord[] = [];
-  const byName = new Map<string, CardRecord>();
-  const rl = readline.createInterface({ input: fs.createReadStream(path) });
-  const importedAt = new Date(0).toISOString();
-  for await (const line of rl) {
-    if (!line.trim()) continue;
-    const raw = JSON.parse(line) as ScryfallCard;
-    if (raw.legalities?.standard === "legal") profilePool.push(toCardRecord(raw, importedAt));
-    if (raw.legalities?.standard !== "legal" || !raw.arena_id) continue;
-    // Universes Beyond sets whose paper codes differ from the Arena import codes.
-    if (["spm", "msh", "trk", "trc", "mdd"].includes(String(raw.set).toLowerCase())) continue;
-    if (raw.games && !raw.games.includes("arena")) continue;
-    const record = toCardRecord(raw, importedAt);
-    pool.push(record);
-    const name = record.name.toLocaleLowerCase();
-    if (wanted.has(name)) byName.set(name, record);
+export function parseSeed(input: string, index: CardIndex, mode: Args["seedMode"] = "focus"): FocusEntry {
+  const text = input.trim();
+  // Some actual card names start with a number. Resolve them before splitting.
+  const prefix = index.hasName(text) ? null : /^(\d+)(\+|x)?\s+(.+)$/i.exec(text);
+  const card = index.resolve(prefix?.[3] ?? text);
+  const quantity = prefix ? Number(prefix[1]) : 1;
+  const maximum = Math.min(maxCopiesForCard(card, index.format), FORMAT_RULES[index.format].defaultMainboardSize);
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > maximum) {
+    throw new Error(card.name + ": requested copies must be an integer from 1 to " + maximum);
   }
-  return { pool, profilePool, byName };
+  const minimum = prefix?.[2] === "+";
+  if (mode === "seed" && minimum) throw new Error("Minimum counts require --seed-mode focus");
+  return {
+    board: "main", card, quantity,
+    quantityMode: minimum ? "minimum" : prefix || mode === "seed" ? "exact" : "auto",
+    quantityLocked: mode === "seed",
+  };
 }
 
-function deckCounts(entries: DeckEntry[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.board !== "main") continue;
-    counts.set(entry.card.name, (counts.get(entry.card.name) ?? 0) + entry.quantity);
+/** Both the generator report and the exact rows going to disk must be valid. */
+export function exportGeneratedDeck(result: GenerateResult, index: CardIndex, name: string): string {
+  if (/[\r\n]/.test(name)) throw new Error("Deck name must be a single line");
+  if (!result.validation?.legal || result.validation.violations.length) {
+    const errors = result.validation?.violations.map(v => v.rule + ": " + v.message).join("; ");
+    throw new Error("Refusing invalid deck export: " + (errors || "no passing validation report"));
   }
-  return counts;
+  const nameOnly = new Set<string>();
+  const entries = result.entries.map(entry => {
+    const card = index.resolve(entry.card.name);
+    if (card.oracleId !== entry.card.oracleId) throw new Error("Unresolved card identity: " + entry.card.name);
+    if (index.platform === "arena" && printingSupport(card, index.asOf) === "name-only") nameOnly.add(card.name);
+    return { ...entry, card: forDeckExport(card, index.platform, index.asOf) };
+  });
+  const checked = validateDeck(entries, index.format);
+  if (!checked.legal || checked.mainCount !== FORMAT_RULES[index.format].defaultMainboardSize ||
+      checked.mainCount !== result.validation.mainCount || checked.sideCount !== result.validation.sideCount) {
+    throw new Error("Refusing invalid deck export: " + (checked.violations.map(v => v.message).join("; ") || "unexpected deck size"));
+  }
+  if (nameOnly.size) console.error("Warning: Arena printing unverified; exporting names only: " + [...nameOnly].join(", "));
+  return exportArena({
+    name, mainboard: entries.filter(e => e.board === "main"), sideboard: entries.filter(e => e.board === "side"),
+  });
 }
 
 async function main(): Promise<void> {
-  const args = parseArgs(process.argv.slice(2));
-  const wanted = new Set(args.seeds.map((name) => name.toLocaleLowerCase()));
-  const { pool, profilePool, byName } = await loadPool(args.cardsJsonl, wanted);
-
-  const seeds: DeckEntry[] = [];
-  for (const name of args.seeds) {
-    const card = byName.get(name.toLocaleLowerCase());
-    if (!card) {
-      console.error(`Seed not found in the Arena Standard pool: ${name}`);
-      process.exitCode = 1;
-      return;
-    }
-    seeds.push({ card, quantity: 1, board: "main" });
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(HELP);
+    return;
   }
-
-  const colors = args.colors
-    ? [...args.colors]
-    : [...new Set(seeds.flatMap((entry) => JSON.parse(entry.card.colorsJson ?? "[]") as string[]))];
+  const args = parseArgs(argv);
+  const platform = args.platform ?? (["standard", "alchemy", "explorer", "historic", "timeless"].includes(args.format) ? "arena" : "any");
+  const index = await loadCardIndex(args.cardsJsonl, args.format, platform, args.asOf, args.printingsJsonl);
+  const { formatPool: pool, profilePool } = index;
+  const seeds = args.seeds.map(text => parseSeed(text, index, args.seedMode));
+  if (!pool.length) throw new Error("No eligible " + args.format + " cards for platform " + platform);
+  if (new Set(seeds.map(e => e.card.oracleId)).size < seeds.length) {
+    throw new Error("Specify each seed once; use 'N Name' for an explicit quantity");
+  }
+  const colors = args.colors ?? [...new Set(seeds.flatMap(e => JSON.parse(e.card.colorIdentityJson) as ManaColor[]))];
   const options: GenerateOptions = {
-    engine: "offline",
-    format: args.format,
-    archetype: args.archetype,
-    colors: colors.length > 0 ? colors : ["C"],
-    ...(args.seedMode === "focus"
-      ? { focusEntries: seeds }
-      : { seedEntries: seeds }),
+    engine: "offline", format: args.format, archetype: args.archetype, colors,
+    ...(args.seedMode === "focus" ? { focusEntries: seeds } : { seedEntries: seeds }),
   };
 
   if (args.format === "standard") {
@@ -168,7 +184,8 @@ async function main(): Promise<void> {
     console.error(options.metaProfile ? "Field profile: built from the bundled Bo1 gauntlet" : "Field profile: unavailable");
   }
 
-  console.error(`Pool: ${pool.length} Arena ${args.format} cards; seeds: ${seeds.map((s) => s.card.name).join(", ") || "none"}`);
+  console.error(`Pool: ${pool.length} ${platform} ${args.format} cards as of ${index.asOf}; seeds: ${seeds.map((s) => s.card.name).join(", ") || "none"}`);
+  if (platform === "any") console.error("Printing platform unrestricted; output does not imply Arena support.");
 
   if (args.combos) {
     const context = await buildComboSynergyContext(options, pool, {
@@ -192,18 +209,16 @@ async function main(): Promise<void> {
   if (args.exploreColors) {
     const explored = generateDeckExploringColors(options, pool);
     result = explored.result;
-    for (const e of explored.explored) console.error(`Explored ${e.colors.join("")}: ${e.issues} playability issue(s), score ${e.deckScore.toFixed(0)}${e.chosen ? " (chosen)" : ""}`);
+    for (const e of explored.explored) console.error(`Explored ${e.colors.join("") || "C"}: ${e.legal ? `${e.issues} playability issue(s), score ${e.deckScore.toFixed(0)}` : "invalid"}${e.chosen ? " (chosen)" : ""}`);
   } else {
     result = generateDeck(options, pool);
   }
-  const mainEntries = result.entries.filter((entry) => entry.board === "main");
-  const counts = deckCounts(mainEntries);
-  const total = [...counts.values()].reduce((sum, quantity) => sum + quantity, 0);
+  const decklist = exportGeneratedDeck(result, index, args.name);
+  const total = result.validation?.mainCount;
   const comboReasoning = result.diagnostics.reasoning.filter((line) => /combo|playability|interaction/i.test(line));
   for (const line of comboReasoning) console.error(`Reasoning: ${line}`);
   console.error(`Deck: ${total} cards, deck score ${result.diagnostics.deckScore.toFixed(0)}`);
 
-  const decklist = exportArena({ name: args.name, mainboard: mainEntries.map((e) => ({ quantity: e.quantity, card: e.card })), sideboard: [] });
   if (args.out) {
     fs.writeFileSync(args.out, `${decklist}\n`);
     console.error(`Wrote ${args.out}`);
@@ -212,7 +227,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

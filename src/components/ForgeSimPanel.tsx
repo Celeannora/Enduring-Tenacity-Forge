@@ -28,7 +28,7 @@ import {
   type GauntletMode,
   type MatchupOutcome,
 } from "../lib/engine";
-import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
+import { useDeckStore, useMainboardEntries, useSideboardEntries, type DeckState } from "../store/deckStore";
 import { IconAlert, IconCheck, IconChevron, IconClose, IconPlus } from "./ui/icons";
 import { appLog } from "../lib/appLog";
 import { MatchReview } from "./MatchReview";
@@ -38,9 +38,10 @@ import { useCustomOpponents, isCustomOpponent } from "../lib/customOpponents";
 import { deckSignature, useTestStore, type Scope, type RunSummary, type TrialChange } from "../store/testStore";
 import { DEFAULT_TUNER_SETTINGS, extractGames, reportFromRuns, type EvidenceRun } from "../lib/feedback/deckFeedback";
 import { compareRates, failedAdds, useEvidence } from "../lib/feedback/evidenceLedger";
-import { DEFAULT_AUTOLOOP, runAutoLoop, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult, type Measurement } from "../lib/autoloop/autoloop";
+import { DEFAULT_AUTOLOOP, runAutoLoop, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult } from "../lib/autoloop/autoloop";
+import { completeMeasurement, measurementFromMatchups, type Measurement, type PromotionDecision } from "../lib/autoloop/promotion";
 import { buildCandidates } from "../lib/autoloop/candidates";
-import { optimizeDeckChampionship, runMultiSeedChampionship } from "../lib/autoloop/championship";
+import { applyTrialChanges, effectiveSeed, optimizeDeckChampionship, runMultiSeedChampionship } from "../lib/autoloop/championship";
 import type { OpponentArchetypeSummary } from "../lib/autoloop/packages";
 import { parseDecklistText } from "../lib/deckParser";
 import { AutoImprovePanel } from "./AutoImprovePanel";
@@ -50,7 +51,7 @@ import {
   type ChampionshipRunConfig,
   type ResolvedVariantExport,
 } from "./ChampionshipPanel";
-import type { DeckEntry } from "../lib/legality";
+import { validateDeck, type DeckEntry } from "../lib/legality";
 
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
 /** Measured seconds per game on this computer, remembered between visits. */
@@ -65,17 +66,62 @@ function saveSpeed(sec: number) {
 /** Matchups can finish out of order when several engines run; keep the opponent order. */
 const inOrder = (list: readonly MatchupOutcome[], order: readonly { id: string }[]) =>
   [...list].sort((a, b) => order.findIndex((x) => x.id === a.archetypeId) - order.findIndex((x) => x.id === b.archetypeId));
-const toMatchupGames = (o: MatchupOutcome) => ({ archetypeId: o.archetypeId, name: o.name, metaShare: o.metaShare, games: o.run.gameRecords ?? [] });
+const toMatchupGames = (o: MatchupOutcome) => ({
+  archetypeId: o.archetypeId, name: o.name, metaShare: o.metaShare,
+  games: o.run.gameRecords?.filter((game) => !game.review?.truncated) ?? [],
+});
 const deckRecord = (entries: readonly DeckEntry[]) => Object.fromEntries(entries.filter((e) => e.board === "main").map((e) => [e.card.oracleId, e.quantity]));
-/** Main deck after applying changes; new cards need their record in the change. */
-function withChanges(entries: readonly DeckEntry[], changes: readonly TrialChange[]): DeckEntry[] {
-  const out = entries.filter((e) => e.board === "main").map((e) => ({ ...e }));
-  for (const c of changes) {
-    const e = out.find((x) => x.card.oracleId === c.oracleId);
-    if (e) e.quantity += c.delta;
-    else if (c.card && c.delta > 0) out.push({ card: c.card, quantity: c.delta, board: "main" });
+/** Deck edits replace the entries/pins arrays in the store. Ignore unrelated saves. */
+function sameEditor(a: DeckState, b: DeckState) {
+  return a.activeDeckId === b.activeDeckId && a.entries === b.entries && a.pins === b.pins &&
+    a.format === b.format && a.deckName === b.deckName;
+}
+
+function checkEditor(start: DeckState, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!sameEditor(start, useDeckStore.getState())) {
+    throw new Error("The active deck changed during testing. No changes were applied.");
   }
-  return out.filter((e) => e.quantity > 0);
+}
+
+/** Atomic validation preserves deck identity, pins, and a single exact undo snapshot. */
+function applyList(entries: DeckEntry[], name?: string) {
+  const state = useDeckStore.getState();
+  const checked = state.applyGeneratedDeck(entries, state.format, name);
+  if (!checked.legal) throw new Error(checked.violations.map((v) => v.message).join(" "));
+  return useDeckStore.getState();
+}
+
+function useListUndo() {
+  const [applied, setApplied] = useState<DeckState | null>(null);
+  const canRestore = useDeckStore((s) => !!applied && sameEditor(applied, s) && !!s.previousVersion);
+  const restore = () => {
+    const current = useDeckStore.getState();
+    if (!applied || !sameEditor(applied, current) || useTestStore.getState().running) return;
+    current.restorePreviousVersion();
+    setApplied(null);
+  };
+  return { canRestore, restore, setApplied };
+}
+
+function saveChallenge(start: DeckState, finalist: DeckEntry[], decision: PromotionDecision) {
+  const original = start.entries.filter((e) => e.board === "main");
+  const before = deckRecord(original), after = deckRecord(finalist);
+  const cards = new Map([...original, ...finalist].map(({ card }) => [card.oracleId, card.name]));
+  const changes = Array.from(cards, ([oracleId, name]) => ({
+    oracleId, name, delta: (after[oracleId] ?? 0) - (before[oracleId] ?? 0),
+  })).filter((c) => c.delta !== 0);
+  const { base, variant, diff, ci95, status } = decision;
+  useEvidence.getState().addTrial(start.activeDeckId, {
+    at: Date.now(), changes, diff, ci95,
+    base: { wins: base.wins, losses: base.losses },
+    variant: { wins: variant.wins, losses: variant.losses },
+    outcome: status === "promoted" ? "kept" : status === "rejected" ? "reverted" : "inconclusive",
+    promotion: {
+      baseSignature: deckSignature(original), variantSignature: deckSignature(finalist),
+      sideSignature: deckSignature(start.entries.filter((e) => e.board === "side")), decision,
+    },
+  });
 }
 
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? "n/a" : `${(n * 100).toFixed(0)}%`);
@@ -428,7 +474,7 @@ export function ForgeSimPanel() {
     if (!engine || running || results.length === 0 || !tested) return;
     const opponents = results.map((o) => o.archetypeId);
     const perMatchup = tested.games;
-    const variantEntries = withChanges(mainEntries, changes);
+    const variantEntries = applyTrialChanges(mainEntries, changes);
     const baseSignature = deckSignature(mainEntries);
     const deckId = activeDeckId;
     const at = Date.now();
@@ -526,8 +572,7 @@ export function ForgeSimPanel() {
 
   // ── Auto-improve: test, swap, retest until the chosen win rate ──
   const [autoBusy, setAutoBusy] = useState(false);
-  const [autoRestorable, setAutoRestorable] = useState(false);
-  const autoBefore = useRef<DeckEntry[] | null>(null);
+  const autoUndo = useListUndo();
   const noForge = useRef<Set<string>>(new Set());
 
   const runAuto = async (opts: AutoLoopOptions, onEvent: (e: AutoLoopEvent) => void): Promise<AutoLoopResult> => {
@@ -536,16 +581,21 @@ export function ForgeSimPanel() {
     const { selected: pickedIds } = useTestStore.getState();
     const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
     if (chosen.length === 0) return fail("Choose at least one opponent.");
-    const deckId = activeDeckId;
+    const start = useDeckStore.getState();
+    const deckId = start.activeDeckId;
     const ctrl = new AbortController();
-    autoBefore.current = useDeckStore.getState().entries.map((e) => ({ ...e }));
-    setAutoRestorable(false);
     setAutoBusy(true); setRunning(true); setError(null); setAbort(ctrl);
     appLog.info("test", `Auto-improve started: target ${Math.round(opts.target * 100)}%, up to ${opts.maxRounds} rounds.`, `${chosen.length} opponents`);
-    const mainNow = () => useDeckStore.getState().entries.filter((e) => e.board === "main");
-    const sideNow = () => useDeckStore.getState().entries.filter((e) => e.board === "side");
-    type AutoRun = { entries: DeckEntry[]; done: MatchupOutcome[] };
-    const box: { last: AutoRun | null; current: AutoRun | null } = { last: null, current: null };
+    const original = start.entries.filter((e) => e.board === "main");
+    const side = start.entries.filter((e) => e.board === "side");
+    let staged = original;
+    type AutoRun = { entries: DeckEntry[]; done: MatchupOutcome[]; games: number };
+    // A variant and the incumbent can be measured back-to-back. Preserve their
+    // identities without retaining every screened candidate's full game logs.
+    const runs = new WeakMap<Measurement, AutoRun>();
+    let current: Measurement | undefined;
+    let finalChallenge = false;
+    let seed = Math.floor(Math.random() * 0x100000000);
     try {
       const decks = await resolveGauntletDecks(chosen, lookupCards);
       const allOppNames = [...new Set(chosen.flatMap((a) => a.main.map((c) => c.name)))];
@@ -556,40 +606,51 @@ export function ForgeSimPanel() {
         const front = r.name.split(" // ")[0];
         if (!oppCardByName.has(front)) oppCardByName.set(front, r);
       }
-      const measure = async (changes: readonly TrialChange[], games: number): Promise<Measurement> => {
-        const entries = withChanges(mainNow(), changes);
+      const measureList = async (entries: DeckEntry[], games: number): Promise<Measurement> => {
+        checkEditor(start, ctrl.signal);
         const deck = toEngineDeck({
-          name: deckName || "My deck",
-          mainboard: entries.map((e) => ({ quantity: e.quantity, card: e.card })),
-          sideboard: sideNow().map((e) => ({ quantity: e.quantity, card: e.card })),
+          name: start.deckName || "My deck", mainboard: entries, sideboard: side,
         });
-        const done: MatchupOutcome[] = [];
-        await runGauntlet(engine, deck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
-          ...runOptions(), games, seed: Math.floor(Math.random() * 0xffffffff) >>> 0, aiProfile,
-          signal: ctrl.signal, onProgress: setProgress, onMatchup: (o) => { done.push(o); },
+        // runGauntlet offsets each opponent seed by 7919. Reserve a whole
+        // non-overlapping block per call, including the two independent arms.
+        const block = seed;
+        seed = effectiveSeed(seed, chosen.length);
+        const done = await runGauntlet(engine, deck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
+          ...runOptions(), earlyStop: false, games, seed: block, aiProfile,
+          signal: ctrl.signal, onProgress: setProgress,
         });
-        if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
-        const ordered = inOrder(done, chosen);
-        // Withheld matchups (unsupported cards, no decided games) never feed a keep decision.
-        const usable = ordered.filter((o) => o.assessment.status !== "withheld" && o.run.winRate !== null);
-        const wins = usable.reduce((n, o) => n + o.run.wins, 0), losses = usable.reduce((n, o) => n + o.run.losses, 0);
-        afterRun(deckId, entries, deckSignature(entries), ordered);
-        box.last = { entries, done: ordered };
-        if (changes.length === 0) box.current = box.last;
-        const rate = summarizeGauntlet(ordered).weightedWinRate;
-        if (wins + losses === 0 || rate === null) throw new Error("Every matchup was withheld, so there is nothing to compare. Check that Forge supports the deck's cards and try again.");
-        return { wins, losses, rate };
+        checkEditor(start, ctrl.signal);
+        const measurement = measurementFromMatchups(done.map(({ archetypeId, metaShare, run, assessment }, index) => ({
+          archetypeId, metaShare, wins: run.wins, losses: run.losses, draws: run.draws,
+          withheld: assessment.status === "withheld" || run.stoppedEarly || run.timeouts > 0 || run.games !== games ||
+            run.seed !== effectiveSeed(block, index) || run.aiProfile !== aiProfile,
+        })));
+        runs.set(measurement, { entries, done, games });
+        // Do not feed the final challenge back into the tuning evidence pool.
+        if (!finalChallenge && completeMeasurement(measurement, games, chosen.length)) {
+          afterRun(deckId, entries, deckSignature(entries), done);
+        }
+        return measurement;
       };
       const result = await runAutoLoop({
-        measure,
+        opponentCount: chosen.length,
+        async measure(changes, games) {
+          const measured = await measureList(changes.length ? applyTrialChanges(staged, changes) : staged, games);
+          if (!changes.length) current = measured;
+          return measured;
+        },
+        measureOriginal(games) {
+          finalChallenge = true;
+          return measureList(original, games);
+        },
         signal: ctrl.signal,
         onEvent: (e) => { onEvent(e); if (e.kind === "kept" || e.kind === "verify") appLog.info("test", e.text); },
         async propose({ count, tried }) {
-          const main = mainNow();
+          checkEditor(start, ctrl.signal);
+          const main = staged;
           const ev = useEvidence.getState().decks[deckId];
           const report = reportFromRuns(ev?.runs ?? [], main, { kind: "meta" });
-          const st = useDeckStore.getState();
-          const latestByArch = new Map((box.current?.done ?? []).map((o) => [o.archetypeId, o.run.winRate]));
+          const latestByArch = new Map(current?.matchups?.map((m) => [m.archetypeId, m.wins / (m.wins + m.losses)]));
           const oppSummaries: OpponentArchetypeSummary[] = chosen.map((a) => ({
             id: a.id,
             name: a.name,
@@ -600,10 +661,18 @@ export function ForgeSimPanel() {
               return { qty: c.qty, oracleText: rec?.oracleText, typeLine: rec?.typeLine, cmc: rec?.cmc };
             }),
           }));
-          const cands = await buildCandidates({
-            report, main, format: st.format, pins: st.pins, protect: new Set(ev?.seeds ?? []),
+          const proposed = await buildCandidates({
+            report, main, format: start.format, pins: start.pins, protect: new Set(ev?.seeds ?? []),
             exclude: new Set([...failedAdds(ev), ...noForge.current]), tried, count, settings: DEFAULT_TUNER_SETTINGS,
             includeUntagged: opts.includeUntagged, opponents: oppSummaries,
+          });
+          // Discovery sees only the main deck. Check the whole proposed list
+          // before probing Forge, including boosts to cards also in the sideboard.
+          const cands = proposed.filter(({ changes }) => {
+            const candidate = applyTrialChanges(main, changes);
+            const counts = deckRecord(candidate);
+            return Object.entries(start.pins).every(([id, qty]) => counts[id] === qty) &&
+              validateDeck([...candidate, ...side], start.format).legal;
           });
           // Never test a swap that adds a card Forge cannot play: the engine would drop it silently.
           const adds = new Map<string, CardRecord>();
@@ -616,33 +685,39 @@ export function ForgeSimPanel() {
           } catch { /* if the check fails, keep the candidates */ }
           return cands.filter((c) => !c.changes.some((ch) => ch.delta > 0 && noForge.current.has(ch.oracleId)));
         },
-        keep(c, confirm, base) {
-          for (const ch of c.changes) {
-            const st = useDeckStore.getState();
-            const e = st.entries.find((x) => x.board === "main" && x.card.oracleId === ch.oracleId);
-            if (!e && ch.card) st.addCard(ch.card, "main");
-            useDeckStore.getState().setQuantity(ch.oracleId, "main", Math.max(0, (e?.quantity ?? 0) + ch.delta));
-          }
-          const at = Date.now();
-          const cmp = compareRates(base, confirm);
-          addTrial(deckId, { at, changes: c.changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })), base, variant: { wins: confirm.wins, losses: confirm.losses }, diff: cmp.diff, ci95: cmp.ci95, outcome: "kept" });
-          box.current = box.last;
-          setAutoRestorable(true);
-        },
-        reject(c, confirm, base) {
-          const cmp = compareRates(base, confirm);
-          addTrial(deckId, { at: Date.now(), changes: c.changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })), base, variant: { wins: confirm.wins, losses: confirm.losses }, diff: cmp.diff, ci95: cmp.ci95, outcome: "reverted" });
+        keep(_candidate, confirm) {
+          const snapshot = runs.get(confirm);
+          if (!snapshot) throw new Error("Missing candidate evidence.");
+          staged = snapshot.entries;
+          current = confirm;
         },
       }, opts);
-      const cur = box.current;
+      if (result.reason === "cancelled" || result.reason === "error" || result.reason === "time") {
+        appLog.info("test", `Auto-improve stopped: ${result.error ?? result.reason}. No changes applied.`);
+        return result;
+      }
+      checkEditor(start, ctrl.signal);
+      const decision = result.validation;
+      const promoted = decision?.status === "promoted";
+      const selected = decision ? (promoted ? decision.variant : decision.base) : current;
+      const cur = selected && runs.get(selected);
+      if (decision) {
+        if (runs.get(decision.base)?.entries !== original || runs.get(decision.variant)?.entries !== staged ||
+            promoted !== (result.kept.length > 0)) throw new Error("The final comparison does not match the staged lists.");
+        if (promoted) autoUndo.setApplied(applyList([...staged, ...side]));
+        saveChallenge(start, staged, decision);
+      }
+      // Never label an exploratory candidate or incomplete field as the active deck.
+      if (!cur || !selected || !completeMeasurement(selected, cur.games, chosen.length) ||
+          cur.entries !== (promoted ? staged : original)) return result;
+      const scope = promoted ? "Auto-improve: verified list" : decision ? "Auto-improve: original list" : "Auto-improve: exploratory";
       if (cur && cur.done.length > 0) {
         const signature = deckSignature(cur.entries);
         setResults(cur.done);
-        setTested({ signature, at: new Date(), scope: "Auto-improve", games: opts.confirmGames, opponents: chosen.length, deckId });
+        setTested({ signature, at: new Date(), scope, games: cur.games, opponents: chosen.length, deckId });
         recordRun(deckId, {
-          at: Date.now(), signature, scope: "Auto-improve",
-          wins: cur.done.reduce((n, o) => n + o.run.wins, 0), losses: cur.done.reduce((n, o) => n + o.run.losses, 0),
-          weightedWinRate: summarizeGauntlet(cur.done).weightedWinRate,
+          at: Date.now(), signature, scope,
+          wins: selected.wins, losses: selected.losses, weightedWinRate: selected.rate,
           matchups: cur.done.map((o) => ({ id: o.archetypeId, name: o.name, wins: o.run.wins, losses: o.run.losses })),
           changes: result.kept.map((k) => k.label),
         });
@@ -657,17 +732,9 @@ export function ForgeSimPanel() {
       setAutoBusy(false); setRunning(false); setProgress(null); setAbort(null);
     }
   };
-  const restoreAuto = () => {
-    const before = autoBefore.current;
-    if (!before) return;
-    try { useDeckStore.getState().importEntries(before, true); } catch (e) { appLog.error("deck", "Could not restore the earlier list.", e); return; }
-    setAutoRestorable(false);
-    appLog.info("deck", "Restored the list from before auto-improve.");
-  };
-
   const [champBusy, setChampBusy] = useState(false);
-  const [champRestorable, setChampRestorable] = useState(false);
-  const champBefore = useRef<DeckEntry[] | null>(null);
+  const champUndo = useListUndo();
+  const benchmarkSource = useRef<DeckState | null>(null);
 
   const fallbackCardRecord = (name: string, setCode?: string, collectorNumber?: string): CardRecord => ({
     id: `syn-${name}`,
@@ -718,12 +785,13 @@ export function ForgeSimPanel() {
     if (chosen.length === 0) throw new Error("Choose at least one opponent above.");
 
     const ctrl = new AbortController();
+    const start = useDeckStore.getState();
     setChampBusy(true); setRunning(true); setError(null); setAbort(ctrl);
     try {
       const oppDecks = await resolveGauntletDecks(chosen, lookupCards);
       const opponents = chosen.map((a) => ({ archetype: a, deck: oppDecks.get(a.id)! }));
 
-      const curEntries = useDeckStore.getState().entries;
+      const curEntries = start.entries;
       const activeMain = curEntries.filter((e) => e.board === "main");
       const activeSide = curEntries.filter((e) => e.board === "side");
       const activeName = deckName || "Active Deck";
@@ -786,7 +854,9 @@ export function ForgeSimPanel() {
           onLog(`[${ev.entrantName}] seed ${ev.seedIndex + 1}/${ev.totalSeeds} (${ev.seed}): ${ev.wins}-${ev.losses}`);
         },
       });
-      appLog.success("test", `Championship finished: #1 ${standings[0]?.name ?? activeName}.`);
+      checkEditor(start, ctrl.signal);
+      benchmarkSource.current = start;
+      appLog.success("test", `Exploratory championship finished: #1 ${standings[0]?.name ?? activeName}.`);
       return { standings, exports };
     } finally {
       setChampBusy(false); setRunning(false); setProgress(null); setAbort(null);
@@ -801,8 +871,6 @@ export function ForgeSimPanel() {
 
     const ctrl = new AbortController();
     const st = useDeckStore.getState();
-    champBefore.current = st.entries.map((e) => ({ ...e }));
-    setChampRestorable(false);
     setChampBusy(true); setRunning(true); setError(null); setAbort(ctrl);
     try {
       const oppDecks = await resolveGauntletDecks(chosen, lookupCards);
@@ -839,14 +907,23 @@ export function ForgeSimPanel() {
         confirmSeeds: cfg.seeds,
         gamesPerOpponentPerSeed: cfg.gamesPerSeed,
         concurrency: runOptions().concurrency,
+        aiProfile,
+        perGameTimeoutSec: runOptions().perGameTimeoutSec,
         signal: ctrl.signal,
         onProgress: onLog,
-        onPromotion: (_promo, nextMain) => {
-          useDeckStore.getState().importEntries([...nextMain, ...activeSide], true);
-          setChampRestorable(true);
-        },
       });
 
+      checkEditor(st, ctrl.signal);
+      if (result.holdout) {
+        const finalist = result.provisionalPromotions.reduce((main, p) => applyTrialChanges(main, p.changes), activeMain);
+        if (result.holdout.status === "promoted") {
+          if (!result.promotions.length || deckSignature(finalist) !== deckSignature(result.championMain)) {
+            throw new Error("The championship finalist does not match the verified list.");
+          }
+          champUndo.setApplied(applyList([...result.championMain, ...activeSide]));
+        }
+        saveChallenge(st, finalist, result.holdout);
+      }
       const championExport: ResolvedVariantExport = {
         id: result.championStanding.id,
         name: activeName,
@@ -861,19 +938,13 @@ export function ForgeSimPanel() {
   };
 
   const applyChampVariant = (variant: ResolvedVariantExport) => {
-    champBefore.current = useDeckStore.getState().entries.map((e) => ({ ...e }));
-    useDeckStore.getState().importEntries([...variant.main, ...variant.side], true);
-    if (variant.name) useDeckStore.getState().setDeckName(variant.name);
-    setChampRestorable(true);
+    if (!benchmarkSource.current || !sameEditor(benchmarkSource.current, useDeckStore.getState()) || useTestStore.getState().running) {
+      setError("The deck changed or another test started. Benchmark again before loading a variant.");
+      return;
+    }
+    try { champUndo.setApplied(applyList([...variant.main, ...variant.side], variant.name)); }
+    catch (e) { setError((e as Error).message); return; }
     appLog.info("deck", `Loaded "${variant.name}" from Championship standings.`);
-  };
-
-  const restoreChamp = () => {
-    const before = champBefore.current;
-    if (!before) return;
-    try { useDeckStore.getState().importEntries(before, true); } catch (e) { appLog.error("deck", "Could not restore pre-championship deck.", e); return; }
-    setChampRestorable(false);
-    appLog.info("deck", "Restored the decklist from before the Championship run.");
   };
 
   // Matchups that stopped early played fewer games than planned.
@@ -882,7 +953,7 @@ export function ForgeSimPanel() {
   const doneGames = measured.games + (progress?.gamesCompleted ?? 0);
   const remainingMin = running ? minutesFor(Math.max(0, totalGames - doneGames), Math.max(1, selected.length - results.length)) : 0;
   const lowMemory = pool ? lowMemoryFor(wantEngines, pool) : false;
-  const deckChanged = tested !== null && results.length > 0 && tested.signature !== deckSignature(mainEntries);
+  const deckChanged = tested !== null && results.length > 0 && (tested.deckId !== activeDeckId || tested.signature !== deckSignature(mainEntries));
   const verdicts = results.map((o) => ({ o, v: verdictOf(o) }));
   const decided = results.reduce((acc, o) => ({ w: acc.w + o.run.wins, l: acc.l + o.run.losses }), { w: 0, l: 0 });
   const allClose = verdicts.length > 0 && verdicts.every(({ v }) => v === "close" || v === "none");
@@ -894,7 +965,7 @@ export function ForgeSimPanel() {
   const latest = runs.at(-1) && tested && runs.at(-1)!.signature === tested.signature ? runs.at(-1)! : null;
   const previous = latest && runs.length >= 2 ? runs.at(-2)! : null;
   // The changes behind the latest run can be undone while the deck is still that version.
-  const canUndo = !!latest?.changeSet?.length && !running && latest.signature === deckSignature(mainEntries);
+  const canUndo = !!latest?.changeSet?.length && !running && !deckChanged && latest.signature === deckSignature(mainEntries);
   const undoLatest = async () => {
     if (!latest?.changeSet) return;
     for (const c of latest.changeSet) {
@@ -1134,12 +1205,12 @@ export function ForgeSimPanel() {
               busy={autoBusy}
               otherRunning={running && !autoBusy}
               opponents={selected.length}
-              gamesPerRound={selected.length * (DEFAULT_AUTOLOOP.candidatesPerRound * DEFAULT_AUTOLOOP.screenGames + DEFAULT_AUTOLOOP.confirmTop * DEFAULT_AUTOLOOP.confirmGames)}
+              gamesPerRound={selected.length * (DEFAULT_AUTOLOOP.candidatesPerRound * DEFAULT_AUTOLOOP.screenGames + 2 * DEFAULT_AUTOLOOP.confirmTop * DEFAULT_AUTOLOOP.confirmGames)}
               minutesFor={(n) => minutesFor(n, selected.length)}
               onStart={runAuto}
               onStop={() => abortCtrl?.abort()}
-              onRestore={restoreAuto}
-              canRestore={autoRestorable}
+              onRestore={autoUndo.restore}
+              canRestore={autoUndo.canRestore}
             />
           )}
 
@@ -1149,14 +1220,14 @@ export function ForgeSimPanel() {
               busy={champBusy}
               otherRunning={running && !champBusy}
               opponents={selected.length}
-              fieldLabel={resolvedMode === "bo1" ? "MTG Arena Bo1" : "Tournament Bo3"}
+              fieldLabel={resolvedMode === "bo1" ? "MTG Arena Bo1" : "Bo3 lists (pre-sideboard games)"}
               minutesFor={(n) => minutesFor(n, selected.length)}
               onRunBenchmark={runChampBenchmark}
               onRunOptimize={runChampOptimize}
               onStop={() => abortCtrl?.abort()}
               onApplyVariant={applyChampVariant}
-              onRestore={restoreChamp}
-              canRestore={champRestorable}
+              onRestore={champUndo.restore}
+              canRestore={champUndo.canRestore}
             />
           )}
 

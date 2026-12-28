@@ -1,29 +1,83 @@
-# Auto-improve
+# Auto-improve and Championship
 
-Auto-improve (Test tab, under the matchup setup) tests the deck, tries one-for-one card swaps, keeps the ones that win clearly, and repeats until the deck reaches a win rate the user types in.
+Open **Test**, choose opponents and look below the matchup settings.
+**Auto-improve** searches for card swaps. **Championship** can compare lists
+or optimize one. Both optimizers test changes on a working copy and make at
+most one change to the editor: applying the complete winning list.
 
-## What the user sets
+## Set a goal
 
-- Target win rate, 50 to 95 percent. This is the meta-weighted win rate in Forge AI-versus-AI games over the opponents chosen above the panel. It is not a ladder win rate.
-- Most rounds (default 8) and a time limit (default 1.5 hours).
+For Auto-improve, choose a target from 50% to 95%, a round limit (default 8)
+and a time limit (default 90 minutes). The target is a meta-weighted win rate
+in Forge AI-versus-AI games, not a prediction about the ladder.
 
-## How a round works
+Check the estimated time for the final challenge before you start. It takes
+at least 1,200 games in addition to the search. A short time limit may leave
+no time to finish it. Stopping a run does not apply provisional swaps.
 
-1. Baseline: the current list plays every chosen opponent once (12 games each). If it already meets the target, the loop ends.
-2. Candidates: cuts come from the tuner's own cut suggestions (bold strength), then from the lowest measured card impact. Seeds and pinned copies are never cut. Replacements come from the local card database, minus cards that already lost a head-to-head for this deck.
-3. Screen: each candidate swap (6 per round) plays 5 games per opponent.
-4. Confirm: the best two screened swaps play 20 games per opponent on fresh games. Only these games decide.
-5. Keep a swap only if it beats the current list by at least 2 points and the one-sided 90 percent bound on the gain is above zero. A kept swap is applied to the deck and recorded in the evidence ledger; a swap that fails is recorded as reverted so it is not offered again.
-6. After a swap is kept and the target looks reached, the list plays once more on fresh games. The target counts only if that holds, because the games that picked a swap flatter it.
+## How Auto-improve searches
 
-## When it stops
+1. **Baseline:** play the current list for 12 games per opponent. If a list
+   appears to reach the target, recheck it on 20 fresh games per opponent.
+   If the unchanged original passes that check, no swap is needed.
+2. **Screen:** try up to six one-for-one swaps per round, five games per
+   opponent each. The search protects pinned copies and seeds. You can
+   include swaps with no synergy for comparison.
+3. **Compare:** for up to two promising swaps, test both the working list
+   and the variant on fresh games, 20 per opponent each. The default staging
+   rule requires at least a two percentage point gain and a positive
+   one-sided lower bound at about 75% confidence. This is a search heuristic,
+   not evidence that a swap should be applied.
+4. **Stage:** keep at most one swap on the working copy per round. Search
+   ends after a successful target recheck, the round limit, two consecutive
+   rounds without a staged swap, or no remaining candidates. Only a changed
+   working copy needs a final challenge.
 
-Target reached, round limit, time limit, two rounds in a row with no kept swap, no new swaps left, an engine error, or Stop. After a run, "Restore the list from before" puts the starting deck back.
+## How a list earns promotion
 
-## Limits worth knowing
+Freeze the finalist. Test it and the original on separate fresh game streams
+against the same field. The games that selected the swaps do not count.
+Auto-improve rounds 600 games per list up to an equal count per opponent.
+Championship also divides the budget across seeds. The final comparison
+requires the full game counts, not an early-stopped estimate.
 
-- Early stop and parallel engines (Test speed settings) apply, so a round takes far fewer games than the plan when matchups are lopsided.
-- Win rates from a few dozen games per opponent carry several points of noise. A high target on a small field can be hit by luck, which is why the last check uses fresh games.
-- Lands are not swapped by the loop; use the suggestions panel for mana changes.
+- **Promoted:** the finalist gains at least two percentage points and the
+  one-sided 95% lower bound for the gain is above zero. This is evidence for
+  the whole list, not for every swap in isolation. It can improve on the
+  original without reaching your target.
+- **Rejected:** the completed comparison did not show enough improvement.
+  The original stays. This does not prove the finalist is worse.
+- **Inconclusive:** missing or unusable matchups, inconsistent records,
+  fewer than 600 scheduled games per list or too little effective evidence
+  cannot justify promotion. The original stays.
 
-Code: `src/lib/autoloop/autoloop.ts` (decision loop, engine-free and unit-tested), `src/lib/autoloop/candidates.ts` (swap candidates), `src/components/AutoImprovePanel.tsx` (UI), and the glue in `src/components/ForgeSimPanel.tsx`.
+An engine error, cancellation, expired Auto-improve time limit or intervening
+deck edit prevents automatic application. After a promotion, use the restore
+button before making further edits to return to the starting list.
+
+Rates use decided games within each matchup, weighted by opponent share.
+Draws and unequal weights can reduce the effective sample size. The displayed
+two-sided 95% interval and the one-sided promotion check answer different
+questions. Both use an independent-game approximation. Fresh seeds do not
+test unseen opponents, remove pilot bias or guarantee independent outcomes.
+Repeatedly trying the same challenge until it passes undermines the check.
+
+## Reproduce a Championship run
+
+See [the CLI example](../README.md#compare-and-optimize-with-forge).
+The reference gap is reported separately and does not decide promotion.
+
+- **Search seeds:** use `--seed 42` for a single literal seed, `--seeds 4`
+  for four deterministic seeds, or `--seeds 42,99` for a list.
+- **Final seeds:** `--holdout-seeds 43,99,201,890` requests four seeds for
+  the original arm. Otherwise the optimizer draws four fresh seeds. The
+  challenger uses a separate stream; collisions can change requested seeds.
+  Save the actual `seedPlan` from `--out result.json`, the deck files, field,
+  card snapshot and engine settings for replay.
+- **Game budget:** `--holdout-games` sets games per opponent per seed.
+  With eight opponents and four seeds, the default is 19 games each
+  (608 per list). Setting it to 20 gives 640 per list. Smaller fields
+  may need more games per seed. A short smoke run is not proof of a gain.
+
+For reproducible tests without Forge, run the
+[synthetic promotion controls](promotion-benchmark.md).

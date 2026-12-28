@@ -176,10 +176,25 @@ describe("buildAnchoredComboPlan", () => {
     const qty = (name: string) => entries.find((e) => e.card.name === name)?.quantity ?? 0;
     expect(result.plan?.hubIds).toEqual([hub.oracleId]);
     expect(qty("Hub")).toBe(4);
-    // The pinned card sits in the focus list, so its copies may rise to the class budget.
+    // Fill the class budget from other partners, never by changing an exact count.
+    expect(qty("Pinned Partner")).toBe(1);
     expect(qty("Pinned Partner") + qty("Cheap Partner A") + qty("Cheap Partner B")).toBeGreaterThanOrEqual(8);
     expect(qty("Lifegain Starter")).toBeGreaterThan(0);
     expect(result.plan?.requireStarter).toBe(true);
+  });
+
+  it("promotes a minimum focus but not a pinned seed under strong preference", () => {
+    const hub = makeCard("Hub");
+    const pinned = makeCard("Pinned");
+    const entries: DeckEntry[] = [hub, pinned].map(card => ({ card, board: "main", quantity: 1 }));
+    const opts: GenerateOptions = {
+      ...options([pkg("pair", [hub, pinned])], []),
+      seedPolicy: "strong-preference",
+      seedEntries: [{ ...entries[1], quantityLocked: true }],
+      focusEntries: [{ ...entries[0], quantityMode: "minimum" }],
+    };
+    buildAnchoredComboPlan(entries, [], new Set(entries.map(e => e.card.oracleId)), opts, 3, []);
+    expect(entries.map(e => e.quantity)).toEqual([4, 1]);
   });
 
   it("does not build a plan for packages whose prerequisite is unknown", () => {

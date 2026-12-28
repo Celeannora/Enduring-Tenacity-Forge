@@ -10,7 +10,8 @@
  */
 
 import type { CardRecord } from "../types";
-import type { DeckEntry } from "../legality";
+import { maxCopiesForCard, type DeckEntry } from "../legality";
+import type { ConstructedFormat } from "../formats";
 import {
   runGauntlet,
   toEngineDeck,
@@ -20,11 +21,12 @@ import {
   type MatchupOutcome,
   type SimulationEngine,
 } from "../engine";
-import { DEFAULT_TUNER_SETTINGS, reportFromRuns } from "../feedback/deckFeedback";
+import { DEFAULT_TUNER_SETTINGS, extractGames, reportFromRuns, type EvidenceRun } from "../feedback/deckFeedback";
 import { buildCandidates } from "./candidates";
 import type { OpponentArchetypeSummary } from "./packages";
 import { deckSignature, type TrialChange } from "../../store/testStore";
 import { candidateKey, type Candidate } from "./autoloop";
+import { DEFAULT_VALIDATION_GAMES, effectiveGames, evaluatePromotion, measurementFromMatchups, type PromotionDecision } from "./promotion";
 
 /** Apply candidate TrialChange deltas to a mainboard DeckEntry array. */
 export function applyTrialChanges(entries: readonly DeckEntry[], changes: readonly TrialChange[]): DeckEntry[] {
@@ -58,6 +60,7 @@ export interface ChampionshipMatchupStanding {
   losses: number;
   draws: number;
   withheld: boolean;
+  issues?: string[];
   winRate: number | null;
 }
 
@@ -88,6 +91,8 @@ export interface ChampionshipOptions {
   concurrency?: number;
   perGameTimeoutSec?: number;
   signal?: AbortSignal;
+  /** Consume reviews during search without keeping turn logs in exported standings. */
+  onUsableMatchup?: (outcome: MatchupOutcome) => void;
   onSeedComplete?: (event: {
     entrantId: string;
     entrantName: string;
@@ -98,6 +103,10 @@ export interface ChampionshipOptions {
     losses: number;
   }) => void;
 }
+
+// Matches runGauntlet's per-opponent uint32 offset. Check the returned seed too:
+// an engine that did not run the requested trial cannot substantiate a promotion.
+export const effectiveSeed = (seed: number, opponent: number) => (seed + opponent * 7919) >>> 0;
 
 /**
  * Evaluate one or more decks across identical RNG seeds and opponents,
@@ -112,22 +121,40 @@ export async function runMultiSeedChampionship(
   const seeds = options.seeds && options.seeds.length > 0 ? options.seeds : DEFAULT_CHAMPIONSHIP_SEEDS;
   const games = Math.max(1, Math.trunc(options.gamesPerOpponentPerSeed ?? 8));
   const standings: ChampionshipStanding[] = [];
+  const ids = opponents.map(({ archetype }) => archetype.id);
+  if (!ids.length || new Set(ids).size !== ids.length || ids.some((id) => !id)) {
+    throw new Error("Championship requires a nonempty field with unique opponent IDs.");
+  }
+  if (opponents.some(({ archetype }) => !Number.isFinite(archetype.metaShare) || archetype.metaShare < 0)) {
+    throw new Error("Opponent weights must be finite and nonnegative.");
+  }
+  const streams = new Set<number>();
+  for (const seed of seeds) {
+    if (seed !== (seed >>> 0)) throw new Error("Championship seeds must be uint32 integers.");
+    for (let i = 0; i < opponents.length; i++) {
+      const stream = effectiveSeed(seed, i);
+      if (streams.has(stream)) throw new Error("Championship seeds overlap after opponent offsets.");
+      streams.add(stream);
+    }
+  }
 
   for (const entrant of entrants) {
     const agg = new Map<
       string,
-      { archetype: GauntletArchetype; wins: number; losses: number; draws: number; usableCount: number }
+      { wins: number; losses: number; draws: number; usableCount: number; issues: string[] }
     >();
     for (const { archetype } of opponents) {
-      agg.set(archetype.id, { archetype, wins: 0, losses: 0, draws: 0, usableCount: 0 });
+      agg.set(archetype.id, { wins: 0, losses: 0, draws: 0, usableCount: 0, issues: [] });
     }
     const seedRecords: ChampionshipSeedRecord[] = [];
 
     for (let i = 0; i < seeds.length; i++) {
+      options.signal?.throwIfAborted();
       const seed = seeds[i];
       const outcomes: MatchupOutcome[] = await runGauntlet(engine, entrant.deck, opponents, {
         games,
         seed,
+        earlyStop: false,
         aiProfile: options.aiProfile ?? "Default",
         concurrency: options.concurrency ?? 2,
         perGameTimeoutSec: options.perGameTimeoutSec ?? 120,
@@ -137,10 +164,23 @@ export async function runMultiSeedChampionship(
       let seedW = 0;
       let seedL = 0;
       let seedD = 0;
-      for (const outcome of outcomes) {
+      for (const [index, outcome] of outcomes.entries()) {
         const slot = agg.get(outcome.archetypeId);
         if (!slot) continue;
-        if (outcome.assessment.status === "withheld" || outcome.run.winRate === null) continue;
+        const { run } = outcome;
+        if (outcome.assessment.status === "withheld" || run.winRate === null) {
+          slot.issues.push(`Seed ${seed}: ${outcome.assessment.reasons.join(" ")}`);
+          continue;
+        }
+        if (run.seed !== effectiveSeed(seed, index) || run.aiProfile !== (options.aiProfile ?? "Default")) {
+          slot.issues.push(`Seed ${seed}: wrong seed or pilot returned by the engine.`);
+          continue;
+        }
+        if (run.stoppedEarly || run.timeouts || run.games !== games || run.wins + run.losses + run.draws !== games) {
+          slot.issues.push(`Seed ${seed}: incomplete (${run.wins + run.losses + run.draws}/${games}, ${run.timeouts} timeouts).`);
+          continue;
+        }
+        options.onUsableMatchup?.(outcome);
         slot.wins += outcome.run.wins;
         slot.losses += outcome.run.losses;
         slot.draws += outcome.run.draws;
@@ -159,19 +199,18 @@ export async function runMultiSeedChampionship(
         wins: seedW,
         losses: seedL,
       });
+      options.signal?.throwIfAborted();
     }
 
     const matchups: ChampionshipMatchupStanding[] = [];
     let totalW = 0;
     let totalL = 0;
     let totalD = 0;
-    let weightedNum = 0;
-    let weightedDen = 0;
 
     for (const { archetype } of opponents) {
       const slot = agg.get(archetype.id)!;
       const decided = slot.wins + slot.losses;
-      const withheld = slot.usableCount === 0 || decided === 0;
+      const withheld = slot.usableCount !== seeds.length || decided === 0;
       const wr = withheld ? null : slot.wins / decided;
       matchups.push({
         archetypeId: archetype.id,
@@ -181,21 +220,21 @@ export async function runMultiSeedChampionship(
         losses: slot.losses,
         draws: slot.draws,
         withheld,
+        ...(slot.issues.length ? { issues: slot.issues } : {}),
         winRate: wr,
       });
       if (!withheld && wr !== null) {
         totalW += slot.wins;
         totalL += slot.losses;
         totalD += slot.draws;
-        const share = Math.max(0, archetype.metaShare);
-        weightedNum += wr * share;
-        weightedDen += share;
       }
     }
 
     const totalDecided = totalW + totalL;
     const rawWinRate = totalDecided > 0 ? totalW / totalDecided : null;
-    const weightedWinRate = weightedDen > 0 ? weightedNum / weightedDen : rawWinRate;
+    // Never silently reweight the objective around missing opponents. Custom
+    // fields with no published shares weight opponents equally, not by decisions.
+    const weightedWinRate = measurementFromMatchups(matchups).rate;
     const ci95 = totalDecided > 0 ? wilsonInterval(totalW, totalDecided) : null;
 
     standings.push({
@@ -234,13 +273,18 @@ export interface ChampionshipOptimizeInput {
   candidatesPerRound?: number;
   screenSeeds?: readonly number[];
   confirmSeeds?: readonly number[];
+  /** Optional reproducible final challenge. Overlapping effective seeds are remapped. */
+  holdoutSeeds?: readonly number[];
+  holdoutGamesPerOpponentPerSeed?: number;
   gamesPerOpponentPerSeed?: number;
   minScreenLift?: number;
   minConfirmLift?: number;
   concurrency?: number;
   aiProfile?: string;
+  perGameTimeoutSec?: number;
   signal?: AbortSignal;
   onProgress?: (msg: string) => void;
+  /** At most once, after the entire selected list passes fresh validation. */
   onPromotion?: (promotion: ChampionshipPromotion, nextMain: DeckEntry[]) => void;
 }
 
@@ -253,17 +297,49 @@ export interface ChampionshipPromotion {
   standing: ChampionshipStanding;
 }
 
-const sameSeeds = (a: readonly number[], b: readonly number[]): boolean =>
-  a.length === b.length && a.every((seed, i) => seed === b[i]);
+export const DEFAULT_HOLDOUT_SEEDS = 4;
 
-const totalGames = (standing: ChampionshipStanding): number =>
-  (standing.wins ?? 0) + (standing.losses ?? 0);
+export function championshipHoldoutGames(opponentCount: number, seedCount = DEFAULT_HOLDOUT_SEEDS): number {
+  return Math.ceil(DEFAULT_VALIDATION_GAMES / (Math.max(1, opponentCount) * Math.max(1, seedCount)));
+}
+
+function planSeeds(input: ChampionshipOptimizeInput) {
+  const used = new Set<number>();
+  const reserve = (requested: number) => {
+    if (!Number.isSafeInteger(requested)) throw new Error("Championship seeds must be integers.");
+    let seed = requested >>> 0;
+    // A distinct *base* seed is not enough: runGauntlet offsets each opponent.
+    while (input.opponents.some((_, i) => used.has(effectiveSeed(seed, i)))) {
+      seed = (seed + 0x9e3779b9) >>> 0;
+    }
+    input.opponents.forEach((_, i) => used.add(effectiveSeed(seed, i)));
+    return seed;
+  };
+  const confirm = (input.confirmSeeds?.length ? input.confirmSeeds : DEFAULT_CHAMPIONSHIP_SEEDS).map(reserve);
+  const screen = (input.screenSeeds?.length ? input.screenSeeds : confirm.slice(0, 2)).map(reserve);
+  // Draw once before selection. Supplying the saved baseline holdout seeds
+  // replays both arms. The independent-game test must not share game streams.
+  const holdout = (input.holdoutSeeds?.length ? input.holdoutSeeds
+    : Array.from({ length: DEFAULT_HOLDOUT_SEEDS }, () => Math.floor(Math.random() * 2 ** 32))).map(reserve);
+  const holdoutVariant = holdout.map((seed) => reserve(Math.imul(seed ^ 0x85ebca6b, 0xc2b2ae35)));
+  const holdoutGamesPerOpponentPerSeed = input.holdoutGamesPerOpponentPerSeed
+    ?? championshipHoldoutGames(input.opponents.length, holdout.length);
+  if (!Number.isSafeInteger(holdoutGamesPerOpponentPerSeed) || holdoutGamesPerOpponentPerSeed < 1) {
+    throw new Error("Holdout games per opponent per seed must be a positive integer.");
+  }
+  return { screen, confirm, holdout, holdoutVariant, holdoutGamesPerOpponentPerSeed };
+}
 
 export interface ChampionshipOptimizeResult {
   initialStanding: ChampionshipStanding;
   championStanding: ChampionshipStanding;
   championMain: DeckEntry[];
+  /** Either no change or the single validated whole-list change. */
   promotions: ChampionshipPromotion[];
+  provisionalPromotions: ChampionshipPromotion[];
+  /** Null when no challenger was selected. */
+  holdout: PromotionDecision | null;
+  seedPlan: ReturnType<typeof planSeeds>;
   testedCandidates: number;
 }
 
@@ -272,58 +348,81 @@ export interface ChampionshipOptimizeResult {
  * 1. Benchmarks the input deck across `confirmSeeds`.
  * 2. Generates coupled packages, field-hazard counters, and 1-for-1 swaps from
  *    oracle text (never hardcoded card names), filtering out unsupported Forge cards.
- * 3. Screens candidates across `screenSeeds`, then confirms top performers across
- *    all `confirmSeeds` before promoting a new champion.
+ * 3. Screens and confirms tentative improvements; neither is proof.
+ * 4. Challenges the frozen finalist against a fresh run of the original, once.
  */
 export async function optimizeDeckChampionship(
   input: ChampionshipOptimizeInput,
 ): Promise<ChampionshipOptimizeResult> {
-  const confirmSeeds =
-    input.confirmSeeds && input.confirmSeeds.length > 0
-      ? input.confirmSeeds
-      : DEFAULT_CHAMPIONSHIP_SEEDS;
-  const screenSeeds =
-    input.screenSeeds && input.screenSeeds.length > 0
-      ? input.screenSeeds
-      : // Screening seeds must be disjoint from confirmation seeds; otherwise the
-        // candidate that won the screen is confirmed on data it was selected on.
-        confirmSeeds.slice(0, Math.min(2, confirmSeeds.length)).map((seed) => seed + 7919);
+  input.signal?.throwIfAborted();
+  const seedPlan = planSeeds(input);
+  const { screen: screenSeeds, confirm: confirmSeeds } = seedPlan;
   const games = Math.max(1, Math.trunc(input.gamesPerOpponentPerSeed ?? 8));
   const maxRounds = Math.max(1, Math.trunc(input.maxRounds ?? 2));
   const candidatesPerRound = Math.max(1, Math.trunc(input.candidatesPerRound ?? 4));
   const minScreenLift = input.minScreenLift ?? 0.01;
   const minConfirmLift = input.minConfirmLift ?? 0.005;
-  const sideEntries = input.side ?? [];
+  const sideEntries = input.side?.map((e) => ({ ...e })) ?? [];
+  const opponents = input.opponents.map((o) => ({ ...o, archetype: { ...o.archetype } }));
 
   const toDeck = (name: string, entries: readonly DeckEntry[]): EngineDeck =>
     toEngineDeck({
-      name,
+      // Multi-round change summaries can exceed the engine's deck-name limit.
+      name: name.slice(0, 200),
       mainboard: entries.map((e) => ({ quantity: e.quantity, card: e.card })),
       sideboard: sideEntries.map((e) => ({ quantity: e.quantity, card: e.card })),
     });
 
-  let currentMain: DeckEntry[] = input.main.map((e) => ({ ...e }));
-  const tried = new Set<string>([deckSignature(currentMain)]);
+  const original = input.main.map((e) => ({ ...e }));
+  let currentMain = original;
+  const seenLists = new Set<string>([deckSignature(original)]);
+  const tried = new Set<string>();
   const unsupported = new Set<string>();
-  const promotions: ChampionshipPromotion[] = [];
+  const provisionalPromotions: ChampionshipPromotion[] = [];
+  const evidence: EvidenceRun[] = [];
   let testedCandidates = 0;
 
   const seedHook = (ev: { entrantName: string; seedIndex: number; totalSeeds: number; wins: number; losses: number }) => {
     input.onProgress?.(`${ev.entrantName} · seed ${ev.seedIndex + 1}/${ev.totalSeeds}: ${ev.wins}-${ev.losses}`);
   };
 
+  const play = async (
+    id: string, name: string, entries: DeckEntry[], seeds: number[], budget = games,
+    collectFeedback = false,
+  ) => {
+    const [standing] = await runMultiSeedChampionship(
+      input.engine, [{ id, name, deck: toDeck(name, entries) }], opponents,
+      {
+        seeds, gamesPerOpponentPerSeed: budget, concurrency: input.concurrency,
+        aiProfile: input.aiProfile, perGameTimeoutSec: input.perGameTimeoutSec,
+        signal: input.signal, onSeedComplete: seedHook,
+        onUsableMatchup: collectFeedback ? (outcome) => {
+          const records = outcome.run.gameRecords?.filter((g) => !g.review?.truncated) ?? [];
+          const reviewed = extractGames([{ ...outcome, games: records }], entries).games;
+          if (!reviewed.length) return;
+          evidence.push({
+            at: Date.now(), signature: deckSignature(entries),
+            deck: Object.fromEntries(entries.map((e) => [e.card.oracleId, e.quantity])),
+            games: reviewed,
+          });
+        } : undefined,
+      },
+    );
+    return standing;
+  };
+
   input.onProgress?.(`Benchmarking baseline "${input.deckName}" across ${confirmSeeds.length} seeds...`);
-  const [initialStanding] = await runMultiSeedChampionship(
-    input.engine,
-    [{ id: "baseline", name: input.deckName, deck: toDeck(input.deckName, currentMain) }],
-    input.opponents,
-    { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal, onSeedComplete: seedHook },
-  );
+  const initialStanding = await play("baseline", input.deckName, original, confirmSeeds, games, true);
   let championStanding = initialStanding;
 
   for (let round = 1; round <= maxRounds; round++) {
+    const prevWr = championStanding.weightedWinRate;
+    if (prevWr === null) {
+      input.onProgress?.("Incomplete baseline coverage. No challenger selected.");
+      break;
+    }
     const matchWr = new Map(championStanding.matchups.map((m) => [m.archetypeId, m.winRate]));
-    const oppSummaries: OpponentArchetypeSummary[] = input.opponents.map((o) => {
+    const oppSummaries: OpponentArchetypeSummary[] = opponents.map((o) => {
       const cardMap = new Map((o.cards ?? []).map((c) => [c.name, c]));
       return {
         id: o.archetype.id,
@@ -337,7 +436,8 @@ export async function optimizeDeckChampionship(
       };
     });
 
-    const report = reportFromRuns([], currentMain, { kind: "meta" });
+    const report = reportFromRuns(evidence, currentMain, { kind: "meta" });
+    if (!evidence.length) input.onProgress?.("No usable game reviews. Using structural and field suggestions only.");
     let candidates: Candidate[] = await buildCandidates({
       report,
       main: currentMain,
@@ -352,6 +452,7 @@ export async function optimizeDeckChampionship(
       opponents: oppSummaries,
       cardPool: input.cardPool,
     });
+    input.signal?.throwIfAborted();
 
     const uniqueAdds = new Map<string, CardRecord>();
     for (const c of candidates) {
@@ -370,7 +471,9 @@ export async function optimizeDeckChampionship(
         });
         const checked = await input.engine.checkDeck(probe, input.signal);
         for (const c of checked) if (!c.supported) unsupported.add(c.oracleId);
-      } catch {
+      } catch (error) {
+        input.signal?.throwIfAborted();
+        if ((error as Error)?.name === "AbortError") throw error;
         // Keep candidates if checkDeck fails transiently
       }
       candidates = candidates.filter(
@@ -380,33 +483,36 @@ export async function optimizeDeckChampionship(
 
     if (candidates.length === 0) break;
 
-    // Baseline screen rate on the screenSeeds subset from championStanding.seedRecords if exact match
-    const champScreenStandings =
-      sameSeeds(screenSeeds, confirmSeeds)
-        ? [championStanding]
-        : await runMultiSeedChampionship(
-            input.engine,
-            [{ id: "champ-screen", name: championStanding.name, deck: toDeck(championStanding.name, currentMain) }],
-            input.opponents,
-            { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal },
-          );
-    const screenBaseWr = champScreenStandings[0].weightedWinRate ?? 0;
+    const screenBase = await play("champ-screen", championStanding.name, currentMain, screenSeeds);
+    const screenBaseWr = screenBase.weightedWinRate;
+    if (screenBaseWr === null) {
+      input.onProgress?.("Incomplete screening coverage. Stopping search.");
+      break;
+    }
 
     let bestCandidate: { cand: Candidate; entries: DeckEntry[]; screenWr: number } | null = null;
     for (const cand of candidates) {
       const nextEntries = applyTrialChanges(currentMain, cand.changes);
       const key = candidateKey(cand);
-      tried.add(deckSignature(nextEntries));
+      tried.add(key);
+      // Candidate generation sees only the main deck. Count sideboard copies
+      // too before allowing any addition (including an existing-card boost).
+      const combined = [...nextEntries, ...sideEntries];
+      const exceedsLimit = cand.changes.some(({ oracleId, delta }) => {
+        if (delta <= 0) return false;
+        const copies = combined.filter((e) => e.card.oracleId === oracleId);
+        return !copies.length || copies.reduce((n, e) => n + e.quantity, 0)
+          > maxCopiesForCard(copies[0].card, input.format as ConstructedFormat);
+      });
+      if (exceedsLimit) continue;
+      const signature = deckSignature(nextEntries);
+      if (seenLists.has(signature)) continue;
+      seenLists.add(signature);
       testedCandidates += 1;
       input.onProgress?.(`Round ${round}: screening [${cand.label}]...`);
-      const [screened] = await runMultiSeedChampionship(
-        input.engine,
-        [{ id: key, name: cand.label, deck: toDeck(cand.label, nextEntries) }],
-        input.opponents,
-        { seeds: screenSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal, onSeedComplete: seedHook },
-      );
-      const wr = screened.weightedWinRate ?? 0;
-      if (wr >= screenBaseWr + minScreenLift && (!bestCandidate || wr > bestCandidate.screenWr)) {
+      const screened = await play(key, cand.label, nextEntries, screenSeeds);
+      const wr = screened.weightedWinRate;
+      if (wr !== null && wr >= screenBaseWr + minScreenLift && (!bestCandidate || wr > bestCandidate.screenWr)) {
         bestCandidate = { cand, entries: nextEntries, screenWr: wr };
       }
     }
@@ -415,18 +521,13 @@ export async function optimizeDeckChampionship(
 
     const confirmKey = candidateKey(bestCandidate.cand);
     input.onProgress?.(`Round ${round}: confirming [${bestCandidate.cand.label}] across ${confirmSeeds.length} seeds...`);
-    const [confirmed] = await runMultiSeedChampionship(
-      input.engine,
-      [{ id: confirmKey, name: bestCandidate.cand.label, deck: toDeck(bestCandidate.cand.label, bestCandidate.entries) }],
-      input.opponents,
-      { seeds: confirmSeeds, gamesPerOpponentPerSeed: games, concurrency: input.concurrency, aiProfile: input.aiProfile, signal: input.signal, onSeedComplete: seedHook },
-    );
-
-    const prevWr = championStanding.weightedWinRate ?? 0;
-    const nextWr = confirmed.weightedWinRate ?? 0;
-    // A point estimate alone is noise: require the lift to exceed one standard error of the difference.
-    const confirmGames = Math.max(1, totalGames(confirmed));
-    const standardError = Math.sqrt(0.5 / confirmGames);
+    const confirmed = await play(confirmKey, bestCandidate.cand.label, bestCandidate.entries, confirmSeeds, games, true);
+    const nextWr = confirmed.weightedWinRate;
+    if (nextWr === null) break;
+    // This one-SE threshold is only a search heuristic, not a promotion test.
+    const nBase = effectiveGames(measurementFromMatchups(championStanding.matchups));
+    const nNext = effectiveGames(measurementFromMatchups(confirmed.matchups));
+    const standardError = Math.sqrt(0.25 * (1 / nBase + 1 / nNext));
     if (nextWr >= prevWr + Math.max(minConfirmLift, standardError)) {
       const promotion: ChampionshipPromotion = {
         round,
@@ -436,23 +537,45 @@ export async function optimizeDeckChampionship(
         newWeightedWinRate: nextWr,
         standing: confirmed,
       };
-      promotions.push(promotion);
+      provisionalPromotions.push(promotion);
       currentMain = bestCandidate.entries;
       championStanding = confirmed;
       input.onProgress?.(
-        `Round ${round}: promoted [${promotion.label}] (${(prevWr * 100).toFixed(1)}% -> ${(nextWr * 100).toFixed(1)}% weighted)`,
+        `Round ${round}: provisional [${promotion.label}] (${(prevWr * 100).toFixed(1)}% -> ${(nextWr * 100).toFixed(1)}% weighted)`,
       );
-      input.onPromotion?.(promotion, currentMain);
     } else {
       break;
     }
   }
 
-  return {
-    initialStanding,
-    championStanding,
-    championMain: currentMain,
-    promotions,
-    testedCandidates,
+  input.signal?.throwIfAborted();
+  const search = { testedCandidates, seedPlan, provisionalPromotions };
+  if (!provisionalPromotions.length) {
+    return { ...search, initialStanding, championStanding: initialStanding, championMain: original, promotions: [], holdout: null };
+  }
+
+  // No reviews, selection, retries or intermediate deck updates beyond this point.
+  const budget = seedPlan.holdoutGamesPerOpponentPerSeed;
+  const perOpponent = budget * seedPlan.holdout.length;
+  input.onProgress?.(`Final challenge: ${perOpponent * opponents.length} fresh games per list against the same field.`);
+  const base = await play("baseline", input.deckName, original, seedPlan.holdout, budget);
+  const label = provisionalPromotions.map((p) => p.label).join("; ");
+  const finalist = await play("finalist", label, currentMain, seedPlan.holdoutVariant, budget);
+  const holdout = evaluatePromotion(
+    measurementFromMatchups(base.matchups), measurementFromMatchups(finalist.matchups), perOpponent, opponents.length,
+  );
+  input.onProgress?.(`Final challenge ${holdout.status}: ${holdout.reason}`);
+  input.signal?.throwIfAborted();
+  const result = { ...search, initialStanding: base, holdout };
+  if (holdout.status !== "promoted" || base.weightedWinRate === null || finalist.weightedWinRate === null) {
+    return { ...result, championStanding: base, championMain: original, promotions: [] };
+  }
+  const promotion: ChampionshipPromotion = {
+    round: provisionalPromotions[provisionalPromotions.length - 1].round,
+    label, changes: provisionalPromotions.flatMap((p) => p.changes),
+    previousWeightedWinRate: base.weightedWinRate, newWeightedWinRate: finalist.weightedWinRate,
+    standing: finalist,
   };
+  input.onPromotion?.(promotion, currentMain);
+  return { ...result, championStanding: finalist, championMain: currentMain, promotions: [promotion] };
 }

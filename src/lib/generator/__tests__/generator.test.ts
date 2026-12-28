@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardRecord, ManaColor } from "../../types";
 import type { DeckEntry } from "../../legality";
-import { generateDeck } from "../generator";
+import { generateDeck, generateDeckExploringColors } from "../generator";
 import type { GenerateOptions } from "../types";
 
 function makeCard(
@@ -58,6 +58,101 @@ function makeBasic(name: string): CardRecord {
 }
 
 describe("generateDeck focus preservation", () => {
+  const defaults: GenerateOptions = {
+    engine: "offline", format: "standard", archetype: "Midrange", colors: [],
+    optimizationIterations: 0, activeScenarios: [],
+  };
+  const threat = { ...makeCard("Cheap threat", ""), power: "3" };
+  const wastes = makeBasic("Wastes");
+
+  it("tunes names by role, honors exact and minimum counts, and keeps pins even with fuzz enabled", () => {
+    const legend = { ...makeCard("Legend", "", "Legendary Creature"), power: "3" };
+    const singleton = { ...makeCard("Singleton", ""), power: "3" };
+    const pinned = { ...makeCard("Pin", ""), power: "3" };
+    const expensive = { ...makeCard("Expensive", ""), cmc: 8 };
+    const lock = makeCard("Locked", "");
+    const opts: GenerateOptions = {
+      ...defaults, seedFuzzSwaps: 1, seedPolicy: "strong-preference", optimizationIterations: 10,
+      seedEntries: [{ card: lock, quantity: 1, board: "main", quantityLocked: true }],
+      focusEntries: [
+        { card: threat, quantity: 1, board: "main", quantityMode: "auto" },
+        { card: legend, quantity: 1, board: "main", quantityMode: "auto" },
+        { card: singleton, quantity: 1, board: "main" },
+        { card: pinned, quantity: 1, board: "main", quantityMode: "auto", quantityLocked: true },
+        { card: expensive, quantity: 3, board: "main", quantityMode: "minimum" },
+      ],
+    };
+    const result = generateDeck(opts, [threat, legend, singleton, pinned, expensive, lock, wastes]);
+    expect(result.validation?.legal).toBe(true);
+    const counts = new Map(result.entries.map(e => [e.card.name, e.quantity]));
+    expect([threat, legend, singleton, pinned, expensive, lock].map(c => counts.get(c.name))).toEqual([4, 2, 1, 1, 3, 1]);
+    expect(opts.focusEntries?.[0].quantity).toBe(1);
+  });
+
+  it("uses the singleton format cap even for a cheap named threat", () => {
+    const legalitiesJson = '{"brawl":"legal"}';
+    const card = { ...threat, legalitiesJson };
+    const result = generateDeck({
+      ...defaults, format: "brawl", focusEntries: [{ card, quantity: 1, board: "main", quantityMode: "auto" }],
+    }, [card, { ...wastes, legalitiesJson }]);
+    expect(result.validation?.legal).toBe(true);
+    expect(result.entries.find(e => e.card.oracleId === card.oracleId)?.quantity).toBe(1);
+  });
+
+  it("reserves a land focus, and redirects basic padding away from the exact land", () => {
+    const land = makeCard("Utility", "{T}: Add {C}.", "Land");
+    const island = makeBasic("Island");
+    const forest = makeBasic("Forest");
+    const opts: GenerateOptions = {
+      ...defaults, colors: ["U", "G"], focusEntries: [
+        { card: island, quantity: 1, board: "main" },
+        { card: land, quantity: 1, board: "main", quantityMode: "auto" },
+      ],
+    };
+    const result = generateDeck(opts, [island, forest, land, threat]);
+    expect(result.validation?.legal).toBe(true);
+    expect(result.focusedCards).toEqual(expect.arrayContaining([island, land]));
+    for (const card of [island, land]) {
+      const copies = result.entries.filter(e => e.card.oracleId === card.oracleId).reduce((n, e) => n + e.quantity, 0);
+      expect(copies).toBe(1);
+    }
+  });
+
+  it("reserves every name before allocating optional copies", () => {
+    const names = Array.from({ length: 20 }, (_, i) => ({ ...makeCard(`Threat ${i}`, ""), power: "3" }));
+    const result = generateDeck({
+      ...defaults, landCountTarget: 24,
+      focusEntries: names.map(card => ({ card, board: "main", quantity: 1, quantityMode: "auto" })),
+    }, [...names, wastes]);
+    expect(result.validation?.legal).toBe(true);
+    expect(result.entries.find(e => e.card.name === "Wastes")?.quantity).toBe(24);
+    expect(result.focusedCards).toHaveLength(20);
+  });
+
+  it("never accepts an impossible count or an unsatisfied color variant", () => {
+    const options: GenerateOptions = {
+      ...defaults, colors: ["W", "U", "B"],
+      focusEntries: [{ card: threat, quantity: 5, board: "main", quantityMode: "minimum" }],
+    };
+    const pool = [threat, ...["Island", "Plains", "Swamp"].map(makeBasic)];
+    expect(generateDeck(options, pool).validation?.legal).toBe(false);
+    expect(() => generateDeckExploringColors(options, pool)).toThrow(/No legal color variant.*MAX_COPIES/);
+  });
+
+  it("disqualifies a high-scoring color variant that omitted the required card", () => {
+    const blue = { ...makeCard("Blue requirement", "", "Sorcery", ["U"]), cmc: 20, manaCost: "{19}{U}" };
+    const red = Array.from({ length: 6 }, (_, i) => ({
+      ...makeCard(`Red threat ${i}`, "When this creature enters, draw a card.", "Creature", ["R"]),
+      manaCost: "{R}", power: "3", toughness: "3", cmc: 1, gameChanger: 1,
+    }));
+    const result = generateDeckExploringColors({
+      ...defaults, focusEntries: [{ card: blue, quantity: 4, board: "main" }],
+    }, [blue, threat, wastes, ...red, ...["Forest", "Mountain", "Swamp", "Island", "Plains"].map(makeBasic)]);
+    expect(result.explored.map(e => e.colors.join(""))).toEqual(["", "W", "U", "B", "R", "G"]);
+    expect(result.explored.filter(e => e.chosen)).toEqual([expect.objectContaining({ colors: ["U"], legal: true })]);
+    expect(result.explored.some(e => !e.legal && e.deckScore > result.result.diagnostics.deckScore)).toBe(true);
+  });
+
   it("keeps every build-around focus card instead of dropping lower-scored cards behind a focus budget", () => {
     const focusCards = Array.from({ length: 24 }, (_, i) =>
       makeCard(`Mill Piece ${i + 1}`, "Target opponent mills two cards.", i % 3 === 0 ? "Sorcery" : "Creature — Horror")

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DEFAULT_AUTOLOOP, STOP_TEXT, synergySummary, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult } from "../lib/autoloop/autoloop";
+import { DEFAULT_VALIDATION_GAMES } from "../lib/autoloop/promotion";
+import { PromotionSummary } from "./PromotionSummary";
 
 const KEY = "etf-autoloop-v1";
 interface Saved { targetPct: number; maxRounds: number; maxMinutes: number; includeUntagged: boolean }
@@ -36,11 +38,12 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
   const [startPct, setStartPct] = useState<number | null>(null);
   const logRef = useRef<HTMLOListElement>(null);
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* ignore */ } }, [s]);
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [events.length]);
+  useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [events.length]);
 
   const latest = events.length > 0 ? events[events.length - 1] : null;
   const round = latest?.round ?? 0;
   const perRoundMin = minutesFor(gamesPerRound);
+  const challengeGames = opponents * Math.ceil((DEFAULT_AUTOLOOP.validationGames ?? DEFAULT_VALIDATION_GAMES) / Math.max(1, opponents));
   const disabled = busy || otherRunning || blockedReason !== null;
 
   const start = async () => {
@@ -58,7 +61,7 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
       <div>
         <h2 id="auto-title" className="font-display text-lg text-ink">Auto-improve</h2>
         <p className="mt-1 text-sm text-ink-muted">
-          Tests your deck, tries one-for-one card swaps, keeps only swaps that win clearly on fresh games, and repeats until it reaches your target win rate or runs out of ideas.
+          Exploratory rounds try swaps and packages without changing your deck. Only a finalist that beats your original list in one independent challenge is applied.
         </p>
       </div>
 
@@ -98,18 +101,24 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
       </div>
 
       <p className="text-xs text-ink-muted">
-        Plays against the {opponents} deck{opponents === 1 ? "" : "s"} chosen above. A round takes about {perRoundMin} minute{perRoundMin === 1 ? "" : "s"} on this computer. The target is the meta-weighted win rate in Forge AI-versus-AI games, not a ladder win rate.
+        Plays against the {opponents} deck{opponents === 1 ? "" : "s"} chosen above. A full search round takes about {perRoundMin} minute{perRoundMin === 1 ? "" : "s"} on this computer. The target is the meta-weighted win rate in Forge AI-versus-AI games, not a ladder win rate.
         {s.targetPct >= 80 && " A target this high is rarely reachable against the top meta decks; expect it to stop at the round limit."}
       </p>
+      {opponents > 0 && (
+        <p className="text-xs text-ink-muted">
+          Final challenge: {challengeGames} fresh games per list, {2 * challengeGames} extra games total
+          (about {minutesFor(2 * challengeGames)} min). Stopping before verification leaves your deck unchanged.
+        </p>
+      )}
       {blockedReason && <p className="text-sm text-ink-muted">{blockedReason}</p>}
 
       {(busy || events.length > 0) && (
         <div className="space-y-2" aria-live="polite">
-          {latest && (
+          {latest && busy && (
             <p className="text-sm text-ink">
               {busy && round > 0 ? `Round ${round} of ${s.maxRounds}. ` : ""}
               {startPct != null && <>Started at {startPct}%. </>}
-              {latest.rate != null && <>Now {Math.round(latest.rate * 100)}%, target {s.targetPct}%.</>}
+              {latest.rate != null && <>Exploratory rate {Math.round(latest.rate * 100)}%, target {s.targetPct}%.</>}
             </p>
           )}
           <ol ref={logRef} className="max-h-56 space-y-1 overflow-y-auto rounded-lg bg-surface-2 p-3 text-xs text-ink-muted" aria-label="Auto-improve log">
@@ -126,15 +135,16 @@ export function AutoImprovePanel({ blockedReason, busy, otherRunning, opponents,
         <div className="space-y-2 rounded-lg border border-line p-3 text-sm" role="status">
           <p className="text-ink">
             {STOP_TEXT[result.reason]}{" "}
-            {result.rate != null && <>Last measured win rate: {Math.round(result.rate * 100)}%{result.startRate != null ? ` (started at ${Math.round(result.startRate * 100)}%)` : ""}.</>}
+            {!result.validation && result.rate != null && <>Exploratory win rate: {Math.round(result.rate * 100)}%.</>}
           </p>
+          {result.validation && <PromotionSummary decision={result.validation} />}
           <p className="text-ink-muted">
             {result.kept.length === 0 ? "No swaps were kept; your deck is unchanged." : `Kept ${result.kept.length} swap${result.kept.length === 1 ? "" : "s"}: ${result.kept.map((k) => k.label).join("; ")}.`}
             {" "}Tested {result.tested} swap{result.tested === 1 ? "" : "s"} over {result.rounds} round{result.rounds === 1 ? "" : "s"}.
           </p>
           {synergySummary(result.screens) && <p className="text-ink-muted">{synergySummary(result.screens)}</p>}
           {result.error && <p className="text-danger-ink" role="alert">{result.error}</p>}
-          {canRestore && result.kept.length > 0 && <button type="button" className="btn-secondary" onClick={onRestore}>Restore the list from before</button>}
+          {canRestore && <button type="button" disabled={otherRunning} className="btn-secondary" onClick={onRestore}>Restore the list from before</button>}
         </div>
       )}
     </section>
