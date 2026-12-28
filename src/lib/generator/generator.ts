@@ -3,7 +3,7 @@ import type { CardRecord, ManaColor } from "../types";
 import type { DeckEntry } from "../legality";
 import { BASIC_LAND_NAMES, maxCopiesForCard } from "../legality";
 import { isSingletonFormat } from "../powerScore";
-import { validateGenerationResult, generationMainboardSize } from "./validation";
+import { ABSOLUTE_MINIMUM_LANDS, focusFloor, focusMode, generationInputViolations, validateGenerationResult, generationMainboardSize } from "./validation";
 import { isComboPackagePresent } from './comboRequirements';
 import { getFormatRules } from "../formats";
 import { assignRoles, isThreat, type CardRole } from "../roles";
@@ -41,6 +41,7 @@ import {
 import { buildSeedSynergyGraph, buildDeckSynergyGraph } from "../analysis/synergyGraph";
 import { detectComboChains, detectComboChainsForCards } from "../analysis/comboChainDetector";
 import type {
+  FocusEntry,
   GenerateOptions,
   GenerateResult,
   GenerateMultiResult,
@@ -80,11 +81,6 @@ const BASIC_BY_COLOR: Record<ManaColor, string> = {
   R: "Mountain",
   G: "Forest",
 };
-
-/** Absolute minimum lands a deck must have, regardless of any other calculation.
- *  A deck with fewer lands than this is structurally broken and will be
- *  auto-corrected. */
-const ABSOLUTE_MINIMUM_LANDS = 10;
 
 /** Synthetic basic land CardRecord entries used as a hard fallback when the
  *  real Scryfall database is missing basic lands (e.g. a filtered import).
@@ -202,7 +198,7 @@ export function generateDecks(
   for (let i = 0; i < variantCount; i++) {
     variants.push(generateOne(scenarioOptions, allCards, 0xc0ffee + i * 7919));
   }
-  variants.sort((a, b) => b.diagnostics.deckScore - a.diagnostics.deckScore);
+  variants.sort((a, b) => Number(!!b.validation?.legal) - Number(!!a.validation?.legal) || b.diagnostics.deckScore - a.diagnostics.deckScore);
   return { variants, bestIndex: 0 };
 }
 
@@ -267,6 +263,8 @@ function generateOne(
   allCards: CardRecord[],
   seed: number
 ): GenerateResult {
+  const errors = generationInputViolations(options);
+  if (errors.length) throw new Error(errors.map(e => `${e.rule}: ${e.message}`).join(" "));
   // Canonical pool order: ties between equal scores are resolved by stable ids, so the
   // same pool in any input order builds the same deck.
   allCards = [...allCards].sort((a, b) => a.oracleId.localeCompare(b.oracleId) || a.id.localeCompare(b.id));
@@ -313,7 +311,15 @@ function generateOne(
     .filter((e) => isWithinColorIdentity(e.card, effectiveColors));
   const excludedPreferEntries = rawPreferEntries.filter((e) => !isWithinColorIdentity(e.card, effectiveColors));
   let seedEntries = legalSeedEntries.filter((e) => !e.card.typeLine.includes("Land"));
-  const seedLands = legalSeedEntries.filter((e) => e.card.typeLine.includes("Land"));
+  const focusSourceEntries = legalFocusEntries.filter((e) => !e.card.typeLine.includes("Land"));
+  // Lands are required mainboard cards but consume land slots, not role slots.
+  const focusLands = legalFocusEntries.filter((e) => e.card.typeLine.includes("Land"))
+    .map(e => ({ ...e, quantity: focusFloor(e), quantityLocked: focusMode(e) === "exact" }));
+  const seedLands = [
+    ...legalSeedEntries.filter((e) => e.card.typeLine.includes("Land")).map(e => ({ ...e })),
+    ...focusLands,
+  ];
+  const seedLandTotal = seedLands.reduce((s, e) => s + e.quantity, 0);
   // Optional fuzz: drop up to N lowest-scoring seed nonland copies and demote
   // them to preferEntries so the optimizer can swap them for better picks
   // while still being strongly biased to keep them.
@@ -330,7 +336,7 @@ function generateOne(
     for (const { entry } of scored) {
       if (remainingToDrop <= 0) break;
       const live = seedByOracle.get(entry.card.oracleId);
-      if (!live) continue;
+      if (!live || live.quantityLocked) continue;
       const drop = Math.min(live.quantity, remainingToDrop);
       live.quantity -= drop;
       remainingToDrop -= drop;
@@ -389,39 +395,22 @@ function generateOne(
         }))
         .sort((a, b) => a.score - b.score); // ascending: lowest score first
 
-      // Quantity-locked seeds (per-card "lock quantity" toggle) are shed LAST:
-      // flexible-quantity seeds absorb the cut first, and only if that alone
-      // can't free enough room do we start trimming a quantity-locked entry's
-      // count too. Within each tier, lowest-scoring cards still go first.
+      // Hard pins take precedence over a recommended mana target.
       const flexible = scoredAll.filter((s) => !s.entry.quantityLocked);
-      const quantityLockedTier = scoredAll.filter((s) => s.entry.quantityLocked);
 
       // Clone so we can mutate quantities without touching the original array.
       const working = seedEntries.map((e) => ({ ...e }));
       const byOracle = new Map(working.map((e) => [e.card.oracleId, e]));
       let remaining = totalSeedQty - maxNonlandSeeds;
 
-      // Hard build-around protection: exhaust BOTH passes (trim to 1, then
-      // remove entirely) across flexible seeds BEFORE ever touching a
-      // quantity-locked entry. A quantity-locked card only loses copies if
-      // locked entries alone exceed maxNonlandSeeds.
-      for (const tier of [flexible, quantityLockedTier]) {
-        for (const { entry } of tier) {
+      for (const floor of [1, 0]) {
+        for (const { entry } of flexible) {
           if (remaining <= 0) break;
           const live = byOracle.get(entry.card.oracleId);
-          if (!live || live.quantity <= 1) continue;
-          const shed = Math.min(live.quantity - 1, remaining);
+          if (!live || live.quantity <= floor) continue;
+          const shed = Math.min(live.quantity - floor, remaining);
           live.quantity -= shed;
           remaining -= shed;
-        }
-        if (remaining > 0) {
-          for (const { entry } of tier) {
-            if (remaining <= 0) break;
-            const live = byOracle.get(entry.card.oracleId);
-            if (!live || live.quantity <= 0) continue;
-            remaining -= live.quantity;
-            live.quantity = 0;
-          }
         }
         if (remaining <= 0) break;
       }
@@ -431,7 +420,7 @@ function generateOne(
       reasoning.push(
         `Seed overflow (synergy-aware): trimmed ${before} seed cop${before === 1 ? "y" : "ies"} down to ${after} ` +
         `to fit within ${targetMainboardSize}-card target (nonland budget: ${maxNonlandSeeds}); ` +
-        `lowest-scoring copies shed first, flexible-quantity seeds before quantity-locked ones, to protect high-value and pinned cards`
+        `lowest-scoring flexible copies shed first; quantity locks preserved`
       );
     }
 
@@ -552,7 +541,6 @@ function generateOne(
   }
 
   const seededCards = seedEntries.map((e) => e.card);
-  const focusSourceEntries = legalFocusEntries.filter((e) => !e.card.typeLine.includes("Land"));
 
   reasoning.push(`Engine: offline (heuristic + simulated annealing)`);
   reasoning.push(`Format: ${formatRules.label}${options.playEnvironment ? ` (${options.playEnvironment.toUpperCase()})` : ""}`);
@@ -577,8 +565,13 @@ function generateOne(
   if (seedEntries.length > 0) {
     reasoning.push(`Locked seed cards: ${seedEntries.length} unique (${seedEntries.reduce((s, e) => s + e.quantity, 0)} copies)`);
   }
-  if (focusSourceEntries.length > 0) {
-    reasoning.push(`Focus cards: ${focusSourceEntries.length} unique build-around card(s); quantities will be tuned instead of copied exactly`);
+  if (legalFocusEntries.length > 0) {
+    reasoning.push(`Focus cards: ${legalFocusEntries.length} required build-around card(s), including ${focusLands.length} land(s)`);
+    for (const land of focusLands) {
+      const label = `Focus land: ${land.card.name}, ${focusMode(land)} (${land.quantity} reserved)`;
+      reasoning.push(label);
+      cardReasons[land.card.oracleId] = [label];
+    }
   }
   if (options.totalBudgetUsd != null) reasoning.push(`Total budget cap: $${options.totalBudgetUsd}`);
   if (options.maxCardPriceUsd != null) reasoning.push(`Max card price: $${options.maxCardPriceUsd}`);
@@ -664,8 +657,10 @@ function generateOne(
   // ── Phase 1: greedy baseline by role slot, accounting for seed/focus entries ──
   const tentativeAvg = approxAvgCmcForArchetype(target);
   let targetAvgCmc = targetAvgCmcFor({ ...options, colors: effectiveColors }, tentativeAvg);
-  const focusEntries = buildFocusEntries(focusSourceEntries, options, target, targetAvgCmc, reasoning);
-  const focusedCards = focusEntries.map((e) => e.card);
+  const focusSlots = targetMainboardSize - Math.max(target.lands, seedLandTotal, ABSOLUTE_MINIMUM_LANDS)
+    - seedEntries.reduce((sum, entry) => sum + entry.quantity, 0);
+  const focusEntries = buildFocusEntries(focusSourceEntries, options, focusSlots, targetAvgCmc, reasoning);
+  const focusedCards = [...focusEntries, ...focusLands].map((e) => e.card);
 
   // Seed-synergy context: derived fresh from THIS call's seedEntries only,
   // so role classification / resource cadence / feasibility checks are never
@@ -682,7 +677,7 @@ function generateOne(
   let effectiveOptions: GenerateOptions = {
     ...options,
     colors: effectiveColors,
-    focusEntries,
+    focusEntries: [...focusEntries, ...focusLands],
     preferEntries: [...legalPreferEntries, ...fuzzedPreferEntries],
     synergyAxes: deckAxes,
     seedSynergyContext,
@@ -927,7 +922,6 @@ function generateOne(
 
   // ── Phase 2: mana base ──
   // Seed lands count toward the total; add dual/nonbasic fixing first, then basics.
-  const seedLandTotal = seedLands.reduce((s, e) => s + e.quantity, 0);
   // Constructed 60-card decks stay inside the stable 23-25 land band unless the
   // caller asked for a specific count; a higher formula result is capped, not shipped.
   const landBudget = options.landCountTarget === undefined
@@ -940,7 +934,7 @@ function generateOne(
   // to cut the freshly-added lands (the only unlocked cards), producing decks with as few
   // as 7 lands. Fix: shed the highest-CMC *unlocked* nonlands first; then cap generated
   // lands to whatever slots actually remain after locked cards are accounted for.
-  const idealNonlandSlots = targetMainboardSize - landBudget - (options.landCountTarget === undefined ? seedLandTotal : 0);
+  const idealNonlandSlots = targetMainboardSize - Math.max(landBudget, seedLandTotal);
   const currentNonlandTotal = entries.reduce((s, e) => s + e.quantity, 0);
   if (currentNonlandTotal > idealNonlandSlots) {
     const toShed = currentNonlandTotal - idealNonlandSlots;
@@ -1033,8 +1027,15 @@ function generateOne(
     reasoning.push(`Mana-base roles: ${rolesSummary}`);
   }
 
-  const generatedLands = pickManaBaseLands(allCards, colorTargets, effectiveColors, remainingLands, seedLands, effectiveOptions.format);
-  entries.push(...generatedLands);
+  const generatedLands = respectBasicLocks(
+    pickManaBaseLands(allCards, colorTargets, effectiveColors, remainingLands, seedLands, effectiveOptions.format),
+    seedLands, effectiveColors, allCards,
+  );
+  for (const land of generatedLands) {
+    const existing = entries.find(e => e.card.oracleId === land.card.oracleId);
+    if (existing) existing.quantity += land.quantity;
+    else entries.push(land);
+  }
   const generatedDualCount = generatedLands
     .filter((e) => !BASIC_LAND_NAMES.has(e.card.name))
     .reduce((s, e) => s + e.quantity, 0);
@@ -1068,7 +1069,7 @@ function generateOne(
     }
     // Pick the color entry with the largest remaining deficit that is NOT a
     // splash (splashes keep their maxBasics cap).
-    const basicLandEntries = entries.filter((e) => e.board === "main" && BASIC_LAND_NAMES.has(e.card.name));
+    const basicLandEntries = entries.filter((e) => e.board === "main" && !e.quantityLocked && BASIC_LAND_NAMES.has(e.card.name));
     const bestPadEntry = basicLandEntries.filter((e) => {
       try {
         const ci = JSON.parse(e.card.colorIdentityJson) as ManaColor[];
@@ -1093,7 +1094,7 @@ function generateOne(
       reasoning.push(`Padded ${padDeficit} extra basic ${bestPadEntry.card.name}(s) to reach ${targetMainboardSize}`);
       total = entries.reduce((s, e) => s + e.quantity, 0);
     } else if (total < targetMainboardSize) {
-      reasoning.push(`Could not pad (no basic lands found in DB) — short ${targetMainboardSize - total} cards`);
+      reasoning.push(`No unlocked basic land available for padding; short ${targetMainboardSize - total} cards`);
     }
   }
   if (total > targetMainboardSize) {
@@ -1650,32 +1651,32 @@ function recommendedCopyCount(card: CardRecord, role: RoleSlot, remainingNeed: n
 }
 
 function buildFocusEntries(
-  focusSourceEntries: DeckEntry[],
+  focusSourceEntries: FocusEntry[],
   options: GenerateOptions,
-  _target: RoleTarget,
+  slots: number,
   targetAvgCmc: number,
   reasoning: string[]
-): DeckEntry[] {
-  const byOracle = new Map<string, DeckEntry>();
-  for (const entry of focusSourceEntries) {
-    const existing = byOracle.get(entry.card.oracleId);
-    if (existing) existing.quantity += entry.quantity;
-    else byOracle.set(entry.card.oracleId, { card: entry.card, quantity: entry.quantity, board: "main" });
-  }
-
-  const ordered = [...byOracle.values()]
+): FocusEntry[] {
+  const ordered = focusSourceEntries
     .map((entry) => ({
       entry,
       score: cardScore(entry.card, [], options, targetAvgCmc),
     }))
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => b.score - a.score || a.entry.card.oracleId.localeCompare(b.entry.card.oracleId));
 
-  const result: DeckEntry[] = [];
+  // Reserve every floor first. Optional copies must not displace another
+  // build-around or consume the mana base when many names were provided.
+  let spare = Math.max(0, slots - focusSourceEntries.reduce((sum, e) => sum + focusFloor(e), 0));
+  const result: FocusEntry[] = [];
   for (const { entry } of ordered) {
-    const qty = recommendedFocusCopyCount(entry.card, entry.quantity, targetAvgCmc, options.format);
-    if (qty <= 0) continue;
-    result.push({ card: entry.card, quantity: qty, board: "main" });
-    reasoning.push(`Focus: ${entry.card.name} set to ${qty} cop${qty === 1 ? "y" : "ies"} (current ${entry.quantity}, cap ${maxCopiesForCard(entry.card, options.format)})`);
+    const floor = focusFloor(entry);
+    const mode = focusMode(entry);
+    const desired = mode === "exact" ? floor : recommendedFocusCopyCount(entry.card, targetAvgCmc, options.format);
+    const extra = Math.min(spare, Math.max(0, desired - floor));
+    spare -= extra;
+    const quantity = floor + extra;
+    result.push({ ...entry, quantity });
+    reasoning.push(`Focus: ${entry.card.name} set to ${quantity} cop${quantity === 1 ? "y" : "ies"} (${mode}, floor ${floor}, cap ${maxCopiesForCard(entry.card, options.format)})`);
   }
 
   reasoning.push(`Focus: preserved ${result.length} unique build-around card(s); no strategy card was dropped by an arbitrary focus budget`);
@@ -1683,7 +1684,7 @@ function buildFocusEntries(
   return result;
 }
 
-function recommendedFocusCopyCount(card: CardRecord, currentQuantity: number, targetAvgCmc: number, format?: GenerateOptions["format"]): number {
+function recommendedFocusCopyCount(card: CardRecord, targetAvgCmc: number, format?: GenerateOptions["format"]): number {
   const cap = Math.min(maxCopiesForCard(card, format), 4);
   if (cap <= 0) return 0;
 
@@ -1698,9 +1699,7 @@ function recommendedFocusCopyCount(card: CardRecord, currentQuantity: number, ta
   if (card.typeLine.includes("Legendary") || card.gameChanger) desired = Math.min(desired, 2);
   if (card.cmc >= targetAvgCmc + 2) desired = Math.min(desired, 2);
 
-  // Build-around should preserve the user's strategy core, not explode every
-  // imported 1-of into a 3–4-of package that crowds out all new candidates.
-  return Math.max(1, Math.min(cap, currentQuantity, desired));
+  return Math.min(cap, desired);
 }
 
 function matchesRole(slot: RoleSlot, roles: CardRole[]): boolean {
@@ -1712,6 +1711,20 @@ function matchesRole(slot: RoleSlot, roles: CardRole[]): boolean {
     case "cardDraw":     return roles.includes("CardDraw");
     case "ramp":         return roles.includes("Ramp");
   }
+}
+
+/** Redirect basic-land padding to another selected color, never to a different
+ * printing of the same locked basic. If none is available, size validation
+ * must report the shortfall rather than silently overriding the pin. */
+function respectBasicLocks(
+  proposed: DeckEntry[], existing: DeckEntry[], colors: ManaColor[], allCards: CardRecord[],
+): DeckEntry[] {
+  const fixed = new Set(existing.filter(e => e.quantityLocked && BASIC_LAND_NAMES.has(e.card.name)).map(e => e.card.name));
+  if (!fixed.size) return proposed;
+  const allowed = proposed.filter(e => !fixed.has(e.card.name));
+  const blocked = proposed.reduce((sum, e) => sum + (fixed.has(e.card.name) ? e.quantity : 0), 0);
+  const alternatives = colors.filter(c => !fixed.has(BASIC_BY_COLOR[c]));
+  return alternatives.length ? [...allowed, ...pickBasicLands(allCards, alternatives, blocked)] : allowed;
 }
 
 function pickBasicLands(
@@ -1812,6 +1825,7 @@ function pickManaBaseLands(
 
   for (const suggestion of recommendDualLands(allCards, colors, fixingSlots, format)) {
     if (remainingFixing <= 0) break;
+    if (seedLands.some(e => e.quantityLocked && e.card.oracleId === suggestion.card.oracleId)) continue;
     const already = existingByOracle.get(suggestion.card.oracleId) ?? 0;
     const available = Math.max(0, maxCopiesForCard(suggestion.card, format) - already);
 
@@ -2018,7 +2032,7 @@ function approxAvgCmcForArchetype(t: RoleTarget): number {
 }
 
 function cloneEntries(entries: DeckEntry[]): DeckEntry[] {
-  return entries.map((e) => ({ card: e.card, quantity: e.quantity, board: e.board }));
+  return entries.map((e) => ({ ...e }));
 }
 
 function countMainLands(entries: DeckEntry[]): number {
@@ -2089,7 +2103,7 @@ export function enforceLandFloor(
   const room = Math.max(0, targetMainboardSize - entries.filter((e) => e.board === "main").reduce((s, e) => s + e.quantity, 0));
   const toAdd = Math.min(needed, room);
   if (toAdd > 0) {
-    const basics = pickBasicLandsAdditive(allCards, colors, toAdd, entries);
+    const basics = respectBasicLocks(pickBasicLandsAdditive(allCards, colors, toAdd, entries), entries, colors, allCards);
     for (const b of basics) {
       const existing = entries.find((e) => e.board === "main" && e.card.oracleId === b.card.oracleId);
       if (existing) existing.quantity += b.quantity;
@@ -2361,9 +2375,8 @@ const PLAN_MAX_LOCKED_SLOTS = 14;
  * shared (hub) card; every card completing a package with the hub is a
  * substitutable partner. The hub gets a full playset, partners share a class
  * budget (cheapest and best-scoring first), and when the packages declare a
- * prerequisite a cheap starter class is added. Copies are raised on focus
- * cards (and on seeds only under "strong-preference"); a locked-core seed
- * keeps its imported quantity and the plan reports the resulting odds.
+ * prerequisite a cheap starter class is added. Copies may rise only for
+ * auto/minimum focuses and unlocked strong-preference seeds.
  */
 export function buildAnchoredComboPlan(
   entries: DeckEntry[],
@@ -2381,11 +2394,14 @@ export function buildAnchoredComboPlan(
 
   const cards = new Map<string, CardRecord>(pool.map((c) => [c.oracleId, c]));
   for (const e of entries) cards.set(e.card.oracleId, e.card);
-  for (const e of [...(options.seedEntries ?? []), ...(options.focusEntries ?? [])]) cards.set(e.card.oracleId, e.card);
+  // Do not reintroduce a filtered card or a reserved land as a spell.
   const groups = compileComboGroups(packages, pinned, (id) => cards.has(id), 2, (id) => cards.get(id)?.oracleText ?? "");
   if (groups.length === 0) return { locked: [] };
 
-  const raisable = (id: string) => focusIds.has(id) || (seedIds.has(id) && options.seedPolicy === "strong-preference");
+  const raisable = new Set([
+    ...(options.focusEntries ?? []).filter(e => focusMode(e) !== "exact"),
+    ...(options.seedPolicy === "strong-preference" ? (options.seedEntries ?? []).filter(e => !e.quantityLocked) : []),
+  ].map(e => e.card.oracleId));
   const generic = (card: CardRecord) => {
     const d = cardScoreDetail(card, entries, options, targetAvgCmc);
     return Number.isFinite(d.genericTotal ?? NaN) ? (d.genericTotal as number) : -Infinity;
@@ -2397,7 +2413,7 @@ export function buildAnchoredComboPlan(
   const setQuantity = (card: CardRecord, target: number): number => {
     const existing = entries.find((e) => e.board === "main" && e.card.oracleId === card.oracleId);
     if (existing) {
-      if (raisable(card.oracleId) && existing.quantity < target) existing.quantity = target;
+      if (!existing.quantityLocked && raisable.has(card.oracleId) && existing.quantity < target) existing.quantity = target;
       return existing.quantity;
     }
     entries.push({ card, quantity: target, board: "main" });
@@ -2662,6 +2678,7 @@ export interface ColorExploration {
   colors: string[];
   issues: number;
   deckScore: number;
+  legal: boolean;
   chosen: boolean;
 }
 
@@ -2678,7 +2695,7 @@ export function generateDeckExploringColors(
   const baseColors = (options.colors ?? []) as ManaColor[];
   const all: ManaColor[] = ["W", "U", "B", "R", "G"];
   const variants: ManaColor[][] = [baseColors];
-  if (baseColors.length > 0 && baseColors.length < 3) {
+  if (baseColors.length < 3) {
     for (const c of all) if (!baseColors.includes(c)) variants.push([...baseColors, c]);
   }
   const size = generationMainboardSize(options);
@@ -2688,16 +2705,21 @@ export function generateDeckExploringColors(
       archetype: options.archetype,
       deckSize: size,
       isAnswer: (c) => interactionValue(c) > 0,
-      locked: new Set(options.focusEntries?.map((e) => e.card.oracleId) ?? options.seedEntries?.map((e) => e.card.oracleId) ?? []),
+      locked: new Set([...(options.focusEntries ?? []), ...(options.seedEntries ?? [])].map(e => e.card.oracleId)),
     });
-    return { colors, result, issues: report.issues.length, deckScore: result.diagnostics.deckScore };
+    return { colors, result, legal: result.validation?.legal === true, issues: report.issues.length, deckScore: result.diagnostics.deckScore };
   });
-  const best = [...scored].sort((a, b) => a.issues - b.issues || b.deckScore - a.deckScore || a.colors.join("").localeCompare(b.colors.join("")))[0];
+  const best = scored.filter(s => s.legal)
+    .sort((a, b) => a.issues - b.issues || b.deckScore - a.deckScore || a.colors.join("").localeCompare(b.colors.join("")))[0];
+  if (!best) {
+    const failures = new Set(scored.flatMap(s => s.result.validation?.violations.map(v => `${v.rule}: ${v.message}`) ?? []));
+    throw new Error(`No legal color variant. ${[...failures].join(" ")}`);
+  }
   best.result.diagnostics.reasoning.push(
-    `Color exploration: ${scored.map((s) => `${s.colors.join("")} ${s.issues} issue(s)/score ${s.deckScore.toFixed(0)}`).join("; ")}; chose ${best.colors.join("")}`,
+    `Color exploration: ${scored.map((s) => s.legal ? `${s.colors.join("")} ${s.issues} issue(s)/score ${s.deckScore.toFixed(0)}` : `${s.colors.join("")} invalid`).join("; ")}; chose ${best.colors.join("")}`,
   );
   return {
     result: best.result,
-    explored: scored.map((s) => ({ colors: s.colors, issues: s.issues, deckScore: s.deckScore, chosen: s === best })),
+    explored: scored.map((s) => ({ colors: s.colors, issues: s.issues, deckScore: s.deckScore, legal: s.legal, chosen: s === best })),
   };
 }

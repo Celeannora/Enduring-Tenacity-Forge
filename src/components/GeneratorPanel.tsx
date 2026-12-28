@@ -15,6 +15,7 @@ import { detectArchetype } from "../lib/archetype";
 import { THEMES, THEME_ID_TO_LABEL, type ThemeId } from "../lib/archetypeVocab";
 import type { CardRecord, ManaColor } from "../lib/types";
 import type {
+  FocusEntry,
   GenerateOptions,
   GenerateResult,
   GenerationEngine,
@@ -51,8 +52,10 @@ const ARCHETYPE_BLURBS: Record<Exclude<Archetype, "Unknown">, string> = {
   Prison: "Lock the opponent out with cards that stop them playing.",
 };
 
-const DECK_MODES: { id: "seeds" | "keep" | "off"; label: string; blurb: string }[] = [
+type DeckMode = "seeds" | "focus" | "keep" | "off";
+const DECK_MODES: { id: DeckMode; label: string; blurb: string }[] = [
   { id: "seeds", label: "Build around them", blurb: "Keep these spells and build a full deck around them. Lands are rebuilt." },
+  { id: "focus", label: "Tune build-around copies", blurb: "Require every card, including lands. Choose how to treat the counts. Pins stay exact." },
   { id: "keep", label: "Just finish this deck", blurb: "Keep every card and count; only fill the gaps and fix the lands." },
   { id: "off", label: "Start over", blurb: "Ignore the current cards and build a new deck." },
 ];
@@ -203,7 +206,8 @@ export function GeneratorPanel() {
   const [variants, setVariants] = useState(1);
   const [iterations, setIterations] = useState(200);
   const [generateSideboard, setGenSide] = useState(false);
-  const [currentDeckMode, setCurrentDeckMode] = useState<"off" | "seeds" | "keep">("seeds");
+  const [currentDeckMode, setCurrentDeckMode] = useState<DeckMode>("seeds");
+  const [focusQuantity, setFocusQuantity] = useState<NonNullable<FocusEntry["quantityMode"]>>("auto");
   // "Fill open slots with the generator" from the test feedback keeps every card already in the deck.
   useEffect(() => {
     const take = () => { if (consumeKeepDeckRequest()) setCurrentDeckMode("keep"); };
@@ -482,11 +486,21 @@ export function GeneratorPanel() {
 
   const buildCurrentDeckEntriesForMode = (nonlandMain: typeof mainEntries): {
     seedEntries: typeof mainEntries | undefined;
-    focusEntries: typeof mainEntries | undefined;
+    focusEntries: FocusEntry[] | undefined;
     preferEntries: typeof mainEntries | undefined;
     seedFuzzSwaps: number | undefined;
   } => {
     switch (currentDeckMode) {
+      case "focus":
+        return {
+          seedEntries: undefined,
+          focusEntries: mainEntries.map(e => ({
+            ...e, quantityMode: focusQuantity,
+            quantity: focusQuantity === "auto" && !e.quantityLocked ? 1 : e.quantity,
+          })),
+          preferEntries: undefined,
+          seedFuzzSwaps: undefined,
+        };
       case "seeds":
         return { seedEntries: nonlandMain.length ? nonlandMain : undefined, focusEntries: undefined, preferEntries: undefined, seedFuzzSwaps: seedFuzzSwaps > 0 ? seedFuzzSwaps : undefined };
       case "keep":
@@ -725,7 +739,7 @@ export function GeneratorPanel() {
       setActiveIdx(0);
       setUsedOfflineFallback(false);
       appLog.success("generator", `Built ${produced.length === 1 ? "a deck" : `${produced.length} deck options`} in ${((performance.now() - startedAt) / 1000).toFixed(1)}s and put the first one in your deck.`);
-      const seedsForDelta = opts.seedEntries ?? [];
+      const seedsForDelta = opts.focusEntries?.length ? mainEntries : opts.seedEntries ?? [];
       if (seedsForDelta.length > 0) {
         setDeckDelta(computeDeckDelta(seedsForDelta, produced[0].entries));
         const seedIds = seedsForDelta.filter((e) => e.board !== "side" && !e.card.typeLine.includes("Land")).map((e) => e.card.oracleId);
@@ -1241,6 +1255,17 @@ export function GeneratorPanel() {
               Match my deck
             </button>
           </div>
+          {currentDeckMode === "focus" && (
+            <label className="block text-sm font-medium text-ink">
+              Unpinned card quantities
+              <select className="field mt-1 min-h-[40px] w-full text-sm" value={focusQuantity}
+                onChange={e => setFocusQuantity(e.target.value as NonNullable<FocusEntry["quantityMode"]>)}>
+                <option value="auto">Names only: choose counts, at least one of each</option>
+                <option value="minimum">Minimum: keep my counts or add copies</option>
+                <option value="exact">Exact: keep my counts unchanged</option>
+              </select>
+            </label>
+          )}
           {(currentDeckMode === "seeds" || currentDeckMode === "keep") && (
             <details className="group/seed rounded-lg border border-line bg-surface-1/30 text-xs" data-testid="seed-controls">
               <summary className="flex min-h-[40px] cursor-pointer list-none items-center gap-2 px-3 py-2 marker:hidden [&::-webkit-details-marker]:hidden">

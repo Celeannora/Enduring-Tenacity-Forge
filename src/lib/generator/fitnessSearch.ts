@@ -86,7 +86,7 @@ export function fitnessSearch(
     } else {
       incoming = ranked[Math.floor(rng() * ranked.length)];
     }
-    if (!incoming || incoming.oracleId === out.card.oracleId) continue;
+    if (!incoming || incoming.oracleId === out.card.oracleId || ctx.locked.has(incoming.oracleId)) continue;
     const have = inDeck(entries, incoming.oracleId)?.quantity ?? 0;
     if (!incoming.typeLine.includes("Basic") && have >= Math.min(4, maxCopiesForCard(incoming, ctx.options.format))) continue;
     const trial = clone(entries);

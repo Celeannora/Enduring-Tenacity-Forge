@@ -252,6 +252,34 @@ describe("GeneratorPanel worker dispatch", () => {
     expect(useDeckStore.getState().validation.legal).toBe(true);
   });
 
+  it.each(["auto", "minimum", "exact"])("sends %s build-around intent for spells and lands without weakening pins", async mode => {
+    await act(async () => {
+      useDeckStore.getState().importEntries([
+        { card: card("Threat", { typeLine: "Creature" }), quantity: 3, board: "main" },
+        { card: card("Utility", { typeLine: "Land" }), quantity: 2, board: "main" },
+        { card: card("Pinned", { typeLine: "Creature" }), quantity: 1, board: "main" },
+      ], true);
+      useDeckStore.getState().pinCard("Pinned");
+    });
+    const focus = [...container.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+      .find(b => b.textContent?.startsWith("Tune build-around copies"))!;
+    await act(async () => focus.click());
+    const select = [...container.querySelectorAll("select")].find(s => s.querySelector('option[value="minimum"]'))!;
+    await act(async () => {
+      select.value = mode;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click("Generate Deck");
+    const options = MockGeneratorWorker.instances[0].request!.options;
+    expect(options.seedEntries).toEqual([expect.objectContaining({ quantity: 1, quantityLocked: true })]);
+    expect(options.focusEntries).toHaveLength(2);
+    for (const [name, count] of [["Threat", 3], ["Utility", 2]] as const) {
+      expect(options.focusEntries?.find(e => e.card.name === name)).toMatchObject({
+        quantityMode: mode, quantity: mode === "auto" ? 1 : count,
+      });
+    }
+  });
+
   it("passes pins as exact quantity-locked seeds", async () => {
     await act(async () => {
       useDeckStore.getState().importEntries([{ card: card("Pinned", { typeLine: "Creature" }), quantity: 2, board: "main" }], true);

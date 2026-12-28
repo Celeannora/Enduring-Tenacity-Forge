@@ -13,6 +13,43 @@ function card(name: string, priceUsd: number): CardRecord {
 }
 
 describe('final generation acceptance validation', () => {
+  it.each([0, -1, 1.5, Infinity, NaN, 61])('rejects unsafe requested counts (%s) before construction', quantity => {
+    const focus = card('Malformed', 0);
+    const opts: GenerateOptions = {
+      engine: 'offline', archetype: 'Midrange', colors: [],
+      focusEntries: [{ card: focus, board: 'main', quantity, quantityMode: 'minimum' }],
+    };
+    expect(() => generateDeck(opts, [focus])).toThrow(/INVALID_QUANTITY.*Malformed/);
+    expect(validateGenerationResult([], opts).violations.map(v => v.rule)).toContain('INVALID_QUANTITY');
+  });
+
+  it('checks mainboard Oracle totals against the captured focus, including changed printings', () => {
+    const focus = card('Core', 0);
+    const wastes = { ...card('Wastes', 0), typeLine: 'Basic Land' };
+    const list: DeckEntry[] = [
+      { card: focus, quantity: 1, board: 'main' },
+      { card: { ...focus, id: 'alternate' }, quantity: 1, board: 'main' },
+      { card: focus, quantity: 1, board: 'side' },
+      { card: wastes, quantity: 58, board: 'main' },
+    ];
+    const accept = (quantity: number, quantityMode: 'auto' | 'exact' | 'minimum') =>
+      validateGenerationResult(list, {
+        engine: 'offline', archetype: 'Midrange', colors: [], focusEntries: [{ card: focus, board: 'main', quantity, quantityMode }],
+      });
+    expect(accept(1, 'auto').legal).toBe(true);
+    expect(accept(2, 'exact').legal).toBe(true);
+    expect(accept(1, 'minimum').legal).toBe(true);
+    expect(accept(1, 'exact').violations.map(v => v.rule)).toEqual(['FOCUS_QUANTITY']);
+    expect(accept(3, 'minimum').violations.map(v => v.rule)).toEqual(['FOCUS_QUANTITY']);
+  });
+
+  it('reports infeasible locks even when a 60-spell deck passes format and copy checks', () => {
+    const spell = { ...card('Relentless', 0), oracleText: 'A deck can have any number of cards named Relentless.' };
+    const locked: DeckEntry = { card: spell, board: 'main', quantity: 60, quantityLocked: true };
+    const opts: GenerateOptions = { engine: 'offline', archetype: 'Midrange', colors: [], seedEntries: [locked] };
+    expect(validateGenerationResult([locked], opts).violations.map(v => v.rule)).toEqual(['LAND_FLOOR']);
+  });
+
   it('does not accept a different mainboard size from the captured request', () => {
     const basic = { ...card('Wastes', 0), typeLine: 'Basic Land', cmc: 0 };
     const list: DeckEntry[] = [{ card: basic, quantity: 60, board: 'main' }];
