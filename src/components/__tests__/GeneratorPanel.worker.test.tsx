@@ -5,6 +5,7 @@ import { GeneratorPanel } from "../GeneratorPanel";
 import { db } from "../../lib/db";
 import { useDeckStore } from "../../store/deckStore";
 import { generateDecks } from "../../lib/generator/generator";
+import type { DiscoveryCandidate } from "../../lib/generator/types";
 import { card } from "../../store/__tests__/generated.fixtures";
 import { generated, MockGeneratorWorker } from "./generator.worker.fixtures";
 import { generateDeckAI, refineDeckAI } from "../../lib/ai/aiGenerator";
@@ -26,6 +27,27 @@ let container: HTMLDivElement;
 let mounted: boolean;
 const button = (text: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === text)!;
 async function click(text: string) { await act(async () => button(text).click()); }
+async function toggle(id: string) {
+  await act(async () => container.querySelector<HTMLInputElement>(`[data-testid="${id}"]`)!.click());
+}
+function discoveryVariant(index: number) {
+  const candidates: DiscoveryCandidate[] = [
+    { archetype: "Tempo", colors: ["U", "R"], fitness: 0.618, legal: true, chosen: index === 0, packageSteps: 4 },
+    { archetype: "Aggro", colors: ["R"], fitness: 0.549, legal: true, chosen: index === 1, packageSteps: 0 },
+    { archetype: "Prison", colors: ["G"], legal: false, chosen: false, packageSteps: 0 },
+  ];
+  const result = generated();
+  result.archetype = candidates[index].archetype;
+  result.entries[0].card = index === 0
+    ? card("Island", { colorIdentityJson: '["U"]' })
+    : card("Mountain", { colorIdentityJson: '["R"]' });
+  result.validation = { legal: true, mainCount: 60, sideCount: 0, violations: [] };
+  result.diagnostics.discovery = {
+    attempted: 3, legal: 2, maxCandidates: 15, timedOut: true, fieldSize: 5, trials: 128,
+    refinements: 1, seed: 42, strategyScoring: false, candidates,
+  };
+  return result;
+}
 async function type(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
     const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -58,6 +80,91 @@ afterEach(async () => {
 });
 
 describe("GeneratorPanel worker dispatch", () => {
+  it("runs one opt-in bounded search without seeds or colors and lets the user apply ranked alternatives", async () => {
+    await click("Red");
+    await toggle("discover-strategies");
+    await toggle("search-packages");
+    await click("Generate Deck");
+    expect(MockGeneratorWorker.instances).toHaveLength(1);
+    const worker = MockGeneratorWorker.instances[0];
+    expect(worker.request?.options).toMatchObject({
+      engine: "offline", colors: [], variants: 3, fitnessSearch: { mode: "package", iterations: 12 },
+      discovery: { fixedArchetype: false, fixedColors: false, maxCandidates: 15, maxMs: 60_000 },
+    });
+    expect(worker.request?.options.seedEntries).toBeUndefined();
+    await click("Green"); // A later edit must not change either list's validation palette.
+    await act(async () => worker.respond({ variants: [discoveryVariant(0), discoveryVariant(1)], bestIndex: 0 }));
+    const ranking = container.querySelector('[aria-label="Ranked strategies"]')!;
+    expect(ranking.textContent).toContain("2 legal out of 3");
+    expect(ranking.textContent).toContain("Time limit reached");
+    expect(ranking.textContent).toContain("not win rates");
+    expect(ranking.textContent).toContain("4 package attempts");
+    const choices = ranking.querySelectorAll("button");
+    expect(choices).toHaveLength(2);
+    expect(choices[0].textContent).toContain("Blue + Red Tempo");
+    expect(choices[0].textContent).toContain("0.618");
+    expect(useDeckStore.getState().entries[0].card.name).toBe("Island");
+    await act(async () => choices[1].click());
+    expect(useDeckStore.getState().entries[0].card.name).toBe("Mountain");
+  });
+
+  it("keeps explicit colors, play style and pinned counts; rejects a conflicting worker result", async () => {
+    await act(async () => {
+      useDeckStore.getState().importEntries([{ board: "main", quantity: 2, card: card("Lock", { typeLine: "Creature" }) }], true);
+      useDeckStore.getState().pinCard("Lock");
+      container.querySelector<HTMLButtonElement>('[data-style="Aggro"]')!.click();
+    });
+    await toggle("discover-strategies");
+    await click("Generate Deck");
+    const worker = MockGeneratorWorker.instances[0];
+    expect(worker.request?.options).toMatchObject({
+      colors: ["R"], archetype: "Aggro", discovery: { fixedColors: true, fixedArchetype: true },
+      seedEntries: [{ quantity: 2, quantityLocked: true }],
+    });
+    const before = useDeckStore.getState();
+    await act(async () => worker.respond({ variants: [discoveryVariant(0)], bestIndex: 0 }));
+    expect(useDeckStore.getState()).toBe(before);
+    expect(container.textContent).toContain("Malformed generator worker response");
+  });
+
+  it("distinguishes explicit colorless from unselected colors", async () => {
+    await click("Colorless");
+    await toggle("discover-strategies");
+    await toggle("lock-discovery-archetype");
+    await click("Generate Deck");
+    expect(MockGeneratorWorker.instances[0].request?.options).toMatchObject({
+      colors: [], archetype: "Midrange", discovery: { fixedColors: true, fixedArchetype: true },
+    });
+  });
+
+  it("rejects a missing model score before applying any ranked list", async () => {
+    await click("Red");
+    await toggle("discover-strategies");
+    await click("Generate Deck");
+    const bad = discoveryVariant(1);
+    delete bad.diagnostics.discovery!.candidates[1].fitness;
+    const before = useDeckStore.getState();
+    await act(async () => MockGeneratorWorker.instances[0].respond({ variants: [discoveryVariant(0), bad], bestIndex: 0 }));
+    expect(useDeckStore.getState()).toBe(before);
+    expect(container.textContent).toContain("Malformed generator worker response");
+  });
+
+  it("revalidates discovery lists against the captured hard price limit, not a worker override", async () => {
+    await click("Red");
+    await toggle("discover-strategies");
+    const limit = [...container.querySelectorAll("label")].find((label) => label.textContent === "Max $/card")!.parentElement!.querySelector("input")!;
+    await type(limit, "1");
+    await click("Generate Deck");
+    const worker = MockGeneratorWorker.instances[0];
+    const bad = discoveryVariant(0);
+    bad.scoringOptions = { ...worker.request!.options, maxCardPriceUsd: 100 };
+    bad.entries[0].card.priceUsd = 2;
+    const before = useDeckStore.getState();
+    await act(async () => worker.respond({ variants: [bad], bestIndex: 0 }));
+    expect(useDeckStore.getState()).toBe(before);
+    expect(container.textContent).toContain("MAX_CARD_PRICE");
+  });
+
   it("refuses to build a colorless deck from an empty deck with no colors picked", async () => {
     await click("Red"); // deselect: now no colors and an empty deck
     await click("Generate Deck");
@@ -297,11 +404,44 @@ describe("GeneratorPanel worker dispatch", () => {
     try {
       await click("Generate Deck");
       expect(MockGeneratorWorker.instances).toHaveLength(1);
+      expect(MockGeneratorWorker.instances[0].request?.options.discovery).toBeUndefined();
+      expect(MockGeneratorWorker.instances[0].request?.options.fitnessSearch).toBeUndefined();
       expect(generateDecks).not.toHaveBeenCalled();
       expect(useDeckStore.getState().entries).toHaveLength(0);
       await act(async () => MockGeneratorWorker.instances[0].respond());
       expect(useDeckStore.getState().validation.legal).toBe(true);
       expect(states).toHaveLength(1);
     } finally { unsubscribe(); }
+  });
+
+  it("never sends Standard package fitness after a switch to Modern", async () => {
+    await toggle("search-packages");
+    const format = container.querySelector<HTMLSelectElement>('[data-testid="gen-format"]')!;
+    await act(async () => {
+      format.value = "modern";
+      format.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="search-packages"]')).toBeNull();
+    await click("Generate Deck");
+    const options = MockGeneratorWorker.instances[0].request!.options;
+    expect(options.format).toBe("modern");
+    expect(options.fitnessSearch).toBeUndefined();
+  });
+
+  it("labels and enforces the captured known-price cap only in discovery", async () => {
+    await click("Red");
+    await toggle("discover-strategies");
+    expect(container.textContent).toContain("Total budget $ (known-price cap)");
+    expect(container.textContent).toContain("Unpriced cards are excluded");
+    const budget = container.querySelector<HTMLInputElement>("#gen-total-budget")!;
+    await type(budget, "10");
+    await click("Generate Deck");
+    await type(budget, "500");
+    const before = useDeckStore.getState();
+    const bad = discoveryVariant(0);
+    bad.entries[0].card.priceUsd = 1;
+    await act(async () => MockGeneratorWorker.instances[0].respond({ variants: [bad], bestIndex: 0 }));
+    expect(useDeckStore.getState()).toBe(before);
+    expect(container.textContent).toContain("Known card costs exceed the requested total budget");
   });
 });

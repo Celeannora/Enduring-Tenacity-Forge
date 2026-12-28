@@ -58,7 +58,10 @@ const RE_PERM_CREATURE_KILL = /(?:destroy|exile) target (?:creature|non-outlaw c
 const RE_WARD_LIFELINK_AURA = /exile target nonland permanent.*until .* leaves/is;
 const RE_TURN_SHIELD = /opponents can't cast spells during your turn/i;
 const RE_EFFICIENT_SWEEPER = /destroy all (?:creatures|tapped creatures)|exile all (?:artifacts and )?creatures/i;
-const RE_CANT_GAIN_LIFE = /(?:players|opponents|enchanted player) can't gain life/i;
+const RE_CANT_GAIN_LIFE = /\b(?:players|opponents|enchanted player) can['’]t gain life\b/i;
+// Replacement effects must suppress the same player's gain, not merely
+// mention it, amplify it or trigger after it has already happened.
+const RE_REPLACE_LIFEGAIN = /\bif (?:a player|an opponent) would gain life,\s+(?:that player (?:gains no|loses that much)|they (?:gain no|lose that much)) life instead\b/i;
 const RE_GRAVEYARD_HATE = /exile (?:target player's|each opponent's|all) graveyards?|exile up to .* target cards? from (?:a )?graveyard|if a card or token would be put into a graveyard .* exile it instead/i;
 
 const RE_OPPONENTS_ENTER_TAPPED = /creatures your opponents control enter tapped/i;
@@ -206,8 +209,8 @@ export function scoreMetaCounterCard(
     reasons.push("low-cost board sweeper against go-wide/scaling boards");
   }
 
-  // 6. Lifegain shutoff vs heavy lifegain fields (avoid symmetric nonbasic burn if cmc > 3)
-  if (RE_CANT_GAIN_LIFE.test(clean) && cmc <= 4 && hazards.lifegainScaleShare >= 0.15) {
+  // 6. Direct prohibitions and replacements that prevent opponent lifegain.
+  if ((RE_CANT_GAIN_LIFE.test(clean) || RE_REPLACE_LIFEGAIN.test(clean)) && cmc <= 4 && hazards.lifegainScaleShare >= 0.15) {
     score += 4 + 8 * hazards.lifegainScaleShare;
     reasons.push("stops opponent lifegain");
   }
@@ -297,7 +300,7 @@ const PACKAGE_RULES: readonly PackageRule[] = [
   },
 ];
 
-function allocateCuts(
+export function allocateCuts(
   cuts: readonly CardRecord[],
   mainById: ReadonlyMap<string, DeckEntry>,
   pins: Readonly<Record<string, number>>,

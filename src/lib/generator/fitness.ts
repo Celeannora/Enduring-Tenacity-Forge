@@ -1,5 +1,5 @@
 /**
- * Deck fitness: one interpretable number, the modelled win rate against a
+ * Deck fitness: one interpretable heuristic, not a calibrated win rate against a
  * field, built from signals that do not depend on a game-AI's skill:
  *   base strength  = 0.5 minus execution failures (screw, flood, do-nothing,
  *                    wasted mana, missing card flow/answers), plus speed/plan terms
@@ -32,6 +32,10 @@ export interface FitnessContext {
   field?: FieldProfile[];
   plan?: ComboPlan;
   archetype?: string;
+  /** Explicit opt-in to the experimental strategy evaluator. Default: PR10. */
+  strategyScoring?: boolean;
+  /** Ablate only the extra terms while retaining the experimental simulator. */
+  strategyTerms?: boolean;
   deckSize?: number;
   locked?: Set<string>;
   /** Field archetype to leave out (when scoring a field deck against its own field). */
@@ -41,18 +45,19 @@ export interface FitnessContext {
 }
 
 export interface FitnessResult {
-  /** Modelled field win rate (0-1). */
+  /** Field-adjusted ranking score, not a prediction. */
   total: number;
   base: number;
+  strategyBonus?: number;
   goldfish: GoldfishMetrics;
   playability: PlayabilityReport;
   profile: DeckProfile;
   matchups: MatchupRow[];
 }
 
-export function buildFieldProfiles(decks: FieldDeck[], trials = 150): FieldProfile[] {
+export function buildFieldProfiles(decks: FieldDeck[], trials = 150, strategyScoring = false): FieldProfile[] {
   return decks.map((d) => {
-    const g = goldfishMetrics(d.entries, { trials, seed: 7 });
+    const g = goldfishMetrics(d.entries, { trials, seed: 7, strategyScoring });
     const pr = playabilityReport(d.entries, { isAnswer: (c: CardRecord) => interactionValue(c) > 0 });
     return { id: d.id, name: d.name, share: d.share, profile: deckProfile(d.entries, g), goldfish: g, issues: pr.issues.length, topdeck: pr.topdeckValue };
   });
@@ -102,8 +107,24 @@ export function baseStrength(g: GoldfishMetrics, p: PlayabilityReport, b: Execut
   return s;
 }
 
+/** Small auxiliary objectives (at most 0.03) reward observed lines of play.
+ * Survival alone, cards in hand and mere answer density earn no credit here. */
+export function strategyBonus(g: GoldfishMetrics, archetype?: string): number {
+  const interaction = g.interactionRate ?? 0;
+  switch (archetype) {
+    case "Control":
+    case "Prison": return 0.02 * (g.stabilizationRate ?? 0) + 0.01 * interaction;
+    case "Tempo": return 0.02 * (g.tempoRate ?? 0) + 0.01 * interaction;
+    case "Aggro": return 0.02 * g.killByTurn5;
+    case "Ramp": return 0.02 * (g.acceleratedRate ?? 0);
+    case "Combo": return 0.02 * (g.planByTurn6 ?? 0);
+    case "Midrange": return 0.01 * (g.tempoRate ?? 0) + 0.01 * (g.stabilizationRate ?? 0);
+    default: return 0;
+  }
+}
+
 export function deckFitness(entries: DeckEntry[], ctx: FitnessContext = {}): FitnessResult {
-  const goldfish = goldfishMetrics(entries, { trials: ctx.trials ?? 300, seed: ctx.seed, plan: ctx.plan });
+  const goldfish = goldfishMetrics(entries, { trials: ctx.trials ?? 300, seed: ctx.seed, plan: ctx.plan, archetype: ctx.archetype, strategyScoring: ctx.strategyScoring });
   const playability = playabilityReport(entries, {
     archetype: ctx.archetype,
     deckSize: ctx.deckSize,
@@ -111,8 +132,11 @@ export function deckFitness(entries: DeckEntry[], ctx: FitnessContext = {}): Fit
     locked: ctx.locked,
   });
   const profile = deckProfile(entries, goldfish);
-  const base = baseStrength(goldfish, playability, executionBaseline(ctx.field, ctx.excludeId), vanillaCopies(entries));
+  const bonus = ctx.strategyScoring === true && ctx.strategyTerms !== false ? strategyBonus(goldfish, ctx.archetype) : 0;
+  const base = baseStrength(goldfish, playability, executionBaseline(ctx.field, ctx.excludeId), vanillaCopies(entries)) + bonus;
   const matchups = ctx.field?.length ? matchupRows(profile, ctx.field, base, ctx.excludeId) : [];
   const total = matchups.length ? fieldWinRate(matchups) : base;
-  return { total, base, goldfish, playability, profile, matchups };
+  return ctx.strategyScoring === true
+    ? { total, base, strategyBonus: bonus, goldfish, playability, profile, matchups }
+    : { total, base, goldfish, playability, profile, matchups };
 }

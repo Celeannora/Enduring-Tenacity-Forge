@@ -3,6 +3,9 @@ import { countLandSources } from '../landSources';
 import { isComboPackagePresent } from './comboRequirements';
 import { interactionScoreTerm, interactionValue } from "./interaction";
 import { classCoverageProbability, comboPlanIds, planAssemblyProbability } from "./comboPlan";
+import { cardSemantics } from "../cardSemantics";
+import { directedPackageAccess } from "./quantitySynergy";
+import { generationMainboardSize } from "./validation";
 import type { CardRecord } from "../types";
 import type { DeckEntry } from "../legality";
 import type { Archetype } from "../archetype";
@@ -11,7 +14,7 @@ import { computePowerScore, isSingletonFormat } from "../powerScore";
 import type { ConstructedFormat } from "../formats";
 import { IDEAL_CURVES, recommendColorSources, parsePips, type ArchetypeCurveProfile } from "../manaBase";
 import type { DeckScenarioCoverage, GenerateOptions, KeywordFocus, ScoreBreakdown } from "./types";
-import { axisScore, buildSynergyProfile, crossAxisCompositionBonus, keywordFocusToAxes, summarizeSynergyConnections, synergyDensityMultiplier, tribalCardBonus } from "./synergyModel";
+import { axisScore, crossAxisCompositionBonus, keywordFocusToAxes, summarizeSynergyConnections, synergyDensityMultiplier, tribalCardBonus } from "./synergyModel";
 import { colorAffinity } from "./colorWeights";
 import {
   getCardConfig,
@@ -42,7 +45,7 @@ import type { OpponentScenario } from "../simulation/scenarioTypes";
  * Per-card score:
  *   cardScore(c, deck) =
  *     roleWeight(archetype, c) * powerScore(c)            // base power × role fit
- *   + V2 directional scoring (axisScore + synergyDensityMultiplier)  // source→payoff synergy
+ *   + axis fit and supported event routes, weighted by draw access
  *   + keywordBonus(c, keywordFocus)                       // user mechanic preference
  *   - cmcPenalty(c, archetype, speed)                     // off-curve penalty
  *   - pricePenalty(c, totalBudgetUsd)                     // budget pressure
@@ -377,19 +380,31 @@ export function cardScoreDetail(
   const focusCard = focusCardBonus(card, options);
   const preferCard = preferCardBonus(card, options);
   const tribal = tribalCardBonus(card, options.tribalSupport);
-  const deckProfiles = deckSoFar
-    .filter((e) => !e.card.typeLine.includes("Land"))
-    .map((e) => buildSynergyProfile(e.card));
   const deckAxes = options.synergyAxes ?? keywordFocusToAxes(options.keywordFocus ?? []);
-  const profile = buildSynergyProfile(card);
+  const { profile, events } = cardSemantics(card);
   const broadBonus = broadTagBonus(card, profile.broadTags, {
     archetype: options.archetype,
     cardAdvantageScore: computeCardAdvantageScore(deckSoFar),
   });
-  const directional = axisScore(card, profile, deckAxes, deckProfiles);
-  const connectionSummary = summarizeSynergyConnections(profile, deckProfiles);
-  const synergyMultiplier = synergyDensityMultiplier(connectionSummary);
-  const compositionBonus = crossAxisCompositionBonus(profile, deckProfiles);
+  let directional: number;
+  let synergyMultiplier = 1;
+  let compositionBonus: number;
+  if (options.quantitySynergy === false) {
+    // Ablation: legacy distinct-row signals. The frozen revision, not this
+    // switch, is the historical baseline for all other model changes.
+    const deckProfiles = deckSoFar.filter(e => !e.card.typeLine.includes("Land")).map(e => cardSemantics(e.card).profile);
+    directional = axisScore(card, profile, deckAxes, deckProfiles);
+    synergyMultiplier = synergyDensityMultiplier(summarizeSynergyConnections(profile, deckProfiles));
+    compositionBonus = crossAxisCompositionBonus(profile, deckProfiles);
+  } else {
+    const route = directedPackageAccess(card, deckSoFar, generationMainboardSize(options));
+    // Preserve theme fit but replace both row-count density terms and the
+    // loose cross-axis co-occurrence reward. A route earns one term, not
+    // three different rewards for the same edge. Amplification needs fuel.
+    const fit = events.some(e => e.role === "amplifier") ? 0 : axisScore(card, profile, deckAxes, []);
+    directional = Math.min(40, fit + (route.kind === "pair" ? 6 * route.support : 0));
+    compositionBonus = route.kind === "activated" || route.kind === "amplifier" ? 18 * route.support : 0;
+  }
   const cmcPen = cmcPenalty(card, options.archetype, targetAvgCmc);
   const pricePen = pricePenalty(card, options.totalBudgetUsd);
   const efficiency = efficiencyScore(card, roles, options.archetype);
@@ -667,7 +682,7 @@ function computeDeckRoleProfile(entries: DeckEntry[]): {
         buckets[bucket] = (buckets[bucket] ?? 0) + e.quantity;
       }
       // Also count synergy engine cards (any card with an active engine-related role)
-      const profile = buildSynergyProfile(e.card);
+      const { profile } = cardSemantics(e.card);
       const er = profile.engineRole;
       if (er === "engine" || er === "enabler" || er === "payoff") {
         buckets["synergyEngine"] = (buckets["synergyEngine"] ?? 0) + e.quantity;
@@ -683,21 +698,29 @@ function computeDeckRoleProfile(entries: DeckEntry[]): {
 /**
  * Compute redundancy metrics from synergy profiles of all nonland cards.
  */
-function computeDeckRedundancy(entries: DeckEntry[]): number {
+function computeDeckRedundancy(entries: DeckEntry[], quantitative: boolean): number {
   const nonlands = entries.filter((e) => !e.card.typeLine.includes("Land"));
   if (nonlands.length === 0) return 0;
 
-  const profiles = nonlands.map((e) => buildSynergyProfile(e.card));
-
   // Aggregate per-axis counts across the deck using sourceTags and payoffTags
   const axisData = new Map<string, { sources: number; payoffs: number; engines: number }>();
-  for (const p of profiles) {
-    for (const axis of p.sourceTags) {
+  const seen = new Set<string>();
+  for (const { card } of nonlands) {
+    if (quantitative && seen.has(card.oracleId)) continue;
+    seen.add(card.oracleId);
+    const { profile: p, events } = cardSemantics(card);
+    const sources = quantitative
+      ? [...p.sourceTags].filter(axis => events.some(e => e.axis === axis && e.role === "source" && !e.requires))
+      : p.sourceTags;
+    const payoffs = quantitative
+      ? [...p.payoffTags].filter(axis => events.some(e => e.axis === axis && e.role === "payoff"))
+      : p.payoffTags;
+    for (const axis of sources) {
       const existing = axisData.get(axis) ?? { sources: 0, payoffs: 0, engines: 0 };
       existing.sources += 1;
       axisData.set(axis, existing);
     }
-    for (const axis of p.payoffTags) {
+    for (const axis of payoffs) {
       const existing = axisData.get(axis) ?? { sources: 0, payoffs: 0, engines: 0 };
       existing.payoffs += 1;
       axisData.set(axis, existing);
@@ -705,7 +728,7 @@ function computeDeckRedundancy(entries: DeckEntry[]): number {
     // Count engines/enablers per axis — if the card has an engine role and any source/payoff tag,
     // attribute an engine count to those axes
     if (p.engineRole === "engine") {
-      for (const axis of new Set([...p.sourceTags, ...p.payoffTags])) {
+      for (const axis of new Set([...sources, ...payoffs])) {
         const existing = axisData.get(axis) ?? { sources: 0, payoffs: 0, engines: 0 };
         existing.engines += 1;
         axisData.set(axis, existing);
@@ -762,7 +785,7 @@ export function deckScore(
   );
 
   // Compute redundancy score
-  const redundancy = computeDeckRedundancy(entries);
+  const redundancy = computeDeckRedundancy(entries, options.quantitySynergy !== false);
 
   // Apply config-driven multipliers
   const curvePenalty = deckCfg.curveDeviationMultiplier * curveDev;
@@ -917,6 +940,10 @@ export function comboCandidateBonus(card: CardRecord, deckSoFar: DeckEntry[], op
   let bonus = 0;
   let pinnedMatched = false;
   for (const chain of context.chains) {
+    // Typed graph chains are proposals. Access already prices their underlying
+    // interactions; a row-presence bonus would also bypass activation checks.
+    // Preserve independently supplied, untyped package signals.
+    if (options.quantitySynergy !== false && chain.axes.length) continue;
     if (chain.oracleIds.includes(card.oracleId) && chain.oracleIds.every((id) => id === card.oracleId || present.has(id))) {
       bonus += Math.min(6, chain.chainScore);
     }
@@ -957,6 +984,7 @@ export function deckComboBonus(entries: DeckEntry[], options: GenerateOptions): 
   if (!context) return 0;
   const present = mainOracleIds(entries);
   const chainBonus = context.chains
+    .filter(chain => options.quantitySynergy === false || !chain.axes.length)
     .filter((chain) => containsAll(present, chain.oracleIds))
     .reduce((sum, chain) => sum + Math.min(8, chain.chainScore * 1.5), 0);
   const counts = new Map<string, number>();

@@ -662,11 +662,11 @@ export function ForgeSimPanel() {
             }),
           }));
           const proposed = await buildCandidates({
-            report, main, format: start.format, pins: start.pins, protect: new Set(ev?.seeds ?? []),
+            report, main, side, format: start.format, pins: start.pins, protect: new Set(ev?.seeds ?? []),
             exclude: new Set([...failedAdds(ev), ...noForge.current]), tried, count, settings: DEFAULT_TUNER_SETTINGS,
             includeUntagged: opts.includeUntagged, opponents: oppSummaries,
           });
-          // Discovery sees only the main deck. Check the whole proposed list
+          // Recheck the whole proposed list
           // before probing Forge, including boosts to cards also in the sideboard.
           const cands = proposed.filter(({ changes }) => {
             const candidate = applyTrialChanges(main, changes);
