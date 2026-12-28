@@ -627,7 +627,7 @@ export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
     // Enchantments are themselves enchantress sources
     if (tl.includes("Enchantment")) sourceTags.add("enchantress");
     if (tl.includes("Artifact")) sourceTags.add("artifacts");
-    if (/\b(?:Instant|Sorcery)\b/.test(tl)) sourceTags.add("spellslinger");
+    // Spell type can feed a cast trigger (cardSemantics), but alone is not a strategy signal.
 
     for (const [axis, patterns] of Object.entries(SOURCE_PATTERNS) as [MechanicAxis, RegExp[]][]) {
       if (patterns.some(p => p.test(haystack))) sourceTags.add(axis);
