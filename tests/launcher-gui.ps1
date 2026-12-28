@@ -22,7 +22,17 @@ public sealed class TerminalLauncherChild : IDisposable {
     Process = new Process { StartInfo=start, EnableRaisingEvents=true };
     Process.OutputDataReceived += (s,e) => Add(e.Data);
     Process.ErrorDataReceived += (s,e) => Add("STDERR: " + e.Data);
-    Process.Start(); Process.BeginOutputReadLine(); Process.BeginErrorReadLine();
+    // Windows PowerShell 5.1 uses .NET Framework, which creates the redirected
+    // stdin writer from Console.InputEncoding at Start(). A UTF-8 preamble
+    // would turn the first one-letter menu command into an unknown command.
+    var previousInputEncoding = Console.InputEncoding;
+    try {
+      Console.InputEncoding = new System.Text.UTF8Encoding(false);
+      Process.Start();
+    } finally {
+      Console.InputEncoding = previousInputEncoding;
+    }
+    Process.BeginOutputReadLine(); Process.BeginErrorReadLine();
   }
   private void Add(string line) { if (line == null) return; lock(gate) { lines.Add(line); if(lines.Count>500) lines.RemoveAt(0); } }
   public string Output { get { lock(gate) return String.Join(Environment.NewLine, lines); } }
@@ -44,8 +54,10 @@ try {
     if ($child.Output -notmatch '(?i)\[S\] stop' -or $child.Output -notmatch '(?i)\[R\] start/restart' -or $child.Output -notmatch '(?i)\[L\] logs' -or $child.Output -notmatch '(?i)\[Q\] quit') { throw ('The terminal menu is incomplete: '+$child.Output) }
     $first=Get-LauncherServer $root $port
     if ($first.Kind -ne 'Current') { $raw=@(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess);$procs=@($raw|ForEach-Object {Get-CimInstance Win32_Process -Filter ('ProcessId='+$_.OwningProcess)}|Select-Object ProcessId,CommandLine);throw ('Automatic start was not the current checkout: kind='+$first.Kind+' childPid='+$child.Output+' listeners='+($raw|ConvertTo-Json -Compress)+' processes='+($procs|ConvertTo-Json -Compress)) }
+    # Startup already called Open-App once. Require a new response to the menu command.
+    $openCount=$child.Count('STATUS: Browser opening suppressed')
     $child.Send('O')
-    if (-not $child.WaitFor('STATUS: Browser opening suppressed',5)) { throw ('Open command did not report status: '+$child.Output) }
+    if (-not $child.WaitForCount('STATUS: Browser opening suppressed',($openCount+1),5)) { throw ('Open command did not report status: '+$child.Output) }
     $child.Send('S')
     if (-not $child.WaitFor('STATUS: Stopped',10)) { throw ('Stop command did not report stopped: '+$child.Output) }
     if ((Get-LauncherServer $root $port).Kind -ne 'Free') { throw 'Stop command left the owned server listening' }
