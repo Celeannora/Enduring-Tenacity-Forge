@@ -21,13 +21,14 @@ Node.js or Java are needed.
   pinned SHA-256, then starts the app and the engine and opens your browser.
   Later runs start in seconds. Needs Windows x64 and about 2 GB of free disk.
 - In the app, press **Download from Scryfall** once to load the card database.
-- Generate or import a deck, then open **Playtest > Simulate**. Choose opponents
+- Generate or import a deck, then open **Test**. Choose opponents
   from the current Standard meta, the number of games and the AI profile, then
   press **Run**. Forge plays the games AI vs. AI and the panel shows each
   matchup's record, win rate, 95% range and a meta-weighted overall rate.
   Real decks take roughly 15-40 seconds per game.
-- **Auto-improve** (same tab): type a target win rate and it tests, swaps cards
-  and retests until the deck reaches it. See [`docs/auto-improve.md`](docs/auto-improve.md).
+- **Auto-improve** (same tab): choose a target and a time limit. Swaps stay on
+  a working copy until the whole list beats the original in a fresh comparison.
+  See [how the final challenge works](docs/auto-improve.md).
 - Closing the terminal stops the app and the engine. Logs are in `.runtime/logs/`.
 - Forge is GPL-3.0 and runs as a separate local program; see
   [`bridges/forge-bridge/README.md`](bridges/forge-bridge/README.md).
@@ -46,29 +47,81 @@ Launcher checks (Windows): `node --test tests/launcher.test.mjs` and
 Despite its historical filename, the acceptance script drives the real terminal
 menu through redirected stdin/stdout on an unused local port without opening a browser.
 
-## Reference-anchored deck building
+## Generate a candidate
 
-A deck is built and judged against proven lists of the same archetype, not by a modelled score.
+After installing dependencies, provide a local Scryfall Oracle file in JSONL
+format (one card object per line, not a JSON array). You can set
+`ETF_CARDS_JSONL` instead of passing `--cards-jsonl`. Replace the example
+seed with a legal card in your snapshot. Generation runs offline by default.
+
+    npm run generate -- --cards-jsonl oracle_cards.jsonl --format standard --platform arena --seed "2+ Enduring Tenacity" --out candidate.txt
+
+Repeat `--seed` for multiple cards. By default a name lets the generator
+choose the count, `2 Name` locks two copies, and `2+ Name` sets a minimum.
+With `--seed-mode seed`, counts are exact (one if omitted).
+
+For Arena, supply `--printings-jsonl printings.jsonl` if the Oracle file
+lacks the Arena printing. A name-only warning means the exact printing
+could not be verified. Check those cards in Arena before relying on the
+export. `--platform any` does not check Arena availability. The
+`--as-of YYYY-MM-DD` cutoff filters printings, not historical legality.
+Use `npm run generate -- --help` for all options.
+
+## Compare and optimize with Forge
+
+Start the local Forge bridge before running `championship`. To build from
+references instead of seeds:
 
 1. Save two or more current real lists of the archetype as Arena text files.
 2. `npm run consensus-build -- --ref a.txt --ref b.txt --lock "4 Card Name" --cards-jsonl oracle_cards.jsonl --out candidate.txt` builds a starting list from the cards those lists agree on.
 3. `npm run championship -- --anchor a.txt --anchor b.txt --deck candidate.txt --mode bo1 --cache runs.jsonl` plays every list against the same field on the same seeds and reports each candidate's gap to the best reference with a 95% interval.
 
-The engine's absolute win rate carries its pilot bias, so only the gap to a reference list is used to accept or reject a candidate.
+To optimize, pass exactly one `--deck` and a card file (`--cards-jsonl` or
+`ETF_CARDS_JSONL`). Anchors are optional comparisons, never optimization
+targets, regardless of argument order.
+
+    npm run championship -- --anchor a.txt --deck candidate.txt --optimize --cards-jsonl oracle_cards.jsonl --out result.json --export winner.txt
+
+Search is exploratory. A finalist must beat the original candidate on fresh
+games, not just outperform a reference. The JSON report records `seedPlan`
+and `holdout` (null if there was no challenger). Only a `promoted` result
+changes the exported list. On a completed run without promotion, `winner.txt`
+contains the original list. See [budgets and limitations](docs/auto-improve.md).
+
+## Offline benchmarks
+
+These commands require neither Forge nor a network connection after installation.
+They check software behavior, not ladder win rates.
+
+- [Generation](docs/generation-benchmark.md): `npm run benchmark:generation`
+  uses a synthetic card pool. Add `-- --cards-jsonl oracle_cards.jsonl` to
+  measure a local snapshot instead.
+- [Promotion](docs/promotion-benchmark.md): `npm run benchmark:promotion`
+  runs seeded null and positive controls. Add `-- --smoke` for a shorter run.
+
+Use `npm run --silent benchmark:promotion` or `npm run --silent benchmark:generation`
+to capture JSON on stdout without npm's command banner.
 
 ## Build and verify
 
-Use a supported Node.js LTS release (22.x or 24.x) and npm.
+Use Node.js 22.x or 24.x and npm in a Git checkout. The deployment tests
+inspect tracked files as well as the built payload.
 
     npm ci --ignore-scripts
-    npm test -- --maxWorkers=2
-    npm run lint
-    npm run typecheck
-    npm run build
-    node --test tests/deployment.test.mjs
+    npm run verify
 
-The final command requires a completed build. No CI workflow is currently
-included; these commands must pass before release.
+The [verification workflow](.github/workflows/verify.yml) runs this sequence
+on Linux with both Node versions, plus the separate Windows launcher checks
+above on Node 22. To isolate a failure, run the relevant step:
+
+1. `npm run lint`, `npm run lint:scripts` and `npm run typecheck:scripts`
+   check the app's lint rules and the CLI files listed in `tsconfig.scripts.json`.
+2. `npm test -- --maxWorkers=2 --testTimeout=60000` runs the unit suite.
+   Tests with explicit timeouts retain their own limits.
+3. `npm run test:cli` loads both CLI help screens and runs both offline benchmarks.
+4. `npm run build` type-checks the app and builds the production files.
+   Use `npm run typecheck` for the app check alone.
+5. `node --test tests/deployment.test.mjs` checks the completed build.
 
 ## Deploy
 

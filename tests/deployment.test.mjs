@@ -41,10 +41,12 @@ test('local agent workspace is ignored and no planning/history remains tracked',
 test('only supported maintenance tooling and direct dependencies remain', () => {
   assert.deepEqual(readdirSync(resolve(root, 'scripts')).sort(), [
     'DeckBuilderLauncher.psm1', 'Setup-EnduringTenacity.ps1', 'Start-DeckBuilder.ps1',
-    'buildForgeEditionMap.ts', 'calibrate-evaluator.ts', 'championship.ts', 'combos.ts',
-    'consensus-build.ts', 'forge-ai-hints.ts', 'generate.ts', 'harvestCombos.ts',
+    'benchmark-generation.ts', 'benchmark-promotion.ts', 'buildForgeEditionMap.ts',
+    'calibrate-evaluator.ts', 'cardIndex.ts', 'championship.ts', 'combos.ts',
+    'consensus-build.ts', 'fixtures', 'forge-ai-hints.ts', 'generate.ts', 'harvestCombos.ts',
     'refreshMetaSnapshot.ts', 'regress.ts', 'score-deck.ts', 'validate-fitness.ts',
   ]);
+  assert.deepEqual(readdirSync(resolve(root, 'scripts/fixtures')), ['generation.ts']);
   const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
   for (const name of ['js-yaml', '@types/js-yaml']) {
     assert.equal(Object.hasOwn(pkg.devDependencies, name), false, `Remove unused direct dependency ${name}`);
@@ -52,6 +54,10 @@ test('only supported maintenance tooling and direct dependencies remain', () => 
   assert.equal(pkg.scripts['refresh-meta'], 'tsx scripts/refreshMetaSnapshot.ts');
   assert.equal(pkg.scripts['engine:forge-editions'], 'tsx scripts/buildForgeEditionMap.ts');
   assert.equal(pkg.scripts['refresh-gauntlet'], 'tsx scripts/refreshMetaSnapshot.ts --gauntlet-only');
+  assert.equal(pkg.scripts.generate, 'tsx scripts/generate.ts');
+  assert.equal(pkg.scripts.championship, 'tsx scripts/championship.ts');
+  assert.equal(pkg.scripts['benchmark:generation'], 'tsx scripts/benchmark-generation.ts');
+  assert.equal(pkg.scripts['benchmark:promotion'], 'tsx scripts/benchmark-promotion.ts');
 });
 
 test('one-shot setup pins every download and ships the engine bridge', () => {

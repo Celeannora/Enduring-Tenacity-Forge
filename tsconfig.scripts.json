@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [],
+  "files": [
+    "scripts/benchmark-generation.ts",
+    "scripts/benchmark-promotion.ts",
+    "scripts/cardIndex.ts",
+    "scripts/championship.ts",
+    "scripts/fixtures/generation.ts",
+    "scripts/generate.ts"
+  ]
+}
