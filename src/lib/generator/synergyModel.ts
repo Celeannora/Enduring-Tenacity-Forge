@@ -244,6 +244,11 @@ const SOURCE_PATTERNS: Record<MechanicAxis, RegExp[]> = {
   ],
 };
 
+/** True when a card can hand a permanent you control to an opponent (same patterns as the donate source axis). */
+export function isControlDonor(card: Pick<CardRecord, "oracleText">): boolean {
+  return SOURCE_PATTERNS.donate.some((pattern) => pattern.test(card.oracleText ?? ""));
+}
+
 /** Regular expressions that detect PAYOFF cards for each axis. */
 const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
   lifegain: [
@@ -390,6 +395,8 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /when [^.,]{0,40} leaves the battlefield,[^.]*(?:you lose the game|(?=[^.]*\blose \d+ life\b)(?=[^.]*\b(?:discard|sacrifice)\b))/i,
     /at the beginning of your (?:upkeep|end step),[^.]*(?:you lose the game|(?=[^.]*\byou (?:discard|sacrifice|lose \d+ life)\b)(?=[^.]*\blose \d+ life\b)(?=[^.]*\b(?:discard|sacrifice)\b))/i,
     /(?:when|whenever|at the beginning|then if)[^.]*\byou lose the game\b/i,
+    // Modal upkeep pacts list the loss as its own bullet, after sentences the pattern above cannot cross.
+    /at the beginning of your [^\n]*\bchoose\b[^\n]*(?:\n\s*•[^\n]*)*?\n\s*•\s*(?:[^\n—]*—\s*)?you lose the game\b/i,
     /^you can't cast (?:creature )?spells\.?$/im,
   ],
 };

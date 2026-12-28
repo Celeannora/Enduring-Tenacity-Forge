@@ -73,4 +73,32 @@ describe("control donors waive self-loss penalty", () => {
     const withDonor = cardScore(pact, [{ card: pact, quantity: 1, board: "main" }, { card: donor, quantity: 4, board: "main" }], opts, 3);
     expect(withDonor).toBeGreaterThan(without + 30);
   });
+
+  const pactText = "At the beginning of your upkeep, choose one that hasn't been chosen —\n• This enchantment deals 4 damage to any target and you gain 4 life.\n• Target opponent discards two cards.\n• Draw two cards.\n• You lose the game.";
+
+  it.each([
+    ["Iroh", "At the beginning of combat on your turn, you may have target opponent gain control of target permanent you control.", true],
+    ["Harmless Offering", "Target opponent gains control of target permanent you control.", true],
+    ["Stiltzkin", "{2}, {T}: Target opponent gains control of another target permanent you control. If they do, you draw a card.", true],
+    ["Wishclaw Talisman", "Search your library for a card, put it into your hand, then shuffle. An opponent gains control of this artifact.", false],
+  ])("waives the modal pact penalty only for real donors: %s", async (name, oracleText, donates) => {
+    const { cardScore } = await import("../weights");
+    const pact = card({ name: "Demonic Pact", typeLine: "Enchantment", cmc: 4, manaCost: "{2}{B}{B}", oracleText: pactText, power: null, toughness: null });
+    const other = card({ name, oracleText });
+    const inert = card({ name, oracleText: "" });
+    const opts = { engine: "offline", format: "standard", archetype: "Control" } as never;
+    const score = (c: typeof other) => cardScore(pact, [{ card: pact, quantity: 1, board: "main" }, { card: c, quantity: 4, board: "main" }], opts, 3);
+    if (donates) expect(score(other)).toBeGreaterThan(score(inert) + 30);
+    else expect(score(other)).toBeLessThan(score(inert) + 30);
+  });
+
+  it("tags a modal pact as something to donate, but not a modal card without the loss", async () => {
+    const { buildSynergyProfile } = await import("../synergyModel");
+    const pact = card({ name: "Demonic Pact", typeLine: "Enchantment", oracleText: pactText });
+    const safe = card({ name: "Safe Pact", typeLine: "Enchantment", oracleText: pactText.replace("\n• You lose the game.", "") });
+    expect(buildSynergyProfile(pact).payoffTags.has("donate")).toBe(true);
+    expect(buildSynergyProfile(safe).payoffTags.has("donate")).toBe(false);
+    const labeled = card({ name: "Labeled Pact", typeLine: "Enchantment", oracleText: pactText.replace("You lose the game.", "Abandon Ship — You lose the game.") });
+    expect(buildSynergyProfile(labeled).payoffTags.has("donate")).toBe(true);
+  });
 });

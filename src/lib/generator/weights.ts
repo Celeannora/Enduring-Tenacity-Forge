@@ -14,7 +14,7 @@ import { computePowerScore, isSingletonFormat } from "../powerScore";
 import type { ConstructedFormat } from "../formats";
 import { IDEAL_CURVES, recommendColorSources, parsePips, type ArchetypeCurveProfile } from "../manaBase";
 import type { DeckScenarioCoverage, GenerateOptions, KeywordFocus, ScoreBreakdown } from "./types";
-import { axisScore, crossAxisCompositionBonus, keywordFocusToAxes, summarizeSynergyConnections, synergyDensityMultiplier, tribalCardBonus } from "./synergyModel";
+import { axisScore, crossAxisCompositionBonus, isControlDonor, keywordFocusToAxes, summarizeSynergyConnections, synergyDensityMultiplier, tribalCardBonus } from "./synergyModel";
 import { colorAffinity } from "./colorWeights";
 import {
   getCardConfig,
@@ -234,11 +234,9 @@ export function redundantCopyPenalty(card: CardRecord, deckSoFar: DeckEntry[]): 
   return (existing - 1) * 4;
 }
 
-const CONTROL_DONOR = /(?:target opponent|an opponent) gains control of|exchange control of/i;
-
 /** True when a card already in the deck can give a permanent you control to an opponent. */
 function deckHasControlDonor(deckSoFar: DeckEntry[]): boolean {
-  return deckSoFar.some((e) => CONTROL_DONOR.test(e.card.oracleText ?? ""));
+  return deckSoFar.some((e) => isControlDonor(e.card));
 }
 
 function deadCardPenalty(card: CardRecord, roles: CardRole[], options: GenerateOptions, deckSoFar: DeckEntry[] = []): number {
