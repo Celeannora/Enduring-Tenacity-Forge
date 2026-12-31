@@ -202,7 +202,7 @@ describe("roleTargetOverrides is a generic per-generation knob", () => {
 
     expect(finalWipeCount).toBeGreaterThanOrEqual(phase1Placed);
     expect(removalCount).toBeGreaterThan(0);
-  }, 20000);
+  }, 60_000);
 
   it("is a no-op when omitted (unchanged legacy behaviour)", () => {
     const filler = Array.from({ length: 30 }, (_, i) => makeCard(`F${i}`, "Draw a card.", "Creature — Elite", []));

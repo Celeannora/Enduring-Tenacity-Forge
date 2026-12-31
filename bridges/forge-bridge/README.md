@@ -7,7 +7,7 @@ play AI-vs-AI matchups. It implements protocol v1 from
 
 ## Running
 
-`Setup and Play.cmd` installs and starts it for you. To run it by hand (Forge
+`Start Enduring Tenacity.cmd` installs and starts it for you. To run it by hand (Forge
 2.0.16 extracted to `<forge>`, Java 17), start it from inside the Forge folder
 so Forge finds its `res/` data:
 

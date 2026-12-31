@@ -15,6 +15,9 @@ export interface CardFilters {
   text?: string;
   types?: string[];
   subtype?: string;
+  subtypes?: string[];
+  nameTerms?: string[];
+  oracleTerms?: string[];
   colors?: string[];
   colorMode?: "includes" | "exactly" | "atMost";
   colorless?: boolean;
@@ -68,7 +71,8 @@ function matchesColors(
 }
 
 function matchesTypes(card: CardRecord, types: string[]): boolean {
-  return types.some((t) => card.typeLine.includes(t));
+  const line = card.typeLine.toLowerCase();
+  return types.some((t) => line.includes(t.toLowerCase()));
 }
 
 function matchesKeywords(card: CardRecord, keywords: string[]): boolean {
@@ -90,7 +94,40 @@ function getSortValue(card: CardRecord, field: SortField): number | string {
   }
 }
 
-export async function searchCards(filters: CardFilters): Promise<{
+/** Parse common card-search qualifiers; unqualified words keep normal broad search. */
+export function parseCardSearchQuery(query: string): Pick<CardFilters, "text" | "types" | "subtypes" | "nameTerms" | "oracleTerms"> {
+  const textTerms: string[] = [];
+  const types: string[] = [];
+  const subtypes: string[] = [];
+  const nameTerms: string[] = [];
+  const oracleTerms: string[] = [];
+  const tokens = query.match(/[^\s"]+:"[^"]*"|"[^"]*"|\S+/g) ?? [];
+
+  for (const token of tokens) {
+    const colon = token.indexOf(":");
+    if (colon > 0) {
+      const key = token.slice(0, colon).toLowerCase();
+      const value = token.slice(colon + 1).replace(/^"|"$/g, "").trim();
+      if (value) {
+        if (key === "type" || key === "t") { types.push(value); continue; }
+        if (key === "subtype" || key === "st") { subtypes.push(value); continue; }
+        if (key === "name" || key === "n") { nameTerms.push(value); continue; }
+        if (key === "oracle" || key === "o") { oracleTerms.push(value); continue; }
+      }
+    }
+    textTerms.push(token.replace(/^"|"$/g, ""));
+  }
+
+  return {
+    ...(textTerms.length ? { text: textTerms.join(" ") } : {}),
+    ...(types.length ? { types } : {}),
+    ...(subtypes.length ? { subtypes } : {}),
+    ...(nameTerms.length ? { nameTerms } : {}),
+    ...(oracleTerms.length ? { oracleTerms } : {}),
+  };
+}
+
+export async function searchCards(filters: CardFilters): Promise<{ 
   cards: CardRecord[];
   total: number;
 }> {
@@ -98,6 +135,9 @@ export async function searchCards(filters: CardFilters): Promise<{
     text,
     types,
     subtype,
+    subtypes,
+    nameTerms,
+    oracleTerms,
     colors,
     colorMode = "includes",
     colorless,
@@ -132,6 +172,15 @@ export async function searchCards(filters: CardFilters): Promise<{
   }
   if (types?.length) {
     results = results.filter((c) => matchesTypes(c, types));
+  }
+  if (subtypes?.length) {
+    results = results.filter((c) => subtypes.every((st) => c.typeLine.toLowerCase().includes(st.toLowerCase())));
+  }
+  if (nameTerms?.length) {
+    results = results.filter((c) => nameTerms.every((term) => c.name.toLowerCase().includes(term.toLowerCase())));
+  }
+  if (oracleTerms?.length) {
+    results = results.filter((c) => oracleTerms.every((term) => (c.oracleText ?? "").toLowerCase().includes(term.toLowerCase())));
   }
   if (subtype?.trim()) {
     const st = subtype.trim().toLowerCase();

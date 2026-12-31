@@ -1,7 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { appLog } from "../lib/appLog";
 
 interface Props {
   children: ReactNode;
+  /** Name of the part of the app being guarded, e.g. "Test". Without it, the whole page is replaced. */
+  area?: string;
+  /** For pop-ups: closes the one that failed. */
+  onClose?: () => void;
 }
 
 interface State {
@@ -17,7 +22,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("[ErrorBoundary]", error, info);
+    appLog.error("app", `${this.props.area ?? "The app"} stopped working.`, error);
     this.setState({ error, info });
   }
 
@@ -28,33 +33,28 @@ export class ErrorBoundary extends Component<Props, State> {
   override render() {
     if (!this.state.error) return this.props.children;
     const { error, info } = this.state;
-    return (
-      <div className="flex h-[100dvh] w-full items-start justify-center overflow-y-auto bg-abyss p-6 text-ink">
-        <div className="w-full max-w-2xl space-y-4">
-          <h1 className="text-xl font-semibold text-danger-ink">Something went wrong</h1>
-          <div className="rounded-lg border border-danger/50 bg-danger/15 p-4 text-sm text-danger-ink">
-            <div className="font-medium">{error.name}: {error.message}</div>
-          </div>
-          {error.stack && (
-            <pre className="max-h-72 overflow-auto rounded-lg border border-line bg-surface-1 p-3 text-xs text-ink-muted whitespace-pre-wrap">
-              {error.stack}
-            </pre>
-          )}
-          {info?.componentStack && (
-            <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-surface-1 p-3 text-xs text-ink-subtle whitespace-pre-wrap">
-              {info.componentStack}
-            </pre>
-          )}
-          <div className="flex gap-3">
-            <button onClick={this.reset} className="rounded-lg bg-surface-2 px-4 py-2 text-sm hover:bg-surface-3">
-              Try Again
-            </button>
-            <button onClick={this.reload} className="btn-primary">
-              Reload Page
-            </button>
-          </div>
+    const { area, onClose } = this.props;
+    const details = [error.stack ?? `${error.name}: ${error.message}`, info?.componentStack].filter(Boolean).join("\n");
+    const body = (
+      <div role="alert" className="w-full max-w-xl space-y-4 rounded-xl border border-line-strong bg-surface-1 p-5 text-sm text-ink">
+        <div>
+          <h2 className="text-lg font-semibold text-parchment">{area ? `${area} hit a problem` : "Something went wrong"}</h2>
+          <p className="mt-1 text-ink-muted">
+            {area ? "The rest of the app still works. Try again, or reload if it keeps happening." : "Try again, or reload the app if it keeps happening."}
+          </p>
         </div>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" onClick={this.reset} className="btn-primary">Try again</button>
+          <button type="button" onClick={this.reload} className="btn-secondary">Reload app</button>
+          {onClose && <button type="button" onClick={onClose} className="btn-ghost">Close</button>}
+        </div>
+        <details>
+          <summary className="cursor-pointer text-xs text-ink-muted">Technical details</summary>
+          <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-abyss p-3 text-xs text-ink-muted">{details}</pre>
+        </details>
       </div>
     );
+    if (onClose) return <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-abyss/70 p-4">{body}</div>;
+    return <div className={`flex w-full items-start justify-center overflow-y-auto p-4 sm:p-6 ${area ? "" : "h-[100dvh] bg-abyss"}`}>{body}</div>;
   }
 }

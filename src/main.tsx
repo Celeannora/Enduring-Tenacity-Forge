@@ -7,11 +7,15 @@ import { registerServiceWorker } from "./pwa";
 import { requestPersistentStorage } from "./lib/persistence";
 import { appLog, captureGlobalErrors } from "./lib/appLog";
 import { startServerHeartbeat } from "./lib/serverLifecycle";
+import { watchForLocalDataReset } from "./lib/localDataReset";
+import { setAutosaveSuspended } from "./store/autosave";
 import { startAutosave } from "./store/autosave";
 
 captureGlobalErrors();
 appLog.info("app", "App opened.");
 startServerHeartbeat();
+// Another tab erased the data: do not let this one save its deck back on the way out.
+watchForLocalDataReset(() => setAutosaveSuspended(true));
 void startAutosave();
 
 createRoot(document.getElementById("root")!).render(

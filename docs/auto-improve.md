@@ -1,40 +1,34 @@
 # Auto-improve
 
-Auto-improve (Test tab, under the matchup setup) tests the deck, tries one-for-one card swaps, keeps the ones that win clearly, and repeats until the deck reaches a win rate the user types in.
+Auto-improve (Test tab, under the matchup setup) has one button, **Improve my deck**. It tries card changes in Forge games against the chosen opponents, keeps the ones that win more, and finishes with a check of the old list against the new one. No settings are needed. Seeds and pinned cards are never cut.
 
-## What the user sets
+## Settings (all under "Advanced settings")
 
-- Target win rate, 50 to 95 percent. This is the meta-weighted win rate in Forge AI-versus-AI games over the opponents chosen above the panel. It is not a ladder win rate.
-- Most rounds (default 8) and a time limit (default 1.5 hours).
+- Time limit. Automatic is an hour, or longer on a computer too slow to finish two rounds in an hour. The limit ends the search; the final check still runs after it.
+- Stop at win rate. Off by default.
+- Ideas tested per round. Automatic fits the time limit (`src/lib/autoloop/autoPlan.ts`).
+- Only keep very clear improvements. Asks for about 95 percent one-sided confidence instead of 90.
 
 ## How a round works
 
-1. Baseline: the current list plays every chosen opponent once (12 games each). If it already meets the target, the loop ends.
-2. Candidates: cuts come from the tuner's own cut suggestions (bold strength), then from the lowest measured card impact. Seeds and pinned copies are never cut. Replacements come from the local card database, minus cards that already lost a head-to-head for this deck.
-3. Screen: each candidate swap (6 per round) plays 5 games per opponent.
-4. Confirm: the best two screened swaps play 20 games per opponent on fresh games. Only these games decide.
-5. Keep a swap only if it beats the current list by at least 2 points and the one-sided 90 percent bound on the gain is above zero. A kept swap is applied to the deck and recorded in the evidence ledger; a swap that fails is recorded as reverted so it is not offered again.
-6. After a swap is kept and the target looks reached, the list plays once more on fresh games. The target counts only if that holds, because the games that picked a swap flatter it.
+1. Ideas: whole-slot swaps (all copies of a card), card packages, answers to the opponents, cards from opposing lists, and faster lands.
+2. Screen: every idea plays a short set of games. The worst half is dropped and the rest play more. Screening only ranks ideas.
+3. Confirm: the best ideas, plus one merge of every idea that looked good, play fresh games. Close calls get more. A change is kept only if it is at least 2 points ahead with enough confidence.
+4. Prune: if the merge wins, it is replayed without each of its parts. Parts that hold it back are dropped, but only if the shorter version also wins on fresh games.
 
-## When it stops
+The search ends at the time limit, at the target win rate if one is set, after three rounds in a row without a kept change, when ideas run out, or on Stop.
 
-Target reached, round limit, time limit, two rounds in a row with no kept swap, no new swaps left, an engine error, or Stop. After a run, "Restore the list from before" puts the starting deck back.
+## Final check
 
-## Continuous-loop variant
+The original and the improved list both play new games that no earlier step used. Only this result is reported as the gain. If the improved list is not ahead, the original deck is put back. Stopping by hand skips this check, and the panel says the gain is not confirmed.
 
-Tick **Continuous loop** in the panel for the variant on the `feat/continuous-loop` branch. It keeps testing, swapping and retesting until the user presses Stop, the time limit runs out, or no new swaps are left:
-
-- The target win rate, the round limit and the stall limit are ignored — a reached target is a milestone, not a stop.
-- Swaps rejected against an earlier version of the list are reconsidered once a swap is kept, because the deck they were judged on has changed. The swap just kept is never re-tried.
-- The same screen/confirm keep bar applies every round, so a swap is still kept only when it clearly beats the current list on fresh games.
-- Candidate exhaustion is the natural end: a finite pool of swaps runs out, so the loop cannot spin forever on the same ideas.
-
-Code: `continuous` in `src/lib/autoloop/autoloop.ts` (preset `DEFAULT_CONTINUOUS_LOOP`), the checkbox in `src/components/AutoImprovePanel.tsx`.
+"Restore the list from before" puts the starting deck back.
 
 ## Limits worth knowing
 
-- Early stop and parallel engines (Test speed settings) apply, so a round takes far fewer games than the plan when matchups are lopsided.
-- Win rates from a few dozen games per opponent carry several points of noise. A high target on a small field can be hit by luck, which is why the last check uses fresh games.
-- Lands are not swapped by the loop; use the suggestions panel for mana changes.
+- Results are Forge AI-versus-AI games, weighted by each opponent's share of the meta. They are not ladder win rates.
+- Small gains need far more games than large ones: about 225 games per deck to see a 10-point gain, 900 for 5 points and 22,000 for 1 point. The search therefore looks for large changes and will miss small ones.
 
-Code: `src/lib/autoloop/autoloop.ts` (decision loop, engine-free and unit-tested), `src/lib/autoloop/candidates.ts` (swap candidates), `src/components/AutoImprovePanel.tsx` (UI), and the glue in `src/components/ForgeSimPanel.tsx`.
+## Code
+
+`src/lib/autoloop/championship.ts` (search and decisions), `autoPlan.ts` (automatic settings), `candidates.ts` and `packages.ts` (ideas), `src/components/AutoImprovePanel.tsx` (UI), and `runAuto` in `src/components/ForgeSimPanel.tsx` (glue). The "Advanced: compare several decks" section and `scripts/championship.ts` use the same optimizer.

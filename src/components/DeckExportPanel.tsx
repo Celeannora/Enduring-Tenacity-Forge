@@ -55,7 +55,7 @@ export function DeckExportPanel({ deck }: Props) {
           placeholder="My Deck"
           className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus:border-gold focus:outline-none"
         />
-        <p className="mt-0.5 text-[11px] text-ink-subtle">Used as the filename for downloads.</p>
+        <p className="mt-0.5 text-sm text-ink-subtle">Used as the filename for downloads.</p>
       </div>
 
       <div className="grid grid-cols-2 gap-2">

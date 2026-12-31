@@ -42,17 +42,24 @@ export interface DeckImportResult {
 // Parse MTGO / Arena decklist text
 export function parseDecklistText(raw: string): ParsedDeck {
   if (raw.length > MAX_DECK_INPUT_LENGTH) throw new Error("Deck input is too large.");
-  const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = raw.split("\n").map((l) => l.trim());
   const mainboard: ParsedDeckEntry[] = [];
   const sideboard: ParsedDeckEntry[] = [];
   const unmatched: string[] = [];
+  const hasSideboardHeader = lines.some((line) => parseSectionHeader(line) === "side");
+  const inferredSideboardSeparator = hasSideboardHeader ? -1 : findBlankLineSideboardSeparator(lines);
   let board: "main" | "side" = "main";
   // Count how many times we see a "Deck" / "// Deck" header — more than one
   // strongly suggests the user pasted multiple separate decklists.
   let deckHeaderCount = 0;
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
     if (rawLine.length > 1_024) throw new Error("Deck input line exceeds 1024 characters.");
+    if (!rawLine) {
+      if (i === inferredSideboardSeparator) board = "side";
+      continue;
+    }
     // Skip Arena "About" section headers and "Name ..." deck-title lines so that
     // re-importing an exported Arena decklist doesn't produce unmatched entries.
     const lowerRaw = rawLine.toLowerCase();
@@ -109,6 +116,36 @@ export function parseDeckJSON(raw: string): ParsedDeckEntry[] {
   }
   assertDeckBudget(entries);
   return entries;
+}
+
+function findBlankLineSideboardSeparator(lines: string[]): number {
+  const totalCopies = countCardCopies(lines);
+  let mainCopies = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] === "") {
+      const sideCopies = totalCopies - mainCopies;
+      // Many published decklists separate the sideboard with a blank line rather
+      // than a heading. Only infer it when the split resembles a constructed deck.
+      if (mainCopies >= 40 && sideCopies > 0 && sideCopies <= 15) return i;
+    } else {
+      mainCopies += countCardCopies([lines[i]]);
+    }
+  }
+  return -1;
+}
+
+function countCardCopies(lines: string[]): number {
+  let total = 0;
+  for (const rawLine of lines) {
+    if (!rawLine || rawLine.length > 1_024) continue;
+    const lower = rawLine.toLowerCase();
+    if (lower === "about" || lower.startsWith("name ") || parseSectionHeader(rawLine)) continue;
+    const line = stripInlineComment(rawLine).trim();
+    if (!line || line.startsWith("//") || line.startsWith("#")) continue;
+    const entry = parseCardLine(line);
+    if (entry) total += entry.quantity;
+  }
+  return total;
 }
 
 function parseSectionHeader(line: string): "main" | "side" | null {

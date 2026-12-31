@@ -135,9 +135,23 @@ export const SYNERGY_PAIR_CONSTRAINTS: SynergyPairConstraint[] = [
     ],
     sourcePatterns: [
       /search your library for/i,
-      /draw .* card|scry \d+|surveil \d+/i,
+      /draw .* card|scry \d+|scry \d+|surveil \d+/i,
     ],
     minSources: 6,
+  },
+
+  // ── Exile-threshold payoffs (e.g. Ketramose requiring 7+ cards in exile) ──
+  {
+    id: "exile-threshold-enablers",
+    description: "Exile-threshold creatures require high density of exile effects",
+    archetypes: ["Aggro", "Midrange", "Control", "Combo", "Tempo", "Ramp", "Unknown"],
+    payoffPatterns: [
+      /can't attack or block unless there are (?:five|six|seven|eight|\d+) or more cards in exile/i,
+    ],
+    sourcePatterns: [
+      /\bexile (?:target|up to|all|cards? from)\b/i,
+    ],
+    minSources: 10,
   },
 ];
 

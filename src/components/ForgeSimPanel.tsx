@@ -1,4 +1,13 @@
-import type { CardRecord } from "../lib/types";
+import type { CardRecord, ManaColor } from "../lib/types";
+import type { GenerateOptions } from "../lib/generator/types";
+import { getFormatRules } from "../lib/formats";
+import { analyzeInputCards } from "../lib/ai/inputAnalysis";
+import { validateInputCardBlueprint } from "../lib/ai/inputAnalysisSchema";
+import { loadAISettings } from "../lib/ai/provider";
+import { makeProvider } from "../lib/ai/factory";
+import { generateDeckAI } from "../lib/ai/aiGenerator";
+import { getLiveWinRateData } from "../lib/meta/liveWinRate";
+import type { InputAnalysisRequest } from "../lib/ai/inputAnalysisTypes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { lookupCards } from "../lib/cardLookup";
 import { db } from "../lib/db";
@@ -8,6 +17,9 @@ import {
   defaultOpponents,
   fetchEngineSession,
   getGauntletSnapshot,
+  hasUpdatedGauntletSnapshots,
+  restoreBundledGauntletSnapshots,
+  updateGauntletSnapshots,
   loadTestSpeed,
   lowMemoryFor,
   parallelSpeedup,
@@ -36,26 +48,34 @@ import { DeckTuner } from "./DeckTuner";
 import { AddOpponentDialog, OpponentDeckDialog } from "./OpponentDecks";
 import { useCustomOpponents, isCustomOpponent } from "../lib/customOpponents";
 import { deckSignature, useTestStore, type Scope, type RunSummary, type TrialChange } from "../store/testStore";
-import { DEFAULT_TUNER_SETTINGS, extractGames, reportFromRuns, type EvidenceRun } from "../lib/feedback/deckFeedback";
-import { compareRates, failedAdds, useEvidence } from "../lib/feedback/evidenceLedger";
-import { DEFAULT_AUTOLOOP, runAutoLoop, type AutoLoopEvent, type AutoLoopOptions, type AutoLoopResult, type Measurement } from "../lib/autoloop/autoloop";
-import { buildCandidates } from "../lib/autoloop/candidates";
-import { optimizeDeckChampionship, runMultiSeedChampionship } from "../lib/autoloop/championship";
-import type { OpponentArchetypeSummary } from "../lib/autoloop/packages";
+import { extractGames, type EvidenceRun } from "../lib/feedback/deckFeedback";
+import { compareRates, useEvidence } from "../lib/feedback/evidenceLedger";
+import { candidateKey, type AutoLoopEvent, type AutoLoopResult, type Candidate } from "../lib/autoloop/autoloop";
+import { planAutoImprove, type AutoImproveOptions } from "../lib/autoloop/autoPlan";
+import { optimizeDeckChampionship, poolOutcomes, runMultiSeedChampionship, type ChampionshipStanding } from "../lib/autoloop/championship";
 import { parseDecklistText } from "../lib/deckParser";
 import { AutoImprovePanel } from "./AutoImprovePanel";
+import { hasRainbowFishPipelineRequest, RAINBOW_FISH_PIPELINE_EVENT } from "../lib/uiIntent";
 import {
   ChampionshipPanel,
   type ChampionshipOptimizeConfig,
   type ChampionshipRunConfig,
   type ResolvedVariantExport,
 } from "./ChampionshipPanel";
-import type { DeckEntry } from "../lib/legality";
+import { validateDeck, type DeckEntry } from "../lib/legality";
 
 const BASE_URL = DEFAULT_ENGINE_SETTINGS.baseUrl;
 /** Measured seconds per game on this computer, remembered between visits. */
 const SPEED_KEY = "etf-forge-speed-v1";
 const DEFAULT_SEC_PER_GAME = 6;
+const AI_PROFILE_NOTES: Record<string, string> = {
+  Cautious: "Plays conservatively and tends to avoid risky lines; this is a play style, not a guaranteed lower difficulty.",
+  Default: "Balanced baseline profile and a good starting point.",
+  Experimental: "Tries less predictable lines; performance can vary more from matchup to matchup.",
+  Hard: "A more challenging opponent profile; the matchup still affects how difficult it feels.",
+  Hardest: "Intended to be the toughest available profile; results still depend on the matchup.",
+  Reckless: "Favors aggressive, high-risk lines; can be less consistent, not simply harder or easier.",
+};
 function loadSpeed(): number {
   try { const v = Number(JSON.parse(localStorage.getItem(SPEED_KEY) ?? "null")?.secPerGame); return v > 0.5 && v < 120 ? v : DEFAULT_SEC_PER_GAME; } catch { return DEFAULT_SEC_PER_GAME; }
 }
@@ -163,7 +183,11 @@ export function ForgeSimPanel() {
   const scope = useTestStore((s) => s.scope), setScope = useTestStore((s) => s.setScope);
   const gauntletMode = useTestStore((s) => s.gauntletMode), setGauntletMode = useTestStore((s) => s.setGauntletMode);
   const resolvedMode = resolveGauntletMode(gauntletMode, sideEntries.length > 0);
-  const activeGauntlet = useMemo(() => getGauntletSnapshot(resolvedMode), [resolvedMode]);
+  const [gauntletRevision, setGauntletRevision] = useState(0);
+  const [hasLocalGauntletUpdate, setHasLocalGauntletUpdate] = useState(hasUpdatedGauntletSnapshots);
+  const [updatingGauntlets, setUpdatingGauntlets] = useState(false);
+  const [gauntletUpdateNotice, setGauntletUpdateNotice] = useState<string | null>(null);
+  const activeGauntlet = useMemo(() => getGauntletSnapshot(resolvedMode), [resolvedMode, gauntletRevision]);
   const byShare = useMemo(() => [...activeGauntlet.archetypes].sort((a, b) => b.metaShare - a.metaShare), [activeGauntlet]);
   const fieldSize = activeGauntlet.archetypes.length;
   const selected = useTestStore((s) => s.selected), setSelected = useTestStore((s) => s.setSelected);
@@ -234,7 +258,7 @@ export function ForgeSimPanel() {
           next = 1500;
         } else if (!stop) setEngineState({ kind: "failed", message: session.message });
       } catch {
-        if (!stop) setEngineState({ kind: "offline", message: "The Forge engine is not running. Start the app with \"Setup and Play.cmd\" to enable simulated playtesting." });
+        if (!stop) setEngineState({ kind: "offline", message: "The Forge engine is not running. Start the app with \"Start Enduring Tenacity.cmd\" to enable simulated playtesting." });
       }
       if (!stop) timer = setTimeout(tick, next);
     };
@@ -299,6 +323,7 @@ export function ForgeSimPanel() {
     [mainEntries, sideEntries, deckName],
   );
   const mainCount = mainEntries.reduce((n, e) => n + e.quantity, 0);
+  const minMain = useDeckStore((s) => getFormatRules(s.format).minMainboardSize);
 
   // Re-check card support whenever the deck changes and the engine is up.
   useEffect(() => {
@@ -320,8 +345,7 @@ export function ForgeSimPanel() {
   const trial = useTestStore((s) => s.trial), setTrial = useTestStore((s) => s.setTrial);
   const [storedSpeed, setStoredSpeed] = useState(loadSpeed);
 
-  /** Remember this computer's speed and store the games as card evidence. */
-  const afterRun = (deckId: string, entries: readonly DeckEntry[], signature: string, done: readonly MatchupOutcome[]) => {
+  const rememberSpeed = (done: readonly MatchupOutcome[]) => {
     const t = done.reduce((acc, o) => ({ ms: acc.ms + o.run.durationMs, games: acc.games + o.run.games }), { ms: 0, games: 0 });
     if (t.games >= 4) {
       const measuredSec = t.ms / t.games / 1000;
@@ -329,6 +353,10 @@ export function ForgeSimPanel() {
       saveSpeed(next);
       setStoredSpeed(next);
     }
+  };
+  /** Remember this computer's speed and store the games as card evidence. */
+  const afterRun = (deckId: string, entries: readonly DeckEntry[], signature: string, done: readonly MatchupOutcome[]) => {
+    rememberSpeed(done);
     const { games: facts } = extractGames(done.map(toMatchupGames), entries);
     if (facts.length > 0) {
       const run: EvidenceRun = { at: Date.now(), signature, deck: deckRecord(entries), games: facts };
@@ -396,8 +424,11 @@ export function ForgeSimPanel() {
   const secPerGame = measured.games > 0 ? measured.ms / measured.games / 1000 : storedSpeed;
   const engineCount = Math.max(1, pool?.ready ?? 1);
   const minutesFor = (n: number, matchups: number) => Math.max(1, Math.round((n * secPerGame) / parallelSpeedup(engineCount, pool?.cores ?? 1, matchups) / 60));
+  // The optimizer spreads seeds and decks over every engine, so opponents do not limit it. Unrounded, for planning.
+  const planMinutes = (n: number) => (n * secPerGame) / parallelSpeedup(engineCount, pool?.cores ?? 1, engineCount) / 60;
   const estimateMin = minutesFor(selected.length * games, selected.length);
   const [showOpponents, setShowOpponents] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
   const toggle = (id: string) => { setScope("custom"); setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id])); };
   const chooseScope = (id: Scope) => {
     setScope(id);
@@ -526,133 +557,135 @@ export function ForgeSimPanel() {
 
   // ── Auto-improve: test, swap, retest until the chosen win rate ──
   const [autoBusy, setAutoBusy] = useState(false);
+  const [pipelineBusy, setPipelineBusy] = useState(false);
   const [autoRestorable, setAutoRestorable] = useState(false);
   const autoBefore = useRef<DeckEntry[] | null>(null);
-  const noForge = useRef<Set<string>>(new Set());
 
-  const runAuto = async (opts: AutoLoopOptions, onEvent: (e: AutoLoopEvent) => void): Promise<AutoLoopResult> => {
-    const fail = (message: string): AutoLoopResult => ({ reason: "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: message });
-    if (!engine || running) return fail("Forge is not ready.");
+  /** Opponent engine decks plus the card records candidate discovery reads. */
+  const loadOpponents = async (chosen: readonly GauntletArchetype[]) => {
+    const decks = await resolveGauntletDecks(chosen, lookupCards);
+    const byName = new Map<string, CardRecord>();
+    for (const r of await lookupCards([...new Set(chosen.flatMap((a) => a.main.map((c) => c.name)))])) {
+      if (!byName.has(r.name)) byName.set(r.name, r);
+      const front = r.name.split(" // ")[0];
+      if (!byName.has(front)) byName.set(front, r);
+    }
+    return chosen.map((a) => ({
+      archetype: a,
+      deck: decks.get(a.id)!,
+      cards: a.main.map((c) => byName.get(c.name)).filter((x): x is CardRecord => Boolean(x)),
+    }));
+  };
+
+  const runAuto = async (opts: AutoImproveOptions, onEvent: (e: AutoLoopEvent) => void): Promise<AutoLoopResult> => {
+    const empty = (reason: AutoLoopResult["reason"], error?: string): AutoLoopResult => ({ reason, rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error });
+    if (!engine || running) return empty("error", "Forge is not ready.");
     const { selected: pickedIds } = useTestStore.getState();
     const chosen = allOpponents.filter((a) => pickedIds.includes(a.id));
-    if (chosen.length === 0) return fail("Choose at least one opponent.");
-    const deckId = activeDeckId;
+    if (chosen.length === 0) return empty("error", "Choose at least one opponent.");
+    const st = useDeckStore.getState();
+    const deckId = st.activeDeckId;
+    const main = st.entries.filter((e) => e.board === "main"), side = st.entries.filter((e) => e.board === "side");
+    const evidenceBefore = useEvidence.getState().decks[deckId];
+    const plan = planAutoImprove(opts, chosen.length, planMinutes);
     const ctrl = new AbortController();
-    autoBefore.current = useDeckStore.getState().entries.map((e) => ({ ...e }));
+    autoBefore.current = st.entries.map((e) => ({ ...e }));
     setAutoRestorable(false);
     setAutoBusy(true); setRunning(true); setError(null); setAbort(ctrl);
-    appLog.info("test", opts.continuous ? `Continuous auto-improve loop started: runs until Stop, the time limit, or no new swaps are left.` : `Auto-improve started: target ${Math.round(opts.target * 100)}%, up to ${opts.maxRounds} rounds.`, `${chosen.length} opponents`);
-    const mainNow = () => useDeckStore.getState().entries.filter((e) => e.board === "main");
-    const sideNow = () => useDeckStore.getState().entries.filter((e) => e.board === "side");
-    type AutoRun = { entries: DeckEntry[]; done: MatchupOutcome[] };
-    const box: { last: AutoRun | null; current: AutoRun | null } = { last: null, current: null };
-    try {
-      const decks = await resolveGauntletDecks(chosen, lookupCards);
-      const allOppNames = [...new Set(chosen.flatMap((a) => a.main.map((c) => c.name)))];
-      const oppRecords = await lookupCards(allOppNames);
-      const oppCardByName = new Map<string, CardRecord>();
-      for (const r of oppRecords) {
-        if (!oppCardByName.has(r.name)) oppCardByName.set(r.name, r);
-        const front = r.name.split(" // ")[0];
-        if (!oppCardByName.has(front)) oppCardByName.set(front, r);
+    appLog.info("test", `Auto-improve started: up to about ${plan.totalMinutes} minutes.`, `${chosen.length} opponents`);
+
+    const trialOf = (changes: readonly TrialChange[], base: ChampionshipStanding, variant: ChampionshipStanding, outcome: "kept" | "reverted") => {
+      const cmp = compareRates(base, variant);
+      addTrial(deckId, {
+        at: Date.now(), changes: changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })),
+        base: { wins: base.wins, losses: base.losses }, variant: { wins: variant.wins, losses: variant.losses }, diff: cmp.diff, ci95: cmp.ci95, outcome,
+      });
+    };
+    let applyError: string | null = null;
+    const apply = (nextMain: readonly DeckEntry[]) => {
+      // The user may have opened another deck meanwhile; never write into that one.
+      if (useDeckStore.getState().activeDeckId !== deckId) {
+        applyError = "Another deck was opened during the run, so it was stopped.";
+        ctrl.abort();
+        return;
       }
-      const measure = async (changes: readonly TrialChange[], games: number): Promise<Measurement> => {
-        const entries = withChanges(mainNow(), changes);
-        const deck = toEngineDeck({
-          name: deckName || "My deck",
-          mainboard: entries.map((e) => ({ quantity: e.quantity, card: e.card })),
-          sideboard: sideNow().map((e) => ({ quantity: e.quantity, card: e.card })),
-        });
-        const done: MatchupOutcome[] = [];
-        await runGauntlet(engine, deck, chosen.map((a) => ({ archetype: a, deck: decks.get(a.id)! })), {
-          ...runOptions(), games, seed: Math.floor(Math.random() * 0xffffffff) >>> 0, aiProfile,
-          signal: ctrl.signal, onProgress: setProgress, onMatchup: (o) => { done.push(o); },
-        });
-        if (ctrl.signal.aborted) throw new DOMException("Stopped", "AbortError");
-        const ordered = inOrder(done, chosen);
-        // Withheld matchups (unsupported cards, no decided games) never feed a keep decision.
-        const usable = ordered.filter((o) => o.assessment.status !== "withheld" && o.run.winRate !== null);
-        const wins = usable.reduce((n, o) => n + o.run.wins, 0), losses = usable.reduce((n, o) => n + o.run.losses, 0);
-        afterRun(deckId, entries, deckSignature(entries), ordered);
-        box.last = { entries, done: ordered };
-        if (changes.length === 0) box.current = box.last;
-        const rate = summarizeGauntlet(ordered).weightedWinRate;
-        if (wins + losses === 0 || rate === null) throw new Error("Every matchup was withheld, so there is nothing to compare. Check that Forge supports the deck's cards and try again.");
-        return { wins, losses, rate };
-      };
-      const result = await runAutoLoop({
-        measure,
+      useDeckStore.getState().importEntries([...nextMain, ...side], true);
+    };
+    const kept: Candidate[] = [];
+    let startRate: number | null = null, rate: number | null = null, rounds = 0;
+    try {
+      const opponents = await loadOpponents(chosen);
+      const result = await optimizeDeckChampionship({
+        engine,
+        deckName: st.deckName || "My deck",
+        main, side,
+        format: st.format,
+        pins: st.pins,
+        protect: new Set(evidenceBefore?.seeds ?? []),
+        opponents,
+        maxRounds: plan.maxRounds,
+        candidatesPerRound: plan.candidatesPerRound,
+        confirmSeeds: plan.confirmSeeds,
+        gamesPerOpponentPerSeed: plan.gamesPerOpponentPerSeed,
+        finalists: plan.finalists,
+        promoteZ: plan.promoteZ,
+        stallRounds: plan.stallRounds,
+        maxSearchMs: plan.maxSearchMs,
+        targetWinRate: opts.targetWinRate,
+        concurrency: runOptions().concurrency,
+        perGameTimeoutSec: runOptions().perGameTimeoutSec,
+        aiProfile,
         signal: ctrl.signal,
-        onEvent: (e) => { onEvent(e); if (e.kind === "kept" || e.kind === "verify") appLog.info("test", e.text); },
-        async propose({ count, tried }) {
-          const main = mainNow();
-          const ev = useEvidence.getState().decks[deckId];
-          const report = reportFromRuns(ev?.runs ?? [], main, { kind: "meta" });
-          const st = useDeckStore.getState();
-          const latestByArch = new Map((box.current?.done ?? []).map((o) => [o.archetypeId, o.run.winRate]));
-          const oppSummaries: OpponentArchetypeSummary[] = chosen.map((a) => ({
-            id: a.id,
-            name: a.name,
-            metaShare: a.metaShare,
-            observedWinRate: latestByArch.get(a.id) ?? null,
-            cards: a.main.map((c) => {
-              const rec = oppCardByName.get(c.name);
-              return { qty: c.qty, oracleText: rec?.oracleText, typeLine: rec?.typeLine, cmc: rec?.cmc };
-            }),
-          }));
-          const cands = await buildCandidates({
-            report, main, format: st.format, pins: st.pins, protect: new Set(ev?.seeds ?? []),
-            exclude: new Set([...failedAdds(ev), ...noForge.current]), tried, count, settings: DEFAULT_TUNER_SETTINGS,
-            includeUntagged: opts.includeUntagged, opponents: oppSummaries,
-          });
-          // Never test a swap that adds a card Forge cannot play: the engine would drop it silently.
-          const adds = new Map<string, CardRecord>();
-          for (const c of cands) for (const ch of c.changes) if (ch.delta > 0 && ch.card && !adds.has(ch.oracleId)) adds.set(ch.oracleId, ch.card);
-          if (adds.size === 0) return cands;
-          try {
-            const probe = toEngineDeck({ name: "check", mainboard: [...adds.values()].map((card) => ({ quantity: 1, card })), sideboard: [] });
-            const checked = await engine.checkDeck(probe, ctrl.signal);
-            for (const s of checked) if (!s.supported) noForge.current.add(s.oracleId);
-          } catch { /* if the check fails, keep the candidates */ }
-          return cands.filter((c) => !c.changes.some((ch) => ch.delta > 0 && noForge.current.has(ch.oracleId)));
+        priorRuns: evidenceBefore?.runs ?? [],
+        avoid: new Set((evidenceBefore?.trials ?? []).filter((t) => t.outcome === "reverted").map((t) => candidateKey({ changes: t.changes, label: "" }))),
+        onEvent: (e) => {
+          if (e.kind === "baseline" && e.rate !== null) startRate ??= e.rate;
+          rate = e.rate; rounds = e.round;
+          onEvent(e);
+          if (e.kind === "kept" || e.kind === "verify") appLog.info("test", e.text);
         },
-        keep(c, confirm, base) {
-          for (const ch of c.changes) {
-            const st = useDeckStore.getState();
-            const e = st.entries.find((x) => x.board === "main" && x.card.oracleId === ch.oracleId);
-            if (!e && ch.card) st.addCard(ch.card, "main");
-            useDeckStore.getState().setQuantity(ch.oracleId, "main", Math.max(0, (e?.quantity ?? 0) + ch.delta));
-          }
-          const at = Date.now();
-          const cmp = compareRates(base, confirm);
-          addTrial(deckId, { at, changes: c.changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })), base, variant: { wins: confirm.wins, losses: confirm.losses }, diff: cmp.diff, ci95: cmp.ci95, outcome: "kept" });
-          box.current = box.last;
+        onEvidence: (run) => addRun(deckId, run),
+        // A merge that failed says nothing about its separate cards, so only single changes are remembered.
+        onRejected: (c, base, variant) => { if ((c.parts?.length ?? 1) < 2) trialOf(c.changes, base, variant, "reverted"); },
+        onPromotion: (promo, nextMain) => {
+          kept.push({ changes: promo.changes, label: promo.label });
+          apply(nextMain);
           setAutoRestorable(true);
         },
-        reject(c, confirm, base) {
-          const cmp = compareRates(base, confirm);
-          addTrial(deckId, { at: Date.now(), changes: c.changes.map(({ oracleId, name, delta }) => ({ oracleId, name, delta })), base, variant: { wins: confirm.wins, losses: confirm.losses }, diff: cmp.diff, ci95: cmp.ci95, outcome: "reverted" });
+        onRevert: (originalMain) => {
+          kept.length = 0;
+          apply(originalMain);
+          setAutoRestorable(false);
         },
-      }, opts);
-      const cur = box.current;
-      if (cur && cur.done.length > 0) {
-        const signature = deckSignature(cur.entries);
-        setResults(cur.done);
-        setTested({ signature, at: new Date(), scope: "Auto-improve", games: opts.confirmGames, opponents: chosen.length, deckId });
-        recordRun(deckId, {
-          at: Date.now(), signature, scope: "Auto-improve",
-          wins: cur.done.reduce((n, o) => n + o.run.wins, 0), losses: cur.done.reduce((n, o) => n + o.run.losses, 0),
-          weightedWinRate: summarizeGauntlet(cur.done).weightedWinRate,
-          matchups: cur.done.map((o) => ({ id: o.archetypeId, name: o.name, wins: o.run.wins, losses: o.run.losses })),
-          changes: result.kept.map((k) => k.label),
-        });
-      }
-      appLog.success("test", `Auto-improve finished: ${result.reason}, ${result.kept.length} swap${result.kept.length === 1 ? "" : "s"} kept.`);
-      return result;
+      });
+      if (applyError) throw new Error(applyError);
+      const { verification: check, championStanding: final } = result;
+      const speedOf = [result.initialStanding, ...(check ? [check.original, check.champion] : [])].flatMap((s) => s.outcomes ?? []);
+      rememberSpeed(speedOf);
+      if (check?.held) for (const p of result.promotions) trialOf(p.changes, check.original, p.standing, "kept");
+      const signature = deckSignature(result.championMain);
+      const outcomes = inOrder(poolOutcomes(final.outcomes ?? [], (id) => ({
+        deck: toEngineDeck({ name: st.deckName || "My deck", mainboard: result.championMain, sideboard: side }),
+        opponent: opponents.find((o) => o.archetype.id === id)!.deck,
+      })), chosen);
+      setResults(outcomes);
+      setTested({ signature, at: new Date(), scope: "Auto-improve", games: Math.max(0, ...outcomes.map((o) => o.run.games)), opponents: chosen.length, deckId });
+      recordRun(deckId, {
+        at: Date.now(), signature, scope: "Auto-improve", wins: final.wins, losses: final.losses, weightedWinRate: final.weightedWinRate,
+        matchups: final.matchups.map((m) => ({ id: m.archetypeId, name: m.name, wins: m.wins, losses: m.losses })),
+        changes: kept.map((k) => k.label),
+      });
+      appLog.success("test", `Auto-improve finished: ${result.stopReason}, ${kept.length} change${kept.length === 1 ? "" : "s"} kept.`);
+      return {
+        reason: result.stopReason, rate: final.weightedWinRate, startRate: check ? check.original.weightedWinRate : result.initialStanding.weightedWinRate,
+        rounds: result.rounds, kept: [...kept], tested: result.testedCandidates, screens: [],
+        ...(check ? { check: { games: check.original.wins + check.original.losses, held: check.held } } : {}),
+      };
     } catch (e) {
-      const aborted = (e as Error).name === "AbortError";
+      const aborted = (e as Error).name === "AbortError" && !applyError;
+      const message = applyError ?? (e as Error).message;
       if (!aborted) appLog.error("test", "Auto-improve stopped with an error.", e);
-      return { reason: aborted ? "cancelled" : "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: aborted ? undefined : (e as Error).message };
+      return { ...empty(aborted ? "cancelled" : "error", aborted ? undefined : message), kept: [...kept], startRate, rate, rounds };
     } finally {
       setAutoBusy(false); setRunning(false); setProgress(null); setAbort(null);
     }
@@ -663,6 +696,155 @@ export function ForgeSimPanel() {
     try { useDeckStore.getState().importEntries(before, true); } catch (e) { appLog.error("deck", "Could not restore the earlier list.", e); return; }
     setAutoRestorable(false);
     appLog.info("deck", "Restored the list from before auto-improve.");
+  };
+
+  const [pipelineStatus, setPipelineStatus] = useState<string | null>(null);
+  const [pipelineRequested, setPipelineRequested] = useState(hasRainbowFishPipelineRequest);
+  useEffect(() => {
+    const syncRequested = () => setPipelineRequested(hasRainbowFishPipelineRequest());
+    window.addEventListener(RAINBOW_FISH_PIPELINE_EVENT, syncRequested);
+    return () => window.removeEventListener(RAINBOW_FISH_PIPELINE_EVENT, syncRequested);
+  }, []);
+  const runRainbowFishPipeline = async (opts: AutoImproveOptions, onEvent: (e: AutoLoopEvent) => void): Promise<AutoLoopResult> => {
+    const fail = (message: string): AutoLoopResult => {
+      setError(message);
+      return { reason: "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: message };
+    };
+    setPipelineRequested(false);
+    setError(null);
+    if (!engine || running || pipelineBusy) return fail("Forge is not ready or another test is running.");
+    const source = useDeckStore.getState();
+    const mainInputs = source.entries.filter((e) => e.board === "main");
+    const seeds = mainInputs.filter((e) => !e.card.typeLine.includes("Land"));
+    if (seeds.length === 0) return fail("Add at least one nonland card to the current mainboard to use as a seed.");
+    const picked = useTestStore.getState().selected;
+    if (!allOpponents.some((a) => picked.includes(a.id))) return fail("Choose at least one opponent above.");
+    const format = source.format;
+    const rules = getFormatRules(format);
+    if (rules.usesCommander) return fail("Rainbow Fish generation currently needs a constructed format, not a Commander-style format.");
+
+    const ctrl = new AbortController();
+    let switchedDeck = false;
+    setPipelineBusy(true);
+    setPipelineStatus("Preparing the AI analysis and deck-build pipeline…");
+    setAbort(ctrl);
+    setError(null);
+    try {
+      const allCards = await db.cards.toArray();
+      if (allCards.length === 0) throw new Error("No cards in the database. Import card data first.");
+      ctrl.signal.throwIfAborted();
+      const settings = loadAISettings();
+      const provider = makeProvider(settings);
+      if (!provider) throw new Error("Configure an AI provider in AI Settings before running the Rainbow Fish pipeline.");
+      const model = settings.providerId === "openai" ? settings.openaiModel
+        : settings.providerId === "ollama" ? settings.ollamaModel
+        : settings.providerId === "custom" ? settings.customModel : "";
+      const modelKey = JSON.stringify([provider.id, model, settings.ollamaBaseUrl, settings.customBaseUrl, settings.customUseJsonSchema]);
+      const inferredColors = [...new Set(mainInputs.flatMap((entry) => {
+        try { return JSON.parse(entry.card.colorIdentityJson || "[]") as ManaColor[]; }
+        catch { return []; }
+      }))];
+      const datasetVersion = (await db.meta?.get("lastImportedAt"))?.value ?? "unknown";
+      const analysisRequest: InputAnalysisRequest = {
+        inputs: mainInputs.map((entry) => ({
+          card: entry.card,
+          quantity: source.pins[entry.card.oracleId] ?? entry.quantity,
+          quantityLocked: entry.quantityLocked === true || Object.hasOwn(source.pins, entry.card.oracleId),
+          required: true,
+        })),
+        format,
+        mainboardSize: rules.defaultMainboardSize,
+        colors: inferredColors,
+        allowColorExpansion: false,
+        datasetVersion,
+      };
+      setPipelineStatus(
+        `Sending ${mainInputs.length} source mainboard card${mainInputs.length === 1 ? "" : "s"} to ${provider.label}. The request includes each card’s name, mana cost/value, colors, type, Oracle text and faces, quantity, required/locked status, format legality, and known price. The AI is producing an advisory blueprint—not choosing the finished card list yet—with a strategy, archetype/themes/colors, land and mana-curve targets, role targets, input-card roles, interactions, alternatives, and uncertainties. The app will validate that blueprint against the format, seed quantities, color rules, and deck-size math, and ask the provider once to repair it if needed. Your source deck is not changed during this analysis.`
+      );
+      const analysis = await analyzeInputCards(analysisRequest, provider, { signal: ctrl.signal, modelKey });
+      ctrl.signal.throwIfAborted();
+      const blueprint = validateInputCardBlueprint(analysis.blueprint, analysisRequest);
+
+      setPipelineStatus("Preparing live meta and synergy context for the AI deck build…");
+      const liveWinRate = await getLiveWinRateData(format, resolvedMode).catch(() => null);
+      ctrl.signal.throwIfAborted();
+      const generationOptions: GenerateOptions = {
+        engine: "ai",
+        format,
+        playEnvironment: resolvedMode,
+        liveWinRate,
+        archetype: blueprint.archetype,
+        secondaryArchetypes: blueprint.secondaryArchetypes,
+        themes: blueprint.themes,
+        colors: blueprint.colors,
+        seedEntries: seeds,
+        seedFuzzSwaps: 0,
+        seedPolicy: "locked-core",
+        speed: blueprint.speed,
+        spellRatio: blueprint.spellRatio,
+        landCountTarget: blueprint.landCountTarget,
+        curveTargets: blueprint.curveTargets,
+        targetAverageManaValue: blueprint.averageManaValue,
+        roleTargetOverrides: blueprint.roleTargets,
+        mainboardSize: rules.defaultMainboardSize,
+        maxMainboardSize: rules.defaultMainboardSize,
+        variants: 1,
+        optimizationIterations: 200,
+        aiIterations: 1,
+        generateSideboard: false,
+      };
+      if (format === "standard") {
+        const { buildComboSynergyContext } = await import("../lib/combos/comboContext");
+        const comboContext = await buildComboSynergyContext(generationOptions, allCards, { format }).catch(
+          () => ({ verifiedCombos: [], report: null, candidateCount: 0 }),
+        );
+        ctrl.signal.throwIfAborted();
+        generationOptions.comboSynergyContext = { chains: [], verifiedCombos: comboContext.verifiedCombos };
+      }
+      setPipelineStatus(`Filling Rainbow Fish with the ${provider.label} AI…`);
+      const candidate = await generateDeckAI(generationOptions, allCards, provider, { signal: ctrl.signal });
+      ctrl.signal.throwIfAborted();
+      const validation = candidate.validation ?? validateDeck(candidate.entries, format);
+      if (!validation.legal) {
+        throw new Error(`AI-built Rainbow Fish deck is not legal: ${validation.violations.map((v) => v.message).join(" ")}`);
+      }
+
+      setPipelineStatus("Saving the seed deck, then starting Forge testing and Auto-improve…");
+      await useDeckStore.getState().saveCurrentDeck({ silent: true });
+      ctrl.signal.throwIfAborted();
+      useDeckStore.getState().newDeck(format);
+      useDeckStore.getState().setDeckName("Rainbow Fish");
+      switchedDeck = true;
+      const applied = useDeckStore.getState().applyGeneratedDeck(candidate.entries, format, "Rainbow Fish");
+      if (!applied.legal) {
+        throw new Error(`Could not create Rainbow Fish: ${applied.violations.map((v) => v.message).join(" ")}`);
+      }
+      useEvidence.getState().rememberSeeds(
+        useDeckStore.getState().activeDeckId,
+        seeds.map((s) => s.card.oracleId),
+      );
+      await useDeckStore.getState().saveCurrentDeck({ silent: true });
+      appLog.success("generator", `Built Rainbow Fish with AI analysis and AI deck filling from ${seeds.length} seed card${seeds.length === 1 ? "" : "s"}.`);
+      setPipelineBusy(false);
+      setPipelineStatus(null);
+      return await runAuto(opts, onEvent);
+    } catch (e) {
+      const aborted = (e as Error).name === "AbortError" || ctrl.signal.aborted;
+      if (switchedDeck) {
+        try { await useDeckStore.getState().loadSavedDeck(source.activeDeckId); }
+        catch (restoreError) { appLog.error("deck", "Could not return to the seed deck after the build failed.", restoreError); }
+      }
+      const message = aborted ? undefined : e instanceof Error ? e.message : String(e);
+      if (message) {
+        setError(message);
+        appLog.error("generator", "Rainbow Fish pipeline failed.");
+      }
+      return { reason: aborted ? "cancelled" : "error", rate: null, startRate: null, rounds: 0, kept: [], tested: 0, screens: [], error: message };
+    } finally {
+      setPipelineBusy(false);
+      setPipelineStatus(null);
+      if (useTestStore.getState().abort === ctrl) setAbort(null);
+    }
   };
 
   const [champBusy, setChampBusy] = useState(false);
@@ -805,20 +987,7 @@ export function ForgeSimPanel() {
     setChampRestorable(false);
     setChampBusy(true); setRunning(true); setError(null); setAbort(ctrl);
     try {
-      const oppDecks = await resolveGauntletDecks(chosen, lookupCards);
-      const allOppNames = [...new Set(chosen.flatMap((a) => a.main.map((c) => c.name)))];
-      const oppRecords = await lookupCards(allOppNames);
-      const oppByName = new Map<string, CardRecord>();
-      for (const r of oppRecords) {
-        if (!oppByName.has(r.name)) oppByName.set(r.name, r);
-        const front = r.name.split(" // ")[0];
-        if (!oppByName.has(front)) oppByName.set(front, r);
-      }
-      const opponents = chosen.map((a) => ({
-        archetype: a,
-        deck: oppDecks.get(a.id)!,
-        cards: a.main.map((c) => oppByName.get(c.name)).filter((x): x is CardRecord => Boolean(x)),
-      }));
+      const opponents = await loadOpponents(chosen);
 
       const activeMain = st.entries.filter((e) => e.board === "main");
       const activeSide = st.entries.filter((e) => e.board === "side");
@@ -844,6 +1013,10 @@ export function ForgeSimPanel() {
         onPromotion: (_promo, nextMain) => {
           useDeckStore.getState().importEntries([...nextMain, ...activeSide], true);
           setChampRestorable(true);
+        },
+        onRevert: (originalMain) => {
+          useDeckStore.getState().importEntries([...originalMain, ...activeSide], true);
+          setChampRestorable(false);
         },
       });
 
@@ -888,6 +1061,14 @@ export function ForgeSimPanel() {
   const allClose = verdicts.length > 0 && verdicts.every(({ v }) => v === "close" || v === "none");
   const weakest = verdicts.filter(({ v }) => v !== "none").sort((a, b) => (a.o.run.winRate ?? 1) - (b.o.run.winRate ?? 1))[0];
   const ready = engineState.kind === "ready";
+  const compact = results.length > 0 || (running && !autoBusy && !champBusy);
+  const blocked = mainCount < minMain
+    ? `Your main deck has ${mainCount} of the ${minMain} cards this format needs.`
+    : selected.length === 0 ? "Choose at least one opponent." : null;
+  const headline = running || !summary.ci95 ? "Results so far"
+    : summary.ci95[0] > 0.5 ? "Your deck is ahead of these opponents"
+    : summary.ci95[1] < 0.5 ? "Your deck is behind these opponents"
+    : "Too close to call";
   const hasGameDetails = results.some((o) => o.run.gameRecords?.some((g) => g.review));
   // This deck's last two runs, when the latest is the one on screen.
   const runs = tested ? history[tested.deckId] ?? [] : [];
@@ -895,6 +1076,27 @@ export function ForgeSimPanel() {
   const previous = latest && runs.length >= 2 ? runs.at(-2)! : null;
   // The changes behind the latest run can be undone while the deck is still that version.
   const canUndo = !!latest?.changeSet?.length && !running && latest.signature === deckSignature(mainEntries);
+  const updateOpponentLists = async () => {
+    setUpdatingGauntlets(true);
+    setGauntletUpdateNotice(null);
+    try {
+      const pair = await updateGauntletSnapshots();
+      setHasLocalGauntletUpdate(true);
+      setGauntletRevision((revision) => revision + 1);
+      setGauntletUpdateNotice(`Updated and saved on this device. Bo1: ${pair.bo1.updatedAt.slice(0, 10)}; Bo3: ${pair.bo3.updatedAt.slice(0, 10)}.`);
+    } catch (err) {
+      setGauntletUpdateNotice(err instanceof Error ? `${err.message} Still using the current lists.` : "Could not update opponent lists. Still using the current lists.");
+    } finally {
+      setUpdatingGauntlets(false);
+    }
+  };
+  const restoreBundledLists = () => {
+    restoreBundledGauntletSnapshots();
+    setHasLocalGauntletUpdate(false);
+    setGauntletRevision((revision) => revision + 1);
+    setGauntletUpdateNotice("Restored the opponent lists bundled with the app.");
+  };
+
   const undoLatest = async () => {
     if (!latest?.changeSet) return;
     for (const c of latest.changeSet) {
@@ -917,9 +1119,36 @@ export function ForgeSimPanel() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="font-display-caps text-xl text-parchment">Test against the meta</h2>
-          <p className="mt-1 max-w-2xl text-sm text-ink-muted">
-            Forge&apos;s AI plays your deck against current Standard lists. Results are AI-vs-AI evidence, not human win rates.
+          <p className="mt-1 max-w-4xl text-sm text-ink-muted">
+            Forge&apos;s AI plays your deck against Standard snapshot lists. Results are AI-vs-AI evidence, not human win rates.
           </p>
+          <details className="mt-1 max-w-2xl">
+          <summary className="inline-flex min-h-[32px] cursor-pointer items-center text-xs text-ink-muted hover:text-ink">About and update opponent lists</summary>
+          <p className="mt-1 text-sm text-ink-subtle">
+            Opponent lists are snapshots, not live queries to deck sites: Arena Bo1 uses Untapped.gg metagame data with representative lists; Tournament Bo3 uses representative MTGGoldfish Standard lists. Update checks for newer snapshots published with the app and saves them on this device for offline use. Auto picks Bo1 without a sideboard and Bo3 when one is present.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={updatingGauntlets || running}
+              onClick={() => void updateOpponentLists()}
+              className="rounded-md border border-line-strong px-2.5 py-1 text-xs text-parchment transition-colors hover:border-gold/60 hover:text-gold disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {updatingGauntlets ? "Checking for updates…" : "Update opponent lists"}
+            </button>
+            {hasLocalGauntletUpdate && (
+              <button
+                type="button"
+                disabled={updatingGauntlets || running}
+                onClick={restoreBundledLists}
+                className="rounded-md px-2 py-1 text-xs text-ink-muted transition-colors hover:text-parchment disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Use bundled lists
+              </button>
+            )}
+            {gauntletUpdateNotice && <span className="text-xs text-ink-muted" role="status" aria-live="polite">{gauntletUpdateNotice}</span>}
+          </div>
+          </details>
         </div>
         <div role="status" aria-live="polite" className={`inline-flex min-h-[32px] items-center gap-2 rounded-full border px-3 text-xs ${
           ready ? "border-flame/40 text-flame-light" : engineState.kind === "loading" ? "border-ember/50 text-ember-ink" : engineState.kind === "failed" ? "border-danger/50 text-danger-ink" : "border-line-strong text-ink-muted"}`}>
@@ -928,18 +1157,34 @@ export function ForgeSimPanel() {
         </div>
       </div>
 
+      {(pipelineRequested || pipelineBusy) && (
+        <p className="rounded-lg border border-gold/40 bg-gold/5 px-3 py-2 text-sm text-ink" role="status" aria-live="polite">
+          {pipelineBusy
+            ? pipelineStatus ?? "Rainbow Fish is running…"
+            : "Rainbow Fish is queued. Review the steps and estimate when available, then confirm to start."}
+        </p>
+      )}
+
       {!ready && (
         <div className="panel p-4 text-sm text-ink-muted">
           <p className="font-medium text-ink">The test engine runs on this computer.</p>
-          <p className="mt-1">Start the app with <strong className="text-parchment">Setup and Play.cmd</strong>; it launches Forge alongside the builder. You can keep building while it starts.</p>
+          <p className="mt-1">Start the app with <strong className="text-parchment">Start Enduring Tenacity.cmd</strong>; it launches Forge alongside the builder. You can keep building while it starts.</p>
         </div>
       )}
 
       {ready && (
         <>
-          <section aria-labelledby="sim-setup" className="panel space-y-4 p-4">
+          {/* Setup leads until there is something to read; then results lead and setup folds away. */}
+          {(running && compact ? ["run", "results", "setup"] as const : compact ? ["results", "run", "setup"] as const : ["setup", "run"] as const).map((part) => part === "setup" ? (
+          <details key="setup" className={compact ? "panel p-4" : ""} open={!compact || setupOpen}>
+            <summary className={compact ? "min-h-[36px] cursor-pointer text-sm text-ink" : "hidden"}
+              onClick={(e) => { e.preventDefault(); setSetupOpen((o) => !o); }}>
+              <span className="font-semibold text-parchment">Test setup</span>{" "}
+              <span className="text-ink-muted">{selected.length} opponent{selected.length === 1 ? "" : "s"} · {games} games each</span>
+            </summary>
+          <section aria-labelledby="sim-setup" className={compact ? "space-y-3 pt-3" : "panel space-y-3 p-4"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 id="sim-setup" className="text-sm font-semibold text-parchment">1. Choose how much to test</h3>
+              <h3 id="sim-setup" className="text-sm font-semibold text-parchment">Choose how much to test</h3>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <div role="group" aria-label="Metagame field mode" className="inline-flex rounded-lg border border-line bg-surface-1 p-0.5">
                   {([
@@ -980,19 +1225,19 @@ export function ForgeSimPanel() {
             </div>
 
             {scope !== "custom" && (
-              <div className="flex flex-wrap items-end gap-4 text-sm" data-testid="preset-editor">
-                <label className="space-y-1">
-                  <span className="block text-ink">Opponents (most played first)</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm" data-testid="preset-editor">
+                <label className="flex items-center gap-2">
+                  <span className="text-ink">Opponents (most played first)</span>
                   <input type="number" inputMode="numeric" min={1} max={fieldSize} className="field w-24" disabled={running}
                     value={presets[scope as PresetId].opponents} onChange={(e) => editPreset({ opponents: Number(e.target.value) })} />
                 </label>
-                <label className="space-y-1">
-                  <span className="block text-ink">Games per opponent</span>
+                <label className="flex items-center gap-2">
+                  <span className="text-ink">Games per opponent</span>
                   <input type="number" inputMode="numeric" min={1} max={MAX_GAMES} className="field w-24" disabled={running}
                     value={presets[scope as PresetId].games} onChange={(e) => editPreset({ games: Number(e.target.value) })} />
                 </label>
                 <button type="button" className="btn-secondary" disabled={running} onClick={resetPreset}>Reset to default</button>
-                <p className="text-xs text-ink-subtle">Remembered for next time.</p>
+                <p className="text-sm text-ink-subtle">Remembered for next time.</p>
               </div>
             )}
 
@@ -1036,7 +1281,7 @@ export function ForgeSimPanel() {
               </ul>
               <button type="button" className="btn-secondary" disabled={running} onClick={() => setAdding(true)}><IconPlus size={14} /> Add an opponent deck</button>
               {selected.some((id) => id.startsWith("custom-")) && (
-                <p className="text-xs text-ink-subtle">Your own opponent decks are tested like any other but are left out of the meta-weighted win rate.</p>
+                <p className="text-sm text-ink-subtle">Your own opponent decks are tested like any other but are left out of the meta-weighted win rate.</p>
               )}
             </fieldset>
             )}
@@ -1047,10 +1292,13 @@ export function ForgeSimPanel() {
               </summary>
               <div className="mt-2 space-y-3">
                 <label className="flex flex-wrap items-center gap-2">Forge AI profile
-                  <select className="field w-auto" value={aiProfile} disabled={running} onChange={(e) => setAiProfile(e.target.value)}>
+                  <select className="field w-auto" value={aiProfile} disabled={running} aria-describedby="forge-ai-profile-help" onChange={(e) => setAiProfile(e.target.value)}>
                     {profiles.map((p) => <option key={p} value={p}>{p}</option>)}
                   </select>
                 </label>
+                <p id="forge-ai-profile-help" className="text-sm text-ink-subtle" role="status">
+                  {AI_PROFILE_NOTES[aiProfile] ?? "Changes how the Forge opponent plays; difficulty can vary by matchup."}
+                </p>
                 <fieldset className="space-y-2" aria-describedby="test-speed-help">
                   <legend className="font-medium text-ink">Test speed</legend>
                   <label className="flex flex-wrap items-center gap-2">Engines running at once
@@ -1065,7 +1313,7 @@ export function ForgeSimPanel() {
                     </select>
                     {pool && <span className="text-xs text-ink-subtle">{pool.ready} of {pool.engines} ready{pool.starting > 0 ? ", loading..." : ""} · {pool.cores} cores, {Math.round(pool.memoryMb / 1024)} GB memory</span>}
                   </label>
-                  {lowMemory && <p className="text-xs text-ember-ink" role="status">{wantEngines} engines need about {Math.round(((wantEngines - 1) * (pool!.perEngineMb + 256) + 4096) / 1024)} GB of memory. This computer may slow down instead of speeding up.</p>}
+                  {lowMemory && <p className="text-sm text-ember-ink" role="status">{wantEngines} engines need about {Math.round(((wantEngines - 1) * (pool!.perEngineMb + 256) + 4096) / 1024)} GB of memory. This computer may slow down instead of speeding up.</p>}
                   <label className="flex items-center gap-2">
                     <input type="checkbox" className="h-4 w-4 accent-flame" checked={speed.earlyStop} disabled={running || caps?.features.earlyStop !== true} onChange={(e) => setSpeed({ earlyStop: e.target.checked })} />
                     Stop a matchup early once the result is clear
@@ -1075,28 +1323,22 @@ export function ForgeSimPanel() {
                       {PER_GAME_TIMEOUT_CHOICES.map((t) => <option key={t} value={t}>{t} seconds</option>)}
                     </select>
                   </label>
-                  <p id="test-speed-help" className="text-xs text-ink-subtle">
+                  <p id="test-speed-help" className="text-sm text-ink-subtle">
                     Each engine plays its own matchup, so more engines finish sooner when the computer has spare cores. A graphics card does not help: Forge&apos;s rules engine and AI run on the processor. Early stop ends a matchup after 16 or more games once its 95% range is clearly above 60% or below 40%. A game that runs past the time limit counts as a timeout.
                   </p>
                 </fieldset>
               </div>
             </details>
-
-            <div className="space-y-1 text-sm">
-              <p className="font-medium text-ink">Your deck: {mainCount} main-deck cards</p>
-              {mainCount < 40 && <p className="text-ember-ink">Add or generate a deck first.</p>}
-              {support && unsupported.length === 0 && poor.length === 0 && <p className="flex items-center gap-1.5 text-flame-light"><IconCheck size={14} />Forge supports every card in this deck.</p>}
-              {unsupported.length > 0 && (
-                <p className="text-danger-ink">Forge does not have: {unsupported.map((s) => nameOf(s.oracleId)).join(", ")}. These cards are left out of the simulation and results are withheld.</p>
-              )}
-              {poor.length > 0 && <p className="text-ember-ink">Forge&apos;s AI plays these poorly: {poor.map((s) => nameOf(s.oracleId)).join(", ")}.</p>}
-            </div>
-
+          </section>
+          </details>
+          ) : part === "run" ? (
+          <section key="run" aria-label="Run a test" className="panel space-y-4 p-4">
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 className="btn-primary glimmer min-h-[44px] px-5 text-base font-semibold"
-                disabled={running || mainCount < 40 || selected.length === 0}
+                disabled={running || pipelineBusy || blocked !== null}
+                aria-describedby={blocked ? "run-blocked" : undefined}
                 onClick={() => void start()}
               >
                 Run {selected.length} matchup{selected.length === 1 ? "" : "s"}
@@ -1106,9 +1348,23 @@ export function ForgeSimPanel() {
                   Cancel
                 </button>
               )}
-              <p className="text-sm text-ink-muted">
+              {blocked && !running ? (
+                <p id="run-blocked" role="status" className="flex flex-wrap items-center gap-2 text-sm text-ember-ink">
+                  {blocked}
+                  {selected.length === 0 && <button type="button" className="btn-secondary" onClick={() => { setSetupOpen(true); setShowOpponents(true); }}>Choose opponents</button>}
+                </p>
+              ) : <p className="text-sm text-ink-muted">
                 {speed.earlyStop && caps?.features.earlyStop ? "Up to" : "About"} {estimateMin} minute{estimateMin === 1 ? "" : "s"} for {totalGames} games{engineCount > 1 ? ` on ${engineCount} engines` : ""}{measured.games > 0 ? " at this computer's measured speed" : ""}. You can keep building while it runs.
-              </p>
+              </p>}
+            </div>
+
+            <div className="space-y-1 text-sm">
+              <p className="font-medium text-ink">Your deck: {mainCount} main-deck cards</p>
+              {support && unsupported.length === 0 && poor.length === 0 && <p className="flex items-center gap-1.5 text-flame-light"><IconCheck size={14} />Forge supports every card in this deck.</p>}
+              {unsupported.length > 0 && (
+                <p className="text-danger-ink">Forge does not have: {unsupported.map((s) => nameOf(s.oracleId)).join(", ")}. These cards are left out of the simulation and results are withheld.</p>
+              )}
+              {poor.length > 0 && <p className="text-ember-ink">Forge&apos;s AI plays these poorly: {poor.map((s) => nameOf(s.oracleId)).join(", ")}.</p>}
             </div>
 
             {running && !autoBusy && !champBusy && (
@@ -1116,7 +1372,7 @@ export function ForgeSimPanel() {
                 <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={totalGames} aria-valuenow={doneGames} aria-label="Games completed">
                   <div className="h-full bg-flame transition-all" style={{ width: `${totalGames ? (doneGames / totalGames) * 100 : 0}%` }} />
                 </div>
-                <p className="text-xs text-ink-muted">
+                <p className="text-sm text-ink-muted">
                   {doneGames} of {totalGames} games
                   {progress && (progress.running > 1
                     ? <> · {progress.running} matchups at once ({progress.matchupIndex} of {progress.matchupCount} done)</>
@@ -1127,44 +1383,11 @@ export function ForgeSimPanel() {
             )}
             {error && <p className="text-danger-ink" role="alert">{error}</p>}
           </section>
-
-          {ready && (
-            <AutoImprovePanel
-              blockedReason={selected.length === 0 ? "Choose at least one opponent above." : mainCount < 40 ? "Add at least 40 cards to the main deck first." : null}
-              busy={autoBusy}
-              otherRunning={running && !autoBusy}
-              opponents={selected.length}
-              gamesPerRound={selected.length * (DEFAULT_AUTOLOOP.candidatesPerRound * DEFAULT_AUTOLOOP.screenGames + DEFAULT_AUTOLOOP.confirmTop * DEFAULT_AUTOLOOP.confirmGames)}
-              minutesFor={(n) => minutesFor(n, selected.length)}
-              onStart={runAuto}
-              onStop={() => abortCtrl?.abort()}
-              onRestore={restoreAuto}
-              canRestore={autoRestorable}
-            />
-          )}
-
-          {ready && (
-            <ChampionshipPanel
-              blockedReason={selected.length === 0 ? "Choose at least one opponent above." : mainCount < 40 ? "Add at least 40 cards to the main deck first." : null}
-              busy={champBusy}
-              otherRunning={running && !champBusy}
-              opponents={selected.length}
-              fieldLabel={resolvedMode === "bo1" ? "MTG Arena Bo1" : "Tournament Bo3"}
-              minutesFor={(n) => minutesFor(n, selected.length)}
-              onRunBenchmark={runChampBenchmark}
-              onRunOptimize={runChampOptimize}
-              onStop={() => abortCtrl?.abort()}
-              onApplyVariant={applyChampVariant}
-              onRestore={restoreChamp}
-              canRestore={champRestorable}
-            />
-          )}
-
-          {results.length > 0 && (
-            <section aria-labelledby="sim-results" className="space-y-4">
+          ) : results.length > 0 && (
+            <section key="results" aria-labelledby="sim-results" className="space-y-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 id="sim-results" className="text-sm font-semibold text-parchment">2. What the games say</h3>
-                {tested && <p className="text-xs text-ink-subtle">{tested.scope} · {tested.games} games per matchup · tested {tested.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}
+                <h3 id="sim-results" className="text-xl font-semibold text-parchment">{headline}</h3>
+                {tested && <p className="text-sm text-ink-subtle">{tested.scope} · {tested.games} games per matchup · tested {tested.at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}
               </div>
 
               {deckChanged && (
@@ -1174,56 +1397,6 @@ export function ForgeSimPanel() {
                   <button type="button" className="btn-secondary ml-auto" disabled={running} onClick={() => void start()}>Test this version</button>
                 </div>
               )}
-
-              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Verdicts">
-                {verdicts.map(({ o, v }) => (
-                  <li key={o.archetypeId} className={`flex min-h-[44px] items-center justify-between gap-3 rounded-lg border px-3 py-2 ${VERDICT_CLASS[v]}`}>
-                    <span className="text-sm"><strong className="font-semibold">{VERDICT_TEXT[v]}</strong> vs {o.name}</span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      <span className="text-xs tabular-nums opacity-90">{o.run.wins}-{o.run.losses}</span>
-                      {(o.run.gameRecords?.length ?? 0) > 0 && (
-                        <button type="button" className="rounded-md border border-current/30 px-2 py-1 text-xs font-medium hover:bg-surface-1/40" onClick={() => setReviewing(o)} aria-label={`Review games vs ${o.name}`}>Review</button>
-                      )}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              {allClose && (
-                <p className="rounded-lg border border-ember/50 bg-ember/10 px-3 py-2 text-sm text-ember-ink">
-                  <strong className="font-semibold">Early signal only.</strong> Every matchup&apos;s 95% range crosses 50%, so none of these results is clear yet. Run more games before changing the deck.
-                </p>
-              )}
-
-              <div className="panel overflow-x-auto p-4">
-                <table className="w-full min-w-[560px] text-left text-sm">
-                  <caption className="mb-2 text-left text-xs text-ink-subtle">The dashed line marks a 50% win rate. Bars show the 95% range.</caption>
-                  <thead className="whitespace-nowrap text-xs uppercase tracking-wide text-ink-subtle">
-                    <tr><th className="py-2 font-medium">Opponent</th><th className="font-medium">Record</th><th className="font-medium">Win rate</th><th className="w-[34%] font-medium">95% range</th><th className="font-medium">Evidence</th><th className="font-medium"><span className="sr-only">Games</span></th></tr>
-                  </thead>
-                  <tbody>
-                    {verdicts.map(({ o, v }) => (
-                      <tr key={o.archetypeId} className="border-t border-line align-middle">
-                        <td className="py-2 pr-2">{o.name}<span className="ml-1 text-xs text-ink-subtle">{o.archetypeId.startsWith("custom-") ? "custom" : pct(o.metaShare)}</span></td>
-                        <td className="tabular-nums">{o.run.wins}-{o.run.losses}{o.run.draws + o.run.timeouts > 0 ? `-${o.run.draws + o.run.timeouts}` : ""}</td>
-                        <td className="tabular-nums">{pct(o.run.winRate)}</td>
-                        <td className="pr-3"><div className="flex items-center gap-2"><RangeBar rate={o.run.winRate} ci={o.run.ci95} verdict={v} /><span className="shrink-0 text-xs tabular-nums text-ink-subtle">{range(o.run.ci95)}</span></div></td>
-                        <td title={o.assessment.reasons.join(" ")}>
-                          {o.assessment.status === "ok" ? <span className="text-flame-light">Good</span>
-                            : o.assessment.status === "low_confidence" ? <span className="text-ember-ink">Low</span>
-                            : <span className="text-danger-ink">Withheld</span>}
-                        </td>
-                        <td className="pl-2 text-right">
-                          {(o.run.gameRecords?.length ?? 0) > 0 && (
-                            <button type="button" className="btn-ghost whitespace-nowrap text-xs" onClick={() => setReviewing(o)}>Review games</button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="mt-2 text-xs text-ink-subtle">30 or more decided games per matchup are needed for a Good evidence rating. Hover a rating for the reason.</p>
-              </div>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="panel p-3">
@@ -1247,14 +1420,103 @@ export function ForgeSimPanel() {
                 </div>
               </div>
 
+              {allClose && (
+                <p className="rounded-lg border border-ember/50 bg-ember/10 px-3 py-2 text-sm text-ember-ink">
+                  <strong className="font-semibold">Early signal only.</strong> Every matchup&apos;s 95% range crosses 50%, so none of these results is clear yet. Run more games before changing the deck.
+                </p>
+              )}
+
+              <div className="panel overflow-x-auto p-4">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <caption className="mb-2 text-left text-xs text-ink-subtle">Dot: result. Bar: likely range (95%). Dashed line: 50%.</caption>
+                  <thead className="whitespace-nowrap text-xs uppercase tracking-wide text-ink-subtle">
+                    <tr><th className="py-2 font-medium">Opponent</th><th className="font-medium">Record</th><th className="font-medium">Win rate</th><th className="w-[30%] pr-3 font-medium"><span className="sr-only">Win rate from 0% to 100%</span><span className="flex justify-between tabular-nums" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></span></th><th className="pr-3 font-medium">95% range</th><th className="font-medium">Evidence</th><th className="font-medium"><span className="sr-only">Games</span></th></tr>
+                  </thead>
+                  <tbody>
+                    {verdicts.map(({ o, v }) => (
+                      <tr key={o.archetypeId} className="border-t border-line align-middle">
+                        <td className="py-2 pr-2">{o.name}<span className="ml-1 text-xs text-ink-subtle">{o.archetypeId.startsWith("custom-") ? "custom" : pct(o.metaShare)}</span></td>
+                        <td className="tabular-nums">{o.run.wins}-{o.run.losses}{o.run.draws + o.run.timeouts > 0 ? `-${o.run.draws + o.run.timeouts}` : ""}</td>
+                        <td className="tabular-nums">{pct(o.run.winRate)}</td>
+                        <td className="pr-3"><RangeBar rate={o.run.winRate} ci={o.run.ci95} verdict={v} /></td><td className="whitespace-nowrap pr-3 text-xs tabular-nums text-ink-subtle">{range(o.run.ci95)}</td>
+                        <td title={o.assessment.reasons.join(" ")}>
+                          {o.assessment.status === "ok" ? <span className="text-flame-light">Good</span>
+                            : o.assessment.status === "low_confidence" ? <span className="text-ember-ink">Low</span>
+                            : <span className="text-danger-ink">Withheld</span>}
+                        </td>
+                        <td className="pl-2 text-right">
+                          {(o.run.gameRecords?.length ?? 0) > 0 && (
+                            <button type="button" className="btn-ghost whitespace-nowrap text-xs" onClick={() => setReviewing(o)}>Review games</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-2 text-sm text-ink-subtle">30 or more decided games per matchup are needed for a Good evidence rating. Hover a rating for the reason.</p>
+              </div>
+
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Verdicts">
+                {verdicts.map(({ o, v }) => (
+                  <li key={o.archetypeId} className={`flex min-h-[44px] items-center justify-between gap-3 rounded-lg border px-3 py-2 ${VERDICT_CLASS[v]}`}>
+                    <span className="text-sm"><strong className="font-semibold">{VERDICT_TEXT[v]}</strong> vs {o.name}</span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="text-xs tabular-nums opacity-90">{o.run.wins}-{o.run.losses}</span>
+                      {(o.run.gameRecords?.length ?? 0) > 0 && (
+                        <button type="button" className="rounded-md border border-current/30 px-2 py-1 text-xs font-medium hover:bg-surface-1/40" onClick={() => setReviewing(o)} aria-label={`Review games vs ${o.name}`}>Review</button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
               {previous && latest && <VersionCompare previous={previous} latest={latest} onUndo={canUndo ? () => void undoLatest() : undefined} />}
 
               {trial && <TrialPanel trial={trial} base={baseRecord(trial.baseSignature, trial.opponents)} running={running} onKeep={() => void keepTrial()} onRevert={revertTrial} onCancel={() => abortCtrl?.abort()} />}
               {!running && !trial && hasGameDetails && <DeckTuner results={results} runs={evidence?.runs ?? []} protectedIds={evidence?.seeds ?? []} mainEntries={mainEntries} running={running} onRetest={() => void start()} onTrial={(c) => void startTrial(c)} />}
               {!running && !hasGameDetails && (
-                <p className="panel p-3 text-sm text-ink-muted">Deck suggestions need turn-by-turn game details. Run &quot;Setup and Play&quot; again to update the engine.</p>
+                <p className="panel p-3 text-sm text-ink-muted">Deck suggestions need turn-by-turn game details. Run &quot;Start Enduring Tenacity&quot; again to update the engine.</p>
               )}
             </section>
+          ))}
+
+          {ready && (
+            <AutoImprovePanel
+              blockedReason={blocked}
+              pipelineBusy={pipelineBusy}
+              pipelineStatus={pipelineStatus}
+              busy={autoBusy || pipelineBusy}
+              otherRunning={running && !autoBusy}
+              opponents={selected.length}
+              minutesFor={planMinutes}
+              onStart={runAuto}
+              onBuildAndImprove={runRainbowFishPipeline}
+              onStop={() => abortCtrl?.abort()}
+              onRestore={restoreAuto}
+              canRestore={autoRestorable}
+            />
+          )}
+
+          {ready && (
+            <details open={champBusy || undefined}>
+              <summary className="min-h-[36px] cursor-pointer text-sm text-ink-muted hover:text-ink">Advanced: compare several decks, or set seeds and rounds yourself</summary>
+              <div className="mt-2">
+                <ChampionshipPanel
+                  blockedReason={blocked}
+                  busy={champBusy}
+                  otherRunning={(running && !champBusy) || pipelineBusy}
+                  opponents={selected.length}
+                  fieldLabel={resolvedMode === "bo1" ? "MTG Arena Bo1" : "Tournament Bo3"}
+                  minutesFor={(n) => minutesFor(n, selected.length)}
+                  onRunBenchmark={runChampBenchmark}
+                  onRunOptimize={runChampOptimize}
+                  onStop={() => abortCtrl?.abort()}
+                  onApplyVariant={applyChampVariant}
+                  onRestore={restoreChamp}
+                  canRestore={champRestorable}
+                />
+              </div>
+            </details>
           )}
         </>
       )}
@@ -1291,7 +1553,7 @@ function VersionCompare({ previous, latest, onUndo }: { previous: RunSummary; la
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <p className="flex-1 text-xs text-ink-subtle">With a few games per matchup, swings of 10 to 20 points are common by chance alone.</p>
+        <p className="flex-1 text-sm text-ink-subtle">With a few games per matchup, swings of 10 to 20 points are common by chance alone.</p>
         {onUndo && <button type="button" className="btn-secondary" onClick={onUndo}>Undo these changes</button>}
       </div>
     </section>
@@ -1319,7 +1581,7 @@ function TrialPanel({ trial, base, running, onKeep, onRevert, onCancel }: {
     <section aria-labelledby="trial-title" className="panel space-y-3 p-4 text-sm" data-testid="trial-panel">
       <div>
         <h3 id="trial-title" className="text-sm font-semibold text-parchment">Testing the changes</h3>
-        <p className="mt-0.5 text-xs text-ink-muted">{label}. Same {trial.opponents.length} opponent{trial.opponents.length === 1 ? "" : "s"}, {trial.games} games each.</p>
+        <p className="mt-0.5 text-sm text-ink-muted">{label}. Same {trial.opponents.length} opponent{trial.opponents.length === 1 ? "" : "s"}, {trial.games} games each.</p>
       </div>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-lg border border-line p-3">

@@ -233,8 +233,14 @@ interface PackageRule {
 
 function extractConditionalSubtypes(main: readonly DeckEntry[]): Set<string> {
   const out = new Set<string>();
-  const ignore = new Set(["Player", "Opponent", "Creature", "Artifact", "Enchantment", "Land", "Planeswalker", "Token", "Permanent", "Card", "Spell"]);
+  const ignore = new Set([
+    "Player", "Opponent", "Creature", "Artifact", "Enchantment", "Land", "Planeswalker",
+    "Token", "Permanent", "Card", "Spell", "Plains", "Island", "Swamp", "Mountain",
+    "Forest", "Wastes", "Desert", "Cave", "Gate", "Town", "Locus", "Sphere", "Lair",
+    "Mine", "Tower", "Power-Plant", "Nonland", "Basic", "Snow", "Legendary", "Historic",
+  ]);
   for (const e of main) {
+    if ((e.card.typeLine ?? "").includes("Land")) continue;
     const txt = stripReminder(e.card.oracleText);
     for (const m of txt.matchAll(RE_CONDITIONAL_SUBTYPE)) {
       const sub = m[1];
@@ -274,7 +280,7 @@ const PACKAGE_RULES: readonly PackageRule[] = [
     id: "conditional-tribe-lifelink",
     description: "lifelink Changeling/subtype stabilizer for conditional tribal engine",
     isLeft: (c, subs) => {
-      if (subs.size === 0) return false;
+      if (subs.size === 0 || (c.typeLine ?? "").includes("Land")) return false;
       const txt = stripReminder(c.oracleText);
       for (const m of txt.matchAll(RE_CONDITIONAL_SUBTYPE)) {
         if (subs.has(m[1])) return true;

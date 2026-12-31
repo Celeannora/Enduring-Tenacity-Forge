@@ -59,7 +59,7 @@ export function rankReplacements(cut: CardRecord, candidates: readonly SynergyCa
 export async function findReplacements(
   cuts: readonly CardRecord[],
   main: readonly DeckEntry[],
-  options: { format: string; exclude: ReadonlySet<string>; limit?: number },
+  options: { format: string; exclude: ReadonlySet<string>; limit?: number; cardPool?: readonly CardRecord[] },
 ): Promise<Map<string, Replacement[]>> {
   const result = new Map<string, Replacement[]>();
   if (cuts.length === 0) return result;
@@ -69,7 +69,13 @@ export async function findReplacements(
   const seeds = [...new Map(main.filter((e) => e.board === "main" && !cutIds.has(e.card.oracleId) && !isLand(e.card)).map((e) => [e.card.oracleId, e.card])).values()]
     .sort((a, b) => b.cmc - a.cmc).slice(0, 16);
   const maxCmc = Math.max(...cuts.map((c) => c.cmc ?? 0)) + 1;
-  const rec = await recommendSynergyCards(seeds, { limit: 400, maxCmc, excludeOracleIds: new Set([...deckIds, ...options.exclude]), legalityFormat: options.format });
+  const rec = await recommendSynergyCards(seeds, {
+    limit: 400,
+    maxCmc,
+    excludeOracleIds: new Set([...deckIds, ...options.exclude]),
+    legalityFormat: options.format,
+    cardPool: options.cardPool,
+  });
   const taken = new Set<string>();
   for (const cut of cuts) {
     const picks = rankReplacements(cut, rec.candidates, new Set([...options.exclude, ...deckIds, ...taken]), options.limit ?? 3);

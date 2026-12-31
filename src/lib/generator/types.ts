@@ -530,7 +530,7 @@ export interface GenerateResult {
 export interface AIRepromptSignal {
   /** Hard feasibility rejection text to feed back to the model, if any. */
   rejectionSummary?: string;
-  /** Names the resolver could not map to the legal pool (out-of-pool / hallucinated). */
+  /** Unresolved or resolved card names that are not eligible in the selected pool. */
   unresolvedNames: string[];
 }
 

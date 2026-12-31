@@ -11,6 +11,7 @@ import type { CardRecord, ManaColor } from "../types";
 import type { DeckEntry } from "../legality";
 import { assignRoles } from "../roles";
 import { recommendColorSources } from "../manaBase";
+import { isNarrowAnswer } from "./playability";
 
 // ── Seed configuration and role model ───────────────────────────────────
 
@@ -204,6 +205,9 @@ export function tallyRoleCounts(
   resourceSpec: ResourceSpec | null = null,
 ): DeckRoleCounts {
   const counts = emptyRoleCounts();
+  const resourceTriggerRe = resourceSpec
+    ? new RegExp(`\\bwhenever\\b[^.,;]*\\b${resourceTermPattern(resourceSpec.name)}\\b`, "i")
+    : null;
   for (const { card, quantity } of entries) {
     if (card.typeLine.includes("Land")) {
       counts.lands += quantity;
@@ -213,7 +217,10 @@ export function tallyRoleCounts(
     if (roles.includes("Enabler")) counts.enablers += quantity;
     if (roles.includes("Protection")) counts.protection += quantity;
     if (roles.includes("Consistency")) counts.consistency += quantity;
-    if (roles.includes("Payoff")) counts.payoffs += quantity;
+    const isResourcePayoff =
+      roles.includes("Payoff") ||
+      (resourceTriggerRe !== null && resourceTriggerRe.test(card.oracleText ?? ""));
+    if (isResourcePayoff) counts.payoffs += quantity;
     counts.nonlandTotal += quantity;
   }
   return counts;
@@ -458,6 +465,7 @@ function curveTimingBonus(
   if (cmc <= 2 && (roles.includes("Enabler") || roles.includes("Consistency"))) bonus += 6;
   if (cmc >= 2 && cmc <= 4 && (roles.includes("Payoff") || roles.includes("Protection"))) bonus += 4;
   if (cmc >= 4 && roles.includes("Payoff") && isInSeedPackage(card, seedPackage)) bonus += 8;
+  if (cmc >= 6 && !isInSeedPackage(card, seedPackage)) bonus -= Math.min(36, (cmc - 5) * 16);
   return bonus;
 }
 
@@ -465,9 +473,13 @@ function curveTimingBonus(
  * Rule 4 — Damage prevention as combo support, not generic utility.
  * Prevention effects preserve the resource total that a scaling payoff reads.
  */
-function preventionBonus(card: CardRecord): number {
+function preventionBonus(card: CardRecord, resourceSpec: ResourceSpec | null = null): number {
   const text = (card.oracleText ?? "").toLowerCase();
-  return DAMAGE_PREVENTION_HINT.test(text) ? 10 : 0;
+  let bonus = DAMAGE_PREVENTION_HINT.test(text) ? 10 : 0;
+  if (isOpponentTax(text) && resourceSpec !== null && resourceCadence(card, resourceSpec) !== null) {
+    bonus += 18;
+  }
+  return bonus;
 }
 
 /**
@@ -877,7 +889,71 @@ export function scoreCandidate(
   adjustments?: DeckAdjustments,
   anthemSpec: SeedAnthemSpec | null = null,
 ): SeedScoreBreakdown {
-  const roles = classifySeedRoles(card, seedPackage, resourceSpec);
+  let roles = classifySeedRoles(card, seedPackage, resourceSpec);
+  const textLower = (card.oracleText ?? "").toLowerCase();
+  const isSeedCard = seedPackage.some((s) => s.name.toLowerCase() === card.name.toLowerCase());
+  const triggersOnResource =
+    resourceSpec !== null &&
+    new RegExp(
+      `(?:\\bwhenever\\b|\\bif you(?:'ve)?\\b|\\bas long as you(?:'ve)?\\b)[^.,;]*\\b${resourceTermPattern(resourceSpec.name)}\\b`,
+      "i"
+    ).test(textLower);
+  const mentionsResource =
+    resourceSpec !== null &&
+    new RegExp(`\\b${resourceTermPattern(resourceSpec.name)}\\b`, "i").test(textLower);
+  const matchesAnthem = anthemSpec !== null && matchesAnthemSubtype(card, anthemSpec);
+  const isMillAmplifier =
+    /\bmills?\b[^.]*(?:\bplus\b|\binstead\b|\bequal to\b|\bhalf\b)|put[s]? [^.]{0,30}into (?:a|their|an opponent's) graveyard from a library/i.test(
+      textLower
+    );
+
+  // When a seed specifies a concrete payoff resource or tribal anthem, generic
+  // off-axis payoffs (e.g. Prowess / unrelated graveyard scaling) should not
+  // claim the seed Payoff role-gap multiplier unless they connect to the seed.
+  if (
+    roles.includes("Payoff") &&
+    (resourceSpec !== null || anthemSpec !== null) &&
+    !isSeedCard &&
+    !triggersOnResource &&
+    !mentionsResource &&
+    !matchesAnthem &&
+    !isMillAmplifier
+  ) {
+    roles = roles.filter((r) => r !== "Payoff");
+  }
+  const baseCardRoles = assignRoles(card);
+  if (roles.includes("Protection") && isNarrowAnswer(card) && !baseCardRoles.includes("BoardWipe")) {
+    roles = roles.filter((r) => r !== "Protection");
+  }
+  if (
+    roles.includes("Consistency") &&
+    /\bwhenever you cast a (?:historic|legendary|saga) spell\b/i.test(textLower) &&
+    !triggersOnResource &&
+    !matchesAnthem &&
+    !isMillAmplifier
+  ) {
+    roles = roles.filter((r) => r !== "Consistency");
+  }
+
+  // Conversely, cards that directly trigger on the seed's inferred resource or
+  // belong to the seed's anthem subtype are legitimate seed payoffs/enablers
+  // even when generic role predicates did not tag them.
+  if (roles.length === 0 && (triggersOnResource || matchesAnthem || isMillAmplifier)) {
+    roles = ["Payoff"];
+    if (
+      matchesAnthem &&
+      resourceSpec !== null &&
+      anthemSpec!.grantedKeywords.some((kw) => KEYWORD_RESOURCE_OUTPUTS[kw] === resourceSpec.name)
+    ) {
+      roles.push("Enabler");
+    }
+  } else if (
+    (triggersOnResource || matchesAnthem || (isMillAmplifier && anthemSpec === null)) &&
+    !roles.includes("Payoff")
+  ) {
+    roles = [...roles, "Payoff"];
+  }
+
   if (roles.length === 0) {
     return {
       base: basePowerScore,
@@ -893,12 +969,33 @@ export function scoreCandidate(
   // Use the single largest role-gap multiplier across the card's roles —
   // a card filling the most under-filled role should get full credit.
   const gapMultipliers = roles.map((r) => roleGapMultiplier(r, counts, roleTargets));
-  const gapMultiplier = Math.max(...gapMultipliers);
+  let gapMultiplier = Math.max(...gapMultipliers);
   const bestGapRole = roles[gapMultipliers.indexOf(gapMultiplier)];
 
-  const satPenalty = Math.max(...roles.map((r) => saturationPenalty(r, counts)));
+  // Off-theme creatures that only qualify via generic Consistency/Protection
+  // (without producing/triggering on the seed resource, matching the seed
+  // anthem subtype, or providing real removal/counter interaction) should not
+  // claim the full 2.4x seed role-gap multiplier ahead of on-plan threats.
+  const hasDirectInteraction =
+    (baseCardRoles.includes("Removal") && !isNarrowAnswer(card)) ||
+    baseCardRoles.includes("Counterspell") ||
+    baseCardRoles.includes("BoardWipe");
+  if (
+    card.typeLine.includes("Creature") &&
+    (resourceSpec !== null || anthemSpec !== null) &&
+    !isSeedCard &&
+    !triggersOnResource &&
+    !mentionsResource &&
+    !matchesAnthem &&
+    !isMillAmplifier &&
+    !(resourceSpec !== null && roles.includes("Enabler"))
+  ) {
+    gapMultiplier = Math.min(gapMultiplier, hasDirectInteraction ? 1.35 : 1.15);
+  }
+
+  const satPenalty = saturationPenalty(bestGapRole, counts);
   const timing = curveTimingBonus(card, roles, seedPackage);
-  const prevention = preventionBonus(card);
+  const prevention = preventionBonus(card, resourceSpec);
 
   // Deck-level adjustments from the batched re-analysis loop (neutral when
   // running straight-through). The color multiplier only applies to cards
@@ -936,7 +1033,11 @@ export function scoreCandidate(
     anthemNote = `${anthemSpec.subtype} anthem synergy +${anthemBonus}${reinforcesResource ? ` (reinforces ${resourceSpec!.name})` : ""}`;
   }
 
-  const final = (basePowerScore * gapMultiplier - satPenalty + timing + prevention + curveBonus + cadenceBonus + anthemBonus) * colorMult * dependency.mult;
+  const resourcePayoffBonus = triggersOnResource && !isSeedCard && card.cmc <= 5 ? 16 : 0;
+  const millSynergyBonus =
+    isMillAmplifier && !isSeedCard && anthemSpec === null && card.cmc <= 4 ? 28 : 0;
+
+  const final = (basePowerScore * gapMultiplier - satPenalty + timing + prevention + curveBonus + cadenceBonus + anthemBonus + resourcePayoffBonus + millSynergyBonus) * colorMult * dependency.mult;
 
   const target = roleTargets;
   const [lo] = bestGapRole === "Enabler" ? target.enablers

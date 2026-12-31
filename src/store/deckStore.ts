@@ -8,6 +8,7 @@ import type { DeckEntry, ValidationResult } from "../lib/legality";
 import type { CompanionCheckResult } from "../lib/companion";
 import type { SavedDeck } from "../lib/db";
 import type { ConstructedFormat } from "../lib/formats";
+import { sameSnapshot, snapshotOf, useSaveStatus, type DeckSnapshot } from "./saveStatus";
 
 import { assertDeckBudget, assertShareableDecoded, type ShareableDecoded } from "../lib/deckInput";
 export type { ShareableDecoded } from "../lib/deckInput";
@@ -26,15 +27,16 @@ export interface DeckState {
   // Multi-deck
   savedDecks: SavedDeck[];
   loadSavedDecks: () => Promise<void>;
-  /** Save the active deck. `silent` skips the activity-log line (used by autosave). */
-  saveCurrentDeck: (options?: { silent?: boolean }) => Promise<void>;
+  /** Save the active deck. `silent` skips the activity-log line (used by autosave); `snapshot` writes a deck that is no longer open. */
+  saveCurrentDeck: (options?: { silent?: boolean; snapshot?: DeckSnapshot }) => Promise<void>;
   /** The deck as it was right before the last generator run, for one-click undo. */
   previousVersion: { entries: DeckEntry[]; deckName: string; pins: Record<string, number>; format: ConstructedFormat } | null;
   restorePreviousVersion: () => void;
   loadSavedDeck: (id: string) => Promise<void>;
   deleteSavedDeck: (id: string) => Promise<void>;
   renameSavedDeck: (id: string, name: string) => Promise<void>;
-  newDeck: () => void;
+  newDeck: (format?: ConstructedFormat) => void;
+  setFormat: (format: ConstructedFormat) => void;
 
   addCard: (card: CardRecord, board: "main" | "side") => void;
   /** Bounded, atomic import; returns the number of copies actually added. */
@@ -49,6 +51,8 @@ export interface DeckState {
    *  by the generator's overflow guard -- flexible-quantity seeds are shed first. */
   toggleQuantityLock: (oracleId: string) => void;
   clearDeck: () => void;
+  /** Put back a deck captured before a removal, including its saved-deck identity. */
+  restoreDeck: (snapshot: Pick<DeckState, "entries" | "pins" | "activeDeckId"> & Partial<Pick<DeckState, "deckName" | "format">>) => void;
   setDeckName: (name: string) => void;
   loadFromSnapshot: (decoded: ShareableDecoded) => Promise<void>;
 
@@ -131,7 +135,9 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
   },
 
   async saveCurrentDeck(options) {
-    const { activeDeckId, deckName, entries, pins, format } = get();
+    const snapshot = options?.snapshot ?? snapshotOf(get());
+    const { activeDeckId, deckName, entries, pins, format } = snapshot;
+    if (activeDeckId === get().activeDeckId) useSaveStatus.setState({ status: "saving" });
     const record: SavedDeck = {
       id:        activeDeckId,
       name:      deckName,
@@ -144,13 +150,22 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
       draws:     0,
       pins:      { ...pins },
     };
-    const existing = await db.savedDecks.get(activeDeckId);
-    if (existing) {
-      record.wins   = existing.wins;
-      record.losses = existing.losses;
-      record.draws  = existing.draws;
+    try {
+      const existing = await db.savedDecks.get(activeDeckId);
+      if (existing) {
+        record.wins   = existing.wins;
+        record.losses = existing.losses;
+        record.draws  = existing.draws;
+      }
+      await db.savedDecks.put(record);
+    } catch (e) {
+      appLog.error("deck", `Could not save "${deckName || "Untitled deck"}".`, e);
+      useSaveStatus.setState({ unsaved: snapshot, ...(activeDeckId === get().activeDeckId ? { status: "error" as const } : {}) });
+      throw e;
     }
-    await db.savedDecks.put(record);
+    // An edit made while writing is still waiting for the next save.
+    if (sameSnapshot(snapshot, snapshotOf(get()))) useSaveStatus.setState({ status: "saved" });
+    if (useSaveStatus.getState().unsaved?.activeDeckId === activeDeckId) useSaveStatus.setState({ unsaved: null });
     if (!options?.silent) appLog.info("deck", `Saved "${deckName || "Untitled deck"}".`);
     const decks = await db.savedDecks.orderBy("updatedAt").reverse().toArray();
     set({ savedDecks: decks });
@@ -216,18 +231,23 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
     set({ savedDecks: decks });
   },
 
-  newDeck() {
+  newDeck(format: ConstructedFormat = "standard") {
     const entries: DeckEntry[] = [];
     set({
       activeDeckId: makeId(),
       deckId:       null,
       deckName:     "New Deck",
-      format:       "standard",
+      format,
       entries,
       pins:         {},
       previousVersion: null,
-      ...revalidate(entries),
+      ...revalidate(entries, format),
     });
+  },
+
+  setFormat(format) {
+    const { entries } = get();
+    set({ format, ...revalidate(entries, format) });
   },
 
   // ── Card editing ──────────────────────────────────────────────────────────
@@ -392,6 +412,10 @@ export const useDeckStore = create<DeckState>()((set, get) => ({
   clearDeck() {
     const entries: DeckEntry[] = [];
     set({ entries, pins: {}, activeDeckId: makeId(), ...revalidate(entries, get().format) });
+  },
+
+  restoreDeck({ entries, pins, activeDeckId, deckName = get().deckName, format = get().format }) {
+    set({ entries, pins, activeDeckId, deckName, format, ...revalidate(entries, format) });
   },
 
   setDeckName(name) {

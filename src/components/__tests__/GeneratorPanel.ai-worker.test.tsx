@@ -69,6 +69,7 @@ describe("GeneratorPanel real AI worker integration", () => {
     const synchronous = vi.spyOn(generator, "generateDeck");
     const before = useDeckStore.getState();
     await click("Generate Deck");
+    await vi.waitFor(() => expect(MockGeneratorWorker.instances).toHaveLength(1));
     expect(MockGeneratorWorker.instances, container.querySelector(".text-red-200")?.textContent ?? "worker dispatch").toHaveLength(1);
     expect(synchronous).not.toHaveBeenCalled();
     expect(signal?.aborted).toBe(false);
@@ -89,6 +90,7 @@ describe("GeneratorPanel real AI worker integration", () => {
     const unsubscribe = useDeckStore.subscribe((state) => states.push(state));
     try {
       await click("Generate Deck");
+      await vi.waitFor(() => expect(MockGeneratorWorker.instances).toHaveLength(1));
       expect(MockGeneratorWorker.instances, container.querySelector(".text-red-200")?.textContent ?? "worker dispatch").toHaveLength(1);
       await act(async () => MockGeneratorWorker.instances[0].respond({ variants: [assembled()], bestIndex: 0 }));
       expect(states, container.querySelector(".text-red-200")?.textContent ?? `pending workers: ${MockGeneratorWorker.instances.length}`).toHaveLength(1);
@@ -100,6 +102,7 @@ describe("GeneratorPanel real AI worker integration", () => {
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
       await click("Send & Regenerate");
+      await vi.waitFor(() => expect(MockGeneratorWorker.instances).toHaveLength(2));
       expect(MockGeneratorWorker.instances).toHaveLength(2);
       const worker = MockGeneratorWorker.instances[1];
       await click("Cancel generation");

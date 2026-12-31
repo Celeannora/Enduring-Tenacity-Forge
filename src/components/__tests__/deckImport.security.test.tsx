@@ -51,6 +51,33 @@ describe("mounted import controls", () => {
     expect(useDeckStore.getState()).toBe(before);
     expect(host.textContent).toContain("Invalid");
   });
+  it("opens an accessible import dialog, traps Tab focus, and restores focus on Escape", async () => {
+    await act(async () => root.render(<DeckPanel />));
+    const trigger = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.trim() === "Import")!;
+    trigger.focus();
+    await act(async () => trigger.click());
+
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+    expect(dialog?.getAttribute("aria-labelledby")).toBe("deck-import-title");
+    expect(document.activeElement).toBe(host.querySelector("#deck-import-text"));
+
+    const focusable = [...dialog!.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )];
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    last.focus();
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true })));
+    expect(document.activeElement).toBe(first);
+    first.focus();
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true })));
+    expect(document.activeElement).toBe(last);
+
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("catches inline pre-parse failures and preserves the current deck", async () => {
     useDeckStore.getState().addCard(island, "main");
     const before = useDeckStore.getState();

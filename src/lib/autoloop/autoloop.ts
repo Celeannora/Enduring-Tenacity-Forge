@@ -16,19 +16,26 @@
  *     once more on fresh games. The target counts only if that holds too,
  *     because the games that picked a swap flatter it.
  */
-import { compareRates } from "../feedback/evidenceLedger";
 import type { TrialChange } from "../../store/testStore";
 
 export interface Tally { wins: number; losses: number }
+export interface MatchupMeasurement extends Tally {
+  id: string;
+  metaShare: number;
+}
 export interface Measurement extends Tally {
   /** Meta-weighted win rate when available, otherwise the pooled rate. */
   rate: number | null;
+  /** Per-opponent counts, used to compare the same meta-weighted objective shown in the UI. */
+  matchups?: MatchupMeasurement[];
 }
 export interface Candidate {
   changes: TrialChange[];
   label: string;
   /** Set when the added card feeds the engine; the text is why. Used to test whether synergy picks really win more. */
   synergy?: string;
+  /** For a merge: the separate changes it was built from. */
+  parts?: Candidate[];
 }
 
 export interface AutoLoopOptions {
@@ -51,6 +58,8 @@ export interface AutoLoopOptions {
   keepZ?: number;
   /** Also try swaps that do not feed the engine, as a control group. */
   includeUntagged?: boolean;
+  /** Number of independent one-for-one swaps combined into each tested deck change. Defaults to 1. */
+  swapBatchSize?: number;
   /**
    * Continuous-loop variant: keep testing, swapping and retesting until the
    * user stops it, the time limit runs out, or no new swaps are left. The
@@ -97,12 +106,23 @@ const Z_DEFAULT = 0.674;
 
 export type StopReason = "target" | "rounds" | "stalled" | "noCandidates" | "time" | "cancelled" | "error";
 
+/** A change that was kept, with the win rates (0-1) measured side by side when it was accepted. */
+export interface KeptSwap {
+  changes: TrialChange[];
+  before: number | null;
+  after: number | null;
+  /** Measured gain, 0-1. */
+  gain: number;
+}
+
 export interface AutoLoopEvent {
   kind: "baseline" | "screen" | "confirm" | "kept" | "rejected" | "verify" | "round" | "info";
   round: number;
   text: string;
   /** Latest win rate of the current list, 0-1. */
   rate: number | null;
+  /** Set on "kept" events. */
+  swap?: KeptSwap;
 }
 
 export interface AutoLoopResult {
@@ -110,6 +130,8 @@ export interface AutoLoopResult {
   /** Latest fresh win rate of the final list. */
   rate: number | null;
   startRate: number | null;
+  /** Final replay of the original against the improved list: games each, and whether the improvement held. */
+  check?: { games: number; held: boolean };
   rounds: number;
   kept: Candidate[];
   tested: number;
@@ -124,9 +146,9 @@ export interface AutoLoopDeps {
   /** Swaps worth trying, best first. `tried` holds keys of swaps already rejected this run. */
   propose(ctx: { round: number; count: number; tried: ReadonlySet<string> }): Promise<Candidate[]>;
   /** Apply a kept swap to the real deck. */
-  keep(candidate: Candidate, confirm: Measurement, base: Tally): void | Promise<void>;
+  keep(candidate: Candidate, confirm: Measurement, base: Measurement): void | Promise<void>;
   /** A swap that was confirmed and did not hold up. */
-  reject?(candidate: Candidate, confirm: Measurement, base: Tally): void | Promise<void>;
+  reject?(candidate: Candidate, confirm: Measurement, base: Measurement): void | Promise<void>;
   onEvent?(e: AutoLoopEvent): void;
   now?(): number;
   signal?: AbortSignal;
@@ -136,10 +158,63 @@ export const candidateKey = (c: Candidate) => c.changes.map((x) => `${x.oracleId
 const pct = (x: number | null) => (x == null ? "n/a" : `${Math.round(x * 100)}%`);
 
 /** True when the variant is a real improvement over the base record. */
-export function holdsUp(base: Tally, variant: Tally, z: number = Z_DEFAULT): { ok: boolean; diff: number; low: number } {
-  const { diff, ci95 } = compareRates(base, variant);
-  // compareRates reports a 95% interval; recover the standard error from it.
-  const se = (ci95[1] - ci95[0]) / (2 * 1.96);
+export function compareMeasurements(base: Tally | Measurement, variant: Tally | Measurement): { diff: number; se: number; ci95: [number, number] } {
+  const a = new Map(("matchups" in base ? base.matchups ?? [] : []).map((m) => [m.id, m]));
+  const b = new Map(("matchups" in variant ? variant.matchups ?? [] : []).map((m) => [m.id, m]));
+  const shared = [...a.keys()].flatMap((id) => {
+    const left = a.get(id)!;
+    const right = b.get(id);
+    return right && left.wins + left.losses > 0 && right.wins + right.losses > 0 ? [{ left, right }] : [];
+  });
+  if (shared.length > 0) {
+    const weights = shared.map(({ left, right }) => Math.max(0, left.metaShare || right.metaShare) || 1e-9);
+    const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+    let baseRate = 0, variantRate = 0, variance = 0;
+    shared.forEach(({ left, right }, i) => {
+      const w = weights[i] / weightSum;
+      const an = left.wins + left.losses, bn = right.wins + right.losses;
+      const ap = left.wins / an, bp = right.wins / bn;
+      baseRate += w * ap;
+      variantRate += w * bp;
+      variance += w * w * (ap * (1 - ap) / an + bp * (1 - bp) / bn);
+    });
+    const diff = variantRate - baseRate;
+    const se = Math.sqrt(variance);
+    return { diff, se, ci95: [diff - 1.96 * se, diff + 1.96 * se] };
+  }
+
+  const an = base.wins + base.losses, bn = variant.wins + variant.losses;
+  if (an === 0 || bn === 0) return { diff: 0, se: 1, ci95: [-1, 1] };
+  const ap = base.wins / an, bp = variant.wins / bn;
+  const diff = bp - ap;
+  const se = Math.sqrt(ap * (1 - ap) / an + bp * (1 - bp) / bn);
+  return { diff, se, ci95: [diff - 1.96 * se, diff + 1.96 * se] };
+}
+
+function combineMeasurements(a: Measurement, b: Measurement): Measurement {
+  const matchups = new Map<string, MatchupMeasurement>();
+  for (const m of [...(a.matchups ?? []), ...(b.matchups ?? [])]) {
+    const old = matchups.get(m.id);
+    matchups.set(m.id, {
+      id: m.id,
+      metaShare: m.metaShare,
+      wins: (old?.wins ?? 0) + m.wins,
+      losses: (old?.losses ?? 0) + m.losses,
+    });
+  }
+  const wins = a.wins + b.wins, losses = a.losses + b.losses;
+  const rows = [...matchups.values()].filter((m) => m.wins + m.losses > 0);
+  if (!a.matchups || !b.matchups || rows.length === 0) {
+    return { wins, losses, rate: wins + losses > 0 ? wins / (wins + losses) : null };
+  }
+  const weights = rows.map((m) => Math.max(0, m.metaShare) || 1e-9);
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const rate = rows.reduce((sum, m, i) => sum + (weights[i] / total) * (m.wins / (m.wins + m.losses)), 0);
+  return { wins, losses, rate, matchups: rows };
+}
+
+export function holdsUp(base: Tally | Measurement, variant: Tally | Measurement, z: number = Z_DEFAULT): { ok: boolean; diff: number; low: number } {
+  const { diff, se } = compareMeasurements(base, variant);
   const low = diff - z * se;
   return { ok: diff >= MIN_GAIN && low > 0, diff, low };
 }
@@ -154,12 +229,11 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
   let round = 0;
   let rate: number | null = null;
   let startRate: number | null = null;
-  let base: Tally = { wins: 0, losses: 0 };
-  const emit = (kind: AutoLoopEvent["kind"], text: string) => deps.onEvent?.({ kind, round, text, rate });
+  let base: Measurement = { wins: 0, losses: 0, rate: null };
+  const emit = (kind: AutoLoopEvent["kind"], text: string, swap?: KeptSwap) => deps.onEvent?.({ kind, round, text, rate, ...(swap ? { swap } : {}) });
   const finish = (reason: StopReason, error?: string): AutoLoopResult => ({ reason, rate, startRate, rounds: round, kept, tested, screens, error });
   const cancelled = () => deps.signal?.aborted === true;
   const overTime = () => now() - started > opts.maxMinutes * 60_000;
-  const add = (a: Tally, b: Tally): Tally => ({ wins: a.wins + b.wins, losses: a.losses + b.losses });
 
   try {
     const continuous = opts.continuous === true;
@@ -168,7 +242,7 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
     }
     emit("baseline", "Testing the current list.");
     const first = await deps.measure([], opts.baselineGames);
-    base = { wins: first.wins, losses: first.losses };
+    base = first;
     rate = startRate = first.rate;
     emit("baseline", `Current list: ${first.wins}-${first.losses}, ${pct(first.rate)}. Target ${pct(opts.target)}.`);
     let needsVerify = false;
@@ -182,7 +256,7 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
         if (!needsVerify) return finish("target");
         emit("verify", "Looks like the target. Playing the list again on fresh games to check.");
         const v = await deps.measure([], opts.verifyGames);
-        base = add(base, v);
+        base = combineMeasurements(base, v);
         rate = v.rate;
         needsVerify = false;
         emit("verify", `Fresh games: ${v.wins}-${v.losses}, ${pct(v.rate)}.`);
@@ -205,7 +279,7 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
         if (overTime()) return finish("time");
         const m = await deps.measure(c.changes, opts.screenGames);
         tested++;
-        const { diff } = compareRates(base, m);
+        const { diff } = compareMeasurements(base, m);
         screened.push({ c, diff, m });
         screens.push({ synergy: !!c.synergy, diff });
         emit("screen", `${c.label}${c.synergy ? ` [synergy: ${c.synergy}]` : ""}: ${m.wins}-${m.losses} (${diff >= 0 ? "+" : ""}${Math.round(diff * 100)} pts on a short test).`);
@@ -221,8 +295,7 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
         // Fresh games for the swap, then fresh games for the current list right after, so
         // luck and machine speed hit both sides. The old record is not used for the decision.
         const m = await deps.measure(s.c.changes, opts.confirmGames);
-        const mr = m.wins / Math.max(1, m.wins + m.losses), br = base.wins / Math.max(1, base.wins + base.losses);
-        if (mr < br) {
+        if (compareMeasurements(base, m).diff < 0) {
           emit("confirm", `${s.c.label}: ${m.wins}-${m.losses}, behind the current list, so no comparison run needed.`);
           tried.add(candidateKey(s.c));
           await deps.reject?.(s.c, m, base);
@@ -231,11 +304,11 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
         }
         if (cancelled()) return finish("cancelled");
         const fresh = await deps.measure([], opts.confirmGames);
-        const j = holdsUp({ wins: fresh.wins, losses: fresh.losses }, m, opts.keepZ ?? Z_DEFAULT);
-        base = add(base, fresh);
+        const j = holdsUp(fresh, m, opts.keepZ ?? Z_DEFAULT);
+        base = combineMeasurements(base, fresh);
         emit("confirm", `${s.c.label}: ${m.wins}-${m.losses} against the current list's ${fresh.wins}-${fresh.losses} on the same run, ${j.diff >= 0 ? "+" : ""}${Math.round(j.diff * 100)} pts.`);
         if (j.ok) {
-          await deps.keep(s.c, m, base);
+          await deps.keep(s.c, m, fresh);
           kept.push(s.c);
           if (continuous) {
             // The deck changed, so a swap judged on the old list may now
@@ -244,15 +317,15 @@ export async function runAutoLoop(deps: AutoLoopDeps, opts: AutoLoopOptions): Pr
             tried.clear();
             tried.add(candidateKey(s.c));
           }
-          base = { wins: m.wins, losses: m.losses };
+          base = m;
           rate = m.rate;
           needsVerify = true;
           keptOne = true;
-          emit("kept", `Kept ${s.c.label}. New list: ${pct(m.rate)}.`);
+          emit("kept", `Kept ${s.c.label}. New list: ${pct(m.rate)}.`, { changes: s.c.changes, before: fresh.rate, after: m.rate, gain: j.diff });
           break;
         }
         tried.add(candidateKey(s.c));
-        await deps.reject?.(s.c, m, base);
+        await deps.reject?.(s.c, m, fresh);
         emit("rejected", `Not kept: ${s.c.label} did not clearly beat the current list.`);
       }
       // Anything that was not kept is not tried again this run.

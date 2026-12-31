@@ -1,7 +1,7 @@
 <#
   Enduring-Tenacity-Forge one-shot setup and launch.
 
-  Double-click "Setup and Play.cmd" in the project folder. On first run this
+  Double-click "Start Enduring Tenacity.cmd" in the project folder. On first run this
   downloads everything the app needs into .runtime\ (about 650 MB, checked
   against pinned SHA-256 hashes), installs the app's packages, starts the
   bundled Forge engine, and opens the deck builder. Later runs skip finished
@@ -195,8 +195,15 @@ function Install-ForgeAiHints {
     if (-not ((Test-Path -LiteralPath $tool) -and (Test-Path -LiteralPath $rules) -and (Test-Path -LiteralPath $tsx))) { return }
     $version = $ForgeVersion + '-' + (Get-Sha256 $rules)
     if (Test-Marker 'forge-ai-hints' $version) { return }
-    & (Get-NodeExe) $tsx $tool (Get-ForgeDir) 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { Set-Marker 'forge-ai-hints' $version; Write-Ok 'Forge AI hints applied' }
+    # Hints are optional: a failing tool must never stop the engine from starting.
+    # (Under $ErrorActionPreference='Stop', native stderr becomes a terminating
+    # error in Windows PowerShell 5.1, so guard the call explicitly.)
+    $hintsOk = $false
+    try {
+        & (Get-NodeExe) $tsx $tool (Get-ForgeDir) 2>$null | Out-Null
+        $hintsOk = ($LASTEXITCODE -eq 0)
+    } catch { $hintsOk = $false }
+    if ($hintsOk) { Set-Marker 'forge-ai-hints' $version; Write-Ok 'Forge AI hints applied' }
     else { Write-Note 'Forge AI hints could not be applied; playtesting still works without them.' }
 }
 
@@ -215,7 +222,7 @@ function Install-AppPackages {
     Push-Location $projectRoot
     try {
         & (Get-NodeExe) (Get-NpmCli) ci --ignore-scripts --no-audit --no-fund --loglevel=error
-        if ($LASTEXITCODE -ne 0) { Fail 'npm ci failed. Check your internet connection and run Setup and Play again.' }
+        if ($LASTEXITCODE -ne 0) { Fail 'npm ci failed. Check your internet connection and run Start Enduring Tenacity again.' }
     } finally { Pop-Location }
     Set-Marker 'npm' $lockHash
     Write-Ok 'Installed'

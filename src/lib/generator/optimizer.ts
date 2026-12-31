@@ -3,7 +3,8 @@ import type { DeckEntry } from "../legality";
 import { maxCopiesForCard } from "../legality";
 import { isCardLegalInFormat } from "../formats";
 import type { GenerateOptions } from "./types";
-import { deckScore, quickRank } from "./weights";
+import { cardScore, deckScore, quickRank } from "./weights";
+import { isNarrowAnswer } from "./playability";
 import { assignRoles, isThreat } from "../roles";
 
 export interface OptimizeResult {
@@ -57,15 +58,31 @@ function canInheritQuantity(card: CardRecord, quantity: number, options: Generat
  */
 function rankPool(
   pool: CardRecord[],
-  _deckSoFar: DeckEntry[],
-  options: GenerateOptions
+  deckSoFar: DeckEntry[],
+  options: GenerateOptions,
+  targetAvgCmc = 3.0
 ): Map<RoleSlot, CardRecord[]> {
   const buckets: Map<RoleSlot, CardRecord[]> = new Map();
   const slots: RoleSlot[] = ["threats", "removal", "boardWipes", "counterspells", "cardDraw", "ramp", "support"];
   for (const s of slots) buckets.set(s, []);
 
+  const useSynergyRank = Boolean(
+    options.seedSynergyContext || (options.synergyAxes && options.synergyAxes.length > 0)
+  );
+  const rankCache = new Map<string, number>();
+  const rankOf = (card: CardRecord): number => {
+    const cached = rankCache.get(card.oracleId);
+    if (cached !== undefined) return cached;
+    const score = useSynergyRank
+      ? cardScore(card, deckSoFar, options, targetAvgCmc)
+      : quickRank(card, options.archetype, options.format);
+    rankCache.set(card.oracleId, score);
+    return score;
+  };
+
   for (const card of pool) {
     if (card.typeLine.includes("Land") || !isCardLegalInFormat(card, options.format)) continue;
+    if (useSynergyRank && !Number.isFinite(rankOf(card))) continue;
     const roles = _getRoles(card);
     for (const slot of slots) {
       if (_matchesSlot(slot, roles)) {
@@ -76,9 +93,7 @@ function rankPool(
 
   // Sort each bucket by rank descending
   for (const s of slots) {
-    buckets.get(s)!.sort((a, b) => {
-      return quickRank(b, options.archetype, options.format) - quickRank(a, options.archetype, options.format);
-    });
+    buckets.get(s)!.sort((a, b) => rankOf(b) - rankOf(a));
     // Keep only top 30 per role slot for performance
     const arr = buckets.get(s)!;
     if (arr.length > 30) buckets.set(s, arr.slice(0, 30));
@@ -109,16 +124,18 @@ function _getRoles(card: CardRecord): RoleSlot[] {
   const glue =
     roles.includes("Enabler") ||
     roles.includes("Payoff") ||
+    roles.includes("Lifegain") ||
+    /\+1\/\+1 counter|whenever you gain life/.test(text) ||
     /other [a-z]+s? you control (?:get \+\d+\/\+\d+|have )/.test(text) ||
     /(?:spells?|creature spells?|artifact spells?|instant and sorcery spells?) you cast cost .* less/.test(text) ||
     /create .* token|whenever .* (?:token|artifact|creature) .* enters/.test(text);
   if (glue) slots.push("support");
-  if (isThreat(roles) && !glue) slots.push("threats");
-  if (roles.includes("Removal")) slots.push("removal");
-  if (roles.includes("BoardWipe")) slots.push("boardWipes");
+  if ((isThreat(roles) && !glue) || (card.typeLine.includes("Creature") && glue)) slots.push("threats");
+  if (roles.includes("Removal") && !isNarrowAnswer(card)) slots.push("removal");
+  if (roles.includes("BoardWipe") && (card.cmc >= 3 || !/\+\s*\{[3-9]/.test(text))) slots.push("boardWipes");
   if (roles.includes("Counterspell")) slots.push("counterspells");
   if (roles.includes("CardDraw")) slots.push("cardDraw");
-  if (roles.includes("Ramp")) slots.push("ramp");
+  if (roles.includes("Ramp") || (card.cmc <= 4 && /\bspells? you cast cost \{[1-9]\}/i.test(text))) slots.push("ramp");
 
   return slots;
 }
@@ -156,7 +173,7 @@ export function optimize(
   let steps = 0;
 
   // Pre-rank pool into role buckets
-  const roleBuckets = rankPool(ctx.pool, entries, ctx.options);
+  const roleBuckets = rankPool(ctx.pool, entries, ctx.options, ctx.targetAvgCmc);
 
   const startTemp = 6.0;
 

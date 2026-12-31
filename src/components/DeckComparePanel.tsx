@@ -1,7 +1,8 @@
 import { useState, useMemo, useEffect } from "react";
 import { useDeckStore } from "../store/deckStore";
-import { compareDecks, parsePlainDecklist } from "../lib/deckCompare";
-import { db } from "../lib/db";
+import { compareDecks } from "../lib/deckCompare";
+import { loadCompareDeck } from "../lib/compareSource";
+import { getGauntletSnapshot } from "../lib/engine/gauntletField";
 import type { SimpleEntry, DeckCompareResult } from "../lib/deckCompare";
 import type { DeckEntry } from "../lib/legality";
 
@@ -18,33 +19,6 @@ function deckEntriesToSimple(entries: DeckEntry[]): SimpleEntry[] {
       setCode:  e.card.setCode?.toLowerCase(),
       enriched: true, // Deck A always comes from the local DB
     }));
-}
-
-/**
- * Look up each Deck B entry by name in Dexie and fill in cmc / typeLine.
- * Marks enriched:true for hits, leaves enriched:false for misses so
- * compareDecks can surface the unenrichedB list.
- */
-async function enrichFromDB(entries: SimpleEntry[]): Promise<SimpleEntry[]> {
-  if (entries.length === 0) return entries;
-  const names   = entries.map(e => e.name);
-  const records  = await db.cards.where("name").anyOf(names).toArray();
-  // Keep only one record per name (any printing gives correct cmc/typeLine)
-  const byName   = new Map<string, typeof records[number]>();
-  for (const r of records) {
-    if (!byName.has(r.name.toLowerCase())) byName.set(r.name.toLowerCase(), r);
-  }
-  return entries.map(e => {
-    const rec = byName.get(e.name.toLowerCase());
-    if (!rec) return e; // enriched stays false — card not in local DB
-    return {
-      ...e,
-      cmc:      rec.cmc,
-      typeLine: rec.typeLine,
-      setCode:  rec.setCode?.toLowerCase(),
-      enriched: true,
-    };
-  });
 }
 
 const BAR_COLORS = { a: "bg-gold", b: "bg-rose" };
@@ -77,8 +51,14 @@ export function DeckComparePanel() {
   const entries    = useDeckStore(s => s.entries);
   const deckNameA  = useDeckStore(s => s.deckName);
 
+  const savedDecks    = useDeckStore(s => s.savedDecks);
+  const activeDeckId  = useDeckStore(s => s.activeDeckId);
+  const loadSavedDecks = useDeckStore(s => s.loadSavedDecks);
+
+  /** "", "paste", "saved:<id>" or "bo1:<id>" / "bo3:<id>". */
+  const [source, setSource]       = useState("");
   const [rawB, setRawB]           = useState("");
-  const [nameB, setNameB]         = useState("Deck B");
+  const [error, setError]         = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"overlap" | "curve" | "types">("overlap");
 
   const [deckBEnriched, setDeckBEnriched] = useState<SimpleEntry[]>([]);
@@ -86,16 +66,31 @@ export function DeckComparePanel() {
 
   const deckA: SimpleEntry[] = useMemo(() => deckEntriesToSimple(entries), [entries]);
 
+  useEffect(() => { void loadSavedDecks().catch(() => { /* the other choices still work */ }); }, [loadSavedDecks]);
+
+  const otherSaved = savedDecks.filter(d => d.id !== activeDeckId);
+  const metaGroups = useMemo(() => (["bo1", "bo3"] as const).map(mode => ({
+    mode,
+    label: mode === "bo1" ? "Meta decks, Best of 1" : "Meta decks, Best of 3",
+    decks: getGauntletSnapshot(mode).archetypes,
+  })), []);
+  const nameB = source === "paste" ? "Pasted deck"
+    : otherSaved.find(d => source === `saved:${d.id}`)?.name
+      ?? metaGroups.flatMap(g => g.decks.map(d => ({ key: `${g.mode}:${d.id}`, name: d.name }))).find(d => d.key === source)?.name
+      ?? "Other deck";
+
   useEffect(() => {
-    const parsed = parsePlainDecklist(rawB);
-    if (parsed.length === 0) { setDeckBEnriched([]); return; }
+    setDeckBEnriched([]);
+    setError(null);
+    if (!source || (source === "paste" && !rawB.trim())) { setEnriching(false); return; }
     let cancelled = false;
     setEnriching(true);
-    enrichFromDB(parsed).then(enriched => {
-      if (!cancelled) { setDeckBEnriched(enriched); setEnriching(false); }
-    });
+    loadCompareDeck(source, rawB)
+      .then(deck => { if (!cancelled) setDeckBEnriched(deck); })
+      .catch((e: unknown) => { if (!cancelled) setError(e instanceof Error ? e.message : "Could not load that deck."); })
+      .finally(() => { if (!cancelled) setEnriching(false); });
     return () => { cancelled = true; };
-  }, [rawB]);
+  }, [source, rawB]);
 
   const result: DeckCompareResult | null = useMemo(() => {
     if (deckA.length === 0 || deckBEnriched.length === 0) return null;
@@ -125,36 +120,37 @@ export function DeckComparePanel() {
         </span>
       </div>
 
-      {/* Deck B input */}
+      {/* Deck to compare with */}
       <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface-1 p-3">
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-medium text-ink-muted">Deck B name</label>
-          <input
-            value={nameB}
-            onChange={e => setNameB(e.target.value)}
-            className="flex-1 rounded border border-line-strong bg-transparent px-2 py-0.5 text-xs text-ink focus:outline-none focus:border-gold"
+        <label htmlFor="compare-source" className="text-sm font-medium text-ink">Compare with</label>
+        <select id="compare-source" value={source} onChange={e => setSource(e.target.value)} className="field w-full">
+          <option value="">Choose a deck…</option>
+          {otherSaved.length > 0 && (
+            <optgroup label="Your saved decks">
+              {otherSaved.map(d => <option key={d.id} value={`saved:${d.id}`}>{d.name}</option>)}
+            </optgroup>
+          )}
+          {metaGroups.map(g => (
+            <optgroup key={g.mode} label={g.label}>
+              {g.decks.map(d => <option key={d.id} value={`${g.mode}:${d.id}`}>{d.name}</option>)}
+            </optgroup>
+          ))}
+          <option value="paste">Paste a decklist…</option>
+        </select>
+        {source === "paste" && (
+          <textarea
+            aria-label="Decklist to compare"
+            value={rawB}
+            onChange={e => setRawB(e.target.value)}
+            rows={7}
+            placeholder={`4 Lightning Bolt\n3 Mountain\n...`}
+            className="field w-full resize-y font-mono text-xs"
           />
-        </div>
-        <label className="text-xs text-ink-subtle">
-          Paste a decklist (one card per line, e.g. &ldquo;4 Lightning Bolt&rdquo;):
-        </label>
-        <textarea
-          value={rawB}
-          onChange={e => setRawB(e.target.value)}
-          rows={7}
-          placeholder={`4 Lightning Bolt\n3 Mountain\n...`}
-          className="w-full resize-none rounded border border-line-strong bg-abyss px-2 py-1.5 font-mono text-xs text-ink focus:outline-none focus:border-gold"
-        />
-        {parsedCount > 0 && (
-          <p className="text-xs text-ink-subtle">
-            {parsedCount} cards parsed
-            {enriching
-              ? " — looking up…"
-              : result && result.unenrichedB.length > 0
-                ? ` — ${result.unenrichedB.length} not in local DB`
-                : " — enriched from DB"}
-          </p>
         )}
+        <p className="text-sm text-ink-subtle" role="status">
+          {enriching ? "Looking up cards…" : parsedCount > 0 ? `${parsedCount} mainboard cards. Sideboards are not compared.` : ""}
+        </p>
+        {error && <p className="text-sm text-danger-ink" role="alert">{error}</p>}
       </div>
 
       {/* Unenriched warning banner */}
@@ -170,14 +166,14 @@ export function DeckComparePanel() {
             <p className="text-xs font-medium text-ember-ink">
               {result.unenrichedB.length} card{result.unenrichedB.length !== 1 ? "s" : ""} not found in your local database
             </p>
-            <p className="text-xs text-ember-ink mt-0.5">
+            <p className="text-sm text-ember-ink mt-0.5">
               Mana curve and card type charts may be inaccurate for:
             </p>
-            <p className="text-xs text-ember-ink/80 mt-0.5 break-words">
+            <p className="text-sm text-ember-ink/80 mt-0.5 break-words">
               {result.unenrichedB.join(" · ")}
             </p>
-            <p className="text-xs text-ember-ink mt-1">
-              Re-import your card database to include these cards.
+            <p className="text-sm text-ember-ink mt-1">
+              Update your card data in Settings to include these cards.
             </p>
           </div>
         </div>
@@ -191,10 +187,10 @@ export function DeckComparePanel() {
             <rect x="13" y="3" width="9" height="14" rx="1" />
             <path d="M6 21h12" strokeLinecap="round" />
           </svg>
-          <p className="text-xs">
+          <p className="text-sm">
             {deckA.length === 0
-              ? "Build a deck in the Deck Builder first"
-              : "Paste a second decklist above to compare"}
+              ? "Open or build a deck first, then compare it here"
+              : source === "paste" ? "Paste a decklist above to compare" : "Choose a deck above to compare"}
           </p>
         </div>
       )}
@@ -209,11 +205,11 @@ export function DeckComparePanel() {
             </div>
             <div className="rounded-lg border border-line bg-surface-1 px-3 py-2 text-center">
               <p className="text-lg font-semibold text-ink">{result.onlyInA.length}</p>
-              <p className="text-xs text-ink-subtle">Only in A</p>
+              <p className="text-xs text-ink-subtle">Only in yours</p>
             </div>
             <div className="rounded-lg border border-line bg-surface-1 px-3 py-2 text-center">
               <p className="text-lg font-semibold text-ink">{result.onlyInB.length}</p>
-              <p className="text-xs text-ink-subtle">Only in B</p>
+              <p className="text-xs text-ink-subtle">Only in theirs</p>
             </div>
           </div>
 
@@ -221,14 +217,16 @@ export function DeckComparePanel() {
             {(["overlap", "curve", "types"] as const).map(tab => (
               <button
                 key={tab}
+                type="button"
+                aria-pressed={activeTab === tab}
                 onClick={() => setActiveTab(tab)}
-                className={`rounded-full px-3 py-0.5 text-xs font-medium capitalize transition-colors ${
+                className={`min-h-[36px] rounded-full px-3 text-xs font-medium capitalize transition-colors ${
                   activeTab === tab
                     ? "bg-gold text-on-accent"
                     : "bg-surface-2 text-ink-muted hover:bg-surface-3"
                 }`}
               >
-                {tab === "overlap" ? "Card Overlap" : tab === "curve" ? "Mana Curve" : "Card Types"}
+                {tab === "overlap" ? "Cards" : tab === "curve" ? "Mana curve" : "Card types"}
               </button>
             ))}
           </div>
@@ -255,11 +253,11 @@ export function DeckComparePanel() {
               <div className="grid grid-cols-2 gap-3">
                 {result.onlyInA.length > 0 && (
                   <section>
-                    <h3 className="mb-1.5 text-xs font-semibold text-flame uppercase tracking-wider">Only A ({result.onlyInA.length})</h3>
+                    <h3 className="mb-1.5 text-xs font-semibold text-flame uppercase tracking-wider">Only in yours ({result.onlyInA.length})</h3>
                     <div className="space-y-1">
                       {result.onlyInA.map(e => (
                         <div key={e.name} className="flex justify-between rounded border border-line bg-surface-1 px-2 py-1">
-                          <span className="truncate text-xs text-ink">{e.name}</span>
+                          <span className="min-w-0 break-words text-xs text-ink">{e.name}</span>
                           <span className="ml-2 shrink-0 text-xs text-ink-subtle">{e.quantity}</span>
                         </div>
                       ))}
@@ -268,11 +266,11 @@ export function DeckComparePanel() {
                 )}
                 {result.onlyInB.length > 0 && (
                   <section>
-                    <h3 className="mb-1.5 text-xs font-semibold text-rose uppercase tracking-wider">Only B ({result.onlyInB.length})</h3>
+                    <h3 className="mb-1.5 text-xs font-semibold text-rose uppercase tracking-wider">Only in theirs ({result.onlyInB.length})</h3>
                     <div className="space-y-1">
                       {result.onlyInB.map(e => (
                         <div key={e.name} className="flex justify-between rounded border border-line bg-surface-1 px-2 py-1">
-                          <span className="truncate text-xs text-ink">{e.name}</span>
+                          <span className="min-w-0 break-words text-xs text-ink">{e.name}</span>
                           <span className="ml-2 shrink-0 text-xs text-ink-subtle">{e.quantity}</span>
                         </div>
                       ))}
@@ -286,15 +284,15 @@ export function DeckComparePanel() {
           {activeTab === "curve" && (
             <div className="space-y-2">
               <div className="grid grid-cols-[1fr_6rem_6rem] gap-2 text-xs font-medium text-ink-subtle uppercase tracking-wider">
-                <span>CMC</span><span>A</span><span>B</span>
+                <span>Mana value</span><span>Yours</span><span>Theirs</span>
               </div>
               {result.curve.map(c => (
                 <BarRow key={c.cmc} label={c.cmc === 6 ? "6+" : String(c.cmc)}
                   valA={c.countA} valB={c.countB} max={curvMax} />
               ))}
               {result.unenrichedB.length > 0 && (
-                <p className="text-xs text-ember-ink mt-2">
-                  Curve data incomplete — {result.unenrichedB.length} Deck B card{result.unenrichedB.length !== 1 ? "s" : ""} missing from DB
+                <p className="text-sm text-ember-ink mt-2">
+                  Curve data incomplete — {result.unenrichedB.length} card{result.unenrichedB.length !== 1 ? "s" : ""} in the other deck not found
                 </p>
               )}
             </div>
@@ -303,15 +301,15 @@ export function DeckComparePanel() {
           {activeTab === "types" && (
             <div className="space-y-2">
               <div className="grid grid-cols-[1fr_6rem_6rem] gap-2 text-xs font-medium text-ink-subtle uppercase tracking-wider">
-                <span>Type</span><span>A</span><span>B</span>
+                <span>Type</span><span>Yours</span><span>Theirs</span>
               </div>
               {result.types.map(t => (
                 <BarRow key={t.type} label={t.type}
                   valA={t.countA} valB={t.countB} max={typeMax} />
               ))}
               {result.unenrichedB.length > 0 && (
-                <p className="text-xs text-ember-ink mt-2">
-                  Type data incomplete — {result.unenrichedB.length} Deck B card{result.unenrichedB.length !== 1 ? "s" : ""} bucketed as “Other / CMC 0”
+                <p className="text-sm text-ember-ink mt-2">
+                  Type data incomplete — {result.unenrichedB.length} card{result.unenrichedB.length !== 1 ? "s" : ""} in the other deck counted as “Other”
                 </p>
               )}
             </div>

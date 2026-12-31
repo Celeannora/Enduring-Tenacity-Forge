@@ -1,20 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { GauntletArchetype } from "../lib/engine";
 import type { CardRecord } from "../lib/types";
 import { GROUP_ORDER, groupOf, lookupCards, type CardGroup } from "../lib/cardLookup";
 import { decklistText, isCustomOpponent, opponentFromSavedDeck, opponentFromText, useCustomOpponents } from "../lib/customOpponents";
 import { useDeckStore } from "../store/deckStore";
 import { appLog } from "../lib/appLog";
+import { useDialog } from "./ui/useDialog";
 import { IconCheck, IconClose } from "./ui/icons";
 
 function Modal({ titleId, onClose, children, wide }: { titleId: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus(); }, []);
+  const ref = useDialog(onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-abyss/70 sm:items-center sm:p-6" onClick={onClose}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId}
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}
         className={`flex max-h-full w-full ${wide ? "max-w-3xl" : "max-w-xl"} flex-col overflow-hidden border-line-strong bg-surface-1 shadow-2xl sm:max-h-[88vh] sm:rounded-2xl sm:border`}
-        onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }}>
+        onClick={(e) => e.stopPropagation()}>
         {children}
       </div>
     </div>
@@ -26,7 +26,7 @@ function ModalHeader({ id, title, sub, onClose, closeLabel }: { id: string; titl
     <header className="flex items-start justify-between gap-3 border-b hairline p-4">
       <div className="min-w-0">
         <h2 id={id} className="text-base font-semibold text-ink">{title}</h2>
-        {sub && <p className="mt-0.5 text-xs text-ink-muted">{sub}</p>}
+        {sub && <p className="mt-0.5 text-sm text-ink-muted">{sub}</p>}
       </div>
       <button type="button" data-autofocus className="btn-ghost h-8 w-8 shrink-0 px-0" onClick={onClose} aria-label={closeLabel}><IconClose size={16} /></button>
     </header>
@@ -105,7 +105,7 @@ export function OpponentDeckDialog({ deck, onClose }: { deck: GauntletArchetype;
             )}
           </div>
         )}
-        <p className="mt-2 text-xs text-ink-subtle">Forge plays the main deck. The sideboard is listed for reference; games are played without sideboarding.</p>
+        <p className="mt-2 text-sm text-ink-subtle">Forge plays the main deck. The sideboard is listed for reference; games are played without sideboarding.</p>
       </div>
       <footer className="flex flex-wrap items-center justify-end gap-2 border-t hairline p-3">
         <button type="button" className="btn-secondary" onClick={() => void copy()}>{copied ? <><IconCheck size={14} /> Copied</> : "Copy list"}</button>

@@ -57,6 +57,10 @@ interface TestState {
   error: string | null;
   abort: AbortController | null;
   history: Record<string, RunSummary[]>;
+  /** A run of any kind (matchups, Auto-improve, championship) has started since the last reset. */
+  hasRunData: boolean;
+  /** Goes up on every reset, so panels can drop the logs and results they hold themselves. */
+  resetCount: number;
   /** A head-to-head test of proposed changes against the current list. */
   trial: TrialState | null;
   /** Changes waiting to be credited to the next run of this deck signature. */
@@ -76,6 +80,8 @@ interface TestState {
   recordRun: (deckId: string, summary: RunSummary) => void;
   setPendingChanges: (p: TestState["pendingChanges"]) => void;
   setTrial: (u: Updater<TrialState | null>) => void;
+  /** Clear the current run. Setup, saved history and pending deck changes are kept. Ignored while a run is active. */
+  resetRun: () => void;
 }
 
 export interface TrialChange { oracleId: string; name: string; delta: number; card?: CardRecord }
@@ -108,13 +114,18 @@ export const useTestStore = create<TestState>((set, get) => ({
   history: loadHistory(),
   pendingChanges: null,
   trial: null,
+  hasRunData: false,
+  resetCount: 0,
 
   setScope: (u) => set({ scope: apply(u, get().scope) }),
   setGauntletMode: (u) => set({ gauntletMode: apply(u, get().gauntletMode) }),
   setSelected: (u) => set({ selected: apply(u, get().selected) }),
   setGames: (u) => set({ games: apply(u, get().games) }),
   setAiProfile: (u) => set({ aiProfile: apply(u, get().aiProfile) }),
-  setRunning: (u) => set({ running: apply(u, get().running) }),
+  setRunning: (u) => {
+    const running = apply(u, get().running);
+    set(running ? { running, hasRunData: true } : { running });
+  },
   setProgress: (u) => set({ progress: apply(u, get().progress) }),
   setResults: (u) => set({ results: apply(u, get().results) }),
   setTested: (u) => set({ tested: apply(u, get().tested) }),
@@ -135,6 +146,10 @@ export const useTestStore = create<TestState>((set, get) => ({
   },
   setPendingChanges: (p) => set({ pendingChanges: p }),
   setTrial: (u) => set({ trial: apply(u, get().trial) }),
+  resetRun: () => {
+    if (get().running || get().abort) return;
+    set({ results: [], tested: null, progress: null, error: null, trial: null, hasRunData: false, resetCount: get().resetCount + 1 });
+  },
 }));
 
 /** Order-independent fingerprint of a main deck, used to spot edits after a test. */

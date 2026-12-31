@@ -58,20 +58,27 @@ export interface AIProvider {
 }
 
 export interface AISettings {
-  providerId: "openai" | "ollama" | "llamacpp" | "none";
+  providerId: "openai" | "ollama" | "custom" | "none";
   openaiApiKey?: string;
   openaiModel?: string;       // default "gpt-4o-mini"
   ollamaBaseUrl?: string;     // default "http://localhost:11434"
   ollamaModel?: string;       // default "llama3.1:8b"
-  llamaCppBaseUrl?: string;   // default "http://localhost:8080"
-  llamaCppModel?: string;     // default "local"
-  llamaCppApiKey?: string;    // optional bearer for proxied setups
+  // Generic OpenAI-compatible endpoint (any server exposing /v1/chat/completions).
+  customBaseUrl?: string;     // default "http://localhost:8080"
+  customModel?: string;       // default "local"
+  customApiKey?: string;      // optional bearer for authenticated servers
   /**
-   * Opt-in: send the structured-output JSON schema to llama.cpp / LM Studio via
+   * Opt-in: send the structured-output JSON schema to the custom endpoint via
    * `response_format: { type: "json_schema" }`. Off by default because many local
    * loadouts hang or refuse to emit tokens under grammar-constrained JSON mode;
    * enable only when the backend is known to support it.
    */
+  customUseJsonSchema?: boolean;
+  // Legacy llama.cpp-specific fields, kept only so settings saved before the
+  // provider was generalized to "custom" can be migrated on load.
+  llamaCppBaseUrl?: string;
+  llamaCppModel?: string;
+  llamaCppApiKey?: string;
   llamaCppUseJsonSchema?: boolean;
   /**
    * Optional per-provider output-token cap. When a request does not specify
@@ -92,6 +99,8 @@ const DEFAULT_SETTINGS: AISettings = {
   openaiModel: "gpt-4o-mini",
   ollamaBaseUrl: "http://localhost:11434",
   ollamaModel: "llama3.1:8b",
+  customBaseUrl: "http://localhost:8080",
+  customModel: "local",
   llamaCppBaseUrl: "http://localhost:8080",
   llamaCppModel: "local",
 };
@@ -101,7 +110,21 @@ export function loadAISettings(): AISettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AISettings>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    const settings = { ...DEFAULT_SETTINGS, ...parsed };
+    // Local only for now: a previously saved cloud (OpenAI) selection falls
+    // back to "none". The provider code is kept dormant so it can be
+    // re-enabled later; its stored key/model are left untouched.
+    if (settings.providerId === "openai") settings.providerId = "none";
+    // Migrate the former llama.cpp-only provider to the generic custom
+    // OpenAI-compatible endpoint, carrying over any custom values already set.
+    if ((parsed.providerId as string) === "llamacpp") {
+      settings.providerId = "custom";
+      if (parsed.customBaseUrl === undefined) settings.customBaseUrl = parsed.llamaCppBaseUrl;
+      if (parsed.customModel === undefined) settings.customModel = parsed.llamaCppModel;
+      if (parsed.customApiKey === undefined) settings.customApiKey = parsed.llamaCppApiKey;
+      if (parsed.customUseJsonSchema === undefined) settings.customUseJsonSchema = parsed.llamaCppUseJsonSchema;
+    }
+    return settings;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

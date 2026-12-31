@@ -249,7 +249,7 @@ export function DeckTuner({ results, runs, protectedIds, mainEntries, running, o
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
           <h3 id="tuner-title" className="text-sm font-semibold text-parchment">3. Suggested changes</h3>
-          <p className="text-xs text-ink-muted">
+          <p className="text-sm text-ink-muted">
             From {report.gamesRaw} game{report.gamesRaw === 1 ? "" : "s"}{report.runs > 1 ? ` across ${report.runs} test runs of this deck` : ""}. Each card only counts games it was in the deck for.
             {protect.size > 0 && " Seed cards are never suggested as cuts."}
           </p>
@@ -283,7 +283,7 @@ export function DeckTuner({ results, runs, protectedIds, mainEntries, running, o
               <div>
                 <p className="eyebrow border-b hairline pb-1">Take out {outN > 0 && `(${outN})`}</p>
                 {outs.length ? <ul className="divide-y divide-line">{outs.map(row)}</ul>
-                  : <p className="py-2 text-xs text-ink-subtle">Nothing.</p>}
+                  : <p className="py-2 text-sm text-ink-subtle">Nothing.</p>}
               </div>
               <div className="mt-3 md:mt-0">
                 <p className="eyebrow border-b hairline pb-1">Put in {inN + newCards.reduce((n, x) => n + x.qty, 0) > 0 && `(${inN + newCards.reduce((n, x) => n + x.qty, 0)})`}</p>
@@ -305,22 +305,22 @@ export function DeckTuner({ results, runs, protectedIds, mainEntries, running, o
                             </select>
                             {chosen && <span className="text-xs tabular-nums text-flame-light">+{chosen.qty}</span>}
                           </label>
-                          {pick && chosen && <p className="mt-0.5 text-xs leading-snug text-ink-muted">{pick.why}</p>}
-                          {pick && !chosen && <p className="mt-0.5 text-xs leading-snug text-ink-muted">No open slot: the cards above already fill it. Lower one of them to try {pick.card.name} instead.</p>}
+                          {pick && chosen && <p className="mt-0.5 text-sm leading-snug text-ink-muted">{pick.why}</p>}
+                          {pick && !chosen && <p className="mt-0.5 text-sm leading-snug text-ink-muted">No open slot: the cards above already fill it. Lower one of them to try {pick.card.name} instead.</p>}
                         </li>
                       );
                     })}
                   </ul>
                 )}
                 {ins.length === 0 && newCards.length === 0 && (
-                  <p className="py-2 text-xs text-ink-subtle">{after < target ? `${target - after} open slot${target - after === 1 ? "" : "s"}: pick a new card, add cards yourself, or let the generator fill them after applying.` : "Nothing."}</p>
+                  <p className="py-2 text-sm text-ink-subtle">{after < target ? `${target - after} open slot${target - after === 1 ? "" : "s"}: pick a new card, add cards yourself, or let the generator fill them after applying.` : "Nothing."}</p>
                 )}
               </div>
             </div>
           ) : (
             <p className="mt-3 text-sm text-ink-muted">{set.notes[0]}</p>
           )}
-          {set.suggestions.length > 0 && set.notes.filter((x) => !/slot/.test(x)).map((x) => <p key={x} className="mt-2 text-xs text-ink-subtle">{x}</p>)}
+          {set.suggestions.length > 0 && set.notes.filter((x) => !/slot/.test(x)).map((x) => <p key={x} className="mt-2 text-sm text-ink-subtle">{x}</p>)}
           {set.watching.length > 0 && (
             <div className="mt-3 rounded-lg bg-abyss-2/60 p-3" data-testid="tuner-watching">
               <p className="text-xs font-semibold text-ink">Watching: these look weak but need more games before a change</p>
@@ -372,7 +372,7 @@ export function DeckTuner({ results, runs, protectedIds, mainEntries, running, o
                 <input type="checkbox" className="h-4 w-4 accent-gold" checked={settings.allowMoreCopies} onChange={(e) => setSettings((x) => ({ ...x, allowMoreCopies: e.target.checked }))} />
                 Refill with more copies of strong cards
               </label>
-              {report.lands.games > 0 && <p className="w-full text-xs text-ink-subtle">{report.lands.landCount} lands. Short on lands early in {n(report.lands.screw)} of {n(report.lands.games)} games, flooded in {n(report.lands.flood)}.</p>}
+              {report.lands.games > 0 && <p className="w-full text-sm text-ink-subtle">{report.lands.landCount} lands. Short on lands early in {n(report.lands.screw)} of {n(report.lands.games)} games, flooded in {n(report.lands.flood)}.</p>}
             </div>
           )}
           {panel === "cards" && <PerfTable cards={cards} plan={plan} pins={pins} limits={limits} setDelta={setDelta}

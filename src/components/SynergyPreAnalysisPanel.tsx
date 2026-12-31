@@ -89,15 +89,15 @@ function CandidateRow({
           >
             {card.name}
           </button>
-          <span className="shrink-0 text-[10px] text-ink-subtle font-mono" title="Synergy score">
+          <span className="shrink-0 text-xs text-ink-subtle font-mono" title="Synergy score">
             {score.toFixed(1)}
           </span>
         </div>
         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-          <span className="text-[10px] text-ink-subtle">{manaCostDisplay}</span>
-          <span className="text-[10px] text-ink-subtle truncate max-w-[120px]">{card.typeLine}</span>
+          <span className="text-xs text-ink-subtle">{manaCostDisplay}</span>
+          <span className="text-xs text-ink-subtle truncate max-w-[120px]">{card.typeLine}</span>
           {primaryAxis !== "color-support" && (
-            <span className="rounded-full bg-flame-deep/60 px-1.5 py-0.5 text-[10px] text-flame-light border border-flame-deep/60">
+            <span className="rounded-full bg-flame-deep/60 px-1.5 py-0.5 text-xs text-flame-light border border-flame-deep/60">
               {primaryAxis}
             </span>
           )}
@@ -105,13 +105,13 @@ function CandidateRow({
         {/* Reasons */}
         <ul className="mt-1 space-y-0.5">
           {reasons.slice(0, 2).map((r) => (
-            <li key={r} className="text-[10px] text-ink-subtle leading-snug">
+            <li key={r} className="text-xs text-ink-subtle leading-snug">
               • {r}
             </li>
           ))}
         </ul>
         {connectsTo.length > 0 && (
-          <p className="mt-0.5 text-[10px] text-ink-subtle italic">
+          <p className="mt-0.5 text-sm text-ink-subtle italic">
             ↳ connects to: {connectsTo.join(", ")}
           </p>
         )}
@@ -120,7 +120,7 @@ function CandidateRow({
       {/* Add button */}
       <button
         onClick={onAdd}
-        className="shrink-0 rounded-md border border-flame-deep bg-gold/10 px-2 py-1 text-[11px] text-flame-light hover:bg-gold/20 transition-colors self-start mt-0.5"
+        className="shrink-0 rounded-md border border-flame-deep bg-gold/10 px-2 py-1 text-xs text-flame-light hover:bg-gold/20 transition-colors self-start mt-0.5"
         title={`Add ${card.name} to deck`}
       >
         + Add
@@ -256,13 +256,13 @@ export function SynergyPreAnalysisPanel({
           {selectedSeedIds.size > 0 && (
             <button
               onClick={clearSeeds}
-              className="text-[11px] text-ink-subtle hover:text-ink-muted"
+              className="text-xs text-ink-subtle hover:text-ink-muted"
             >
               Clear seeds
             </button>
           )}
         </div>
-        <p className="text-[11px] leading-snug text-ink-subtle">
+        <p className="text-sm leading-snug text-ink-subtle">
           Select up to 5 seed cards. The engine scans oracle text, mechanic axes, type lines,
           and keywords in the local database to surface synergy candidates — before any AI
           generation. Accepted cards feed directly into your deck (and into the AI generator
@@ -273,7 +273,7 @@ export function SynergyPreAnalysisPanel({
       {/* ── Seed picker: from current deck ── */}
       {deckNonlands.length > 0 && (
         <div>
-          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">
+          <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-subtle">
             Pick seeds from your deck <span className="font-normal text-ink-subtle">({selectedSeedIds.size}/5 selected)</span>
           </div>
           <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto rounded border border-line bg-abyss/30 p-2">
@@ -285,7 +285,7 @@ export function SynergyPreAnalysisPanel({
                   onClick={() => toggleSeed(card.oracleId)}
                   disabled={!on && selectedSeedIds.size >= 5}
                   aria-pressed={on}
-                  className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                  className={`rounded-full border px-2 py-0.5 text-xs transition-colors ${
                     on
                       ? "border-gold bg-gold/20 text-flame-light"
                       : "border-line-strong bg-surface-1 text-ink-muted hover:border-line-strong disabled:opacity-30 disabled:cursor-not-allowed"
@@ -301,7 +301,7 @@ export function SynergyPreAnalysisPanel({
 
       {/* ── Seed search: cards not in deck ── */}
       <div>
-        <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">
+        <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-subtle">
           Or search the card database for seeds
         </div>
         <input
@@ -311,7 +311,7 @@ export function SynergyPreAnalysisPanel({
           placeholder="Type a card name…"
           className="w-full rounded-md border border-line-strong bg-surface-1 px-2 py-1.5 text-xs focus:border-gold focus:outline-none"
         />
-        {searchBusy && <p className="mt-1 text-[11px] text-ink-subtle">Searching…</p>}
+        {searchBusy && <p className="mt-1 text-sm text-ink-subtle">Searching…</p>}
         {searchResults.length > 0 && (
           <div className="mt-1 max-h-32 overflow-y-auto rounded border border-line bg-abyss divide-y divide-line/60">
             {searchResults.map((card) => {
@@ -326,7 +326,7 @@ export function SynergyPreAnalysisPanel({
                   }`}
                 >
                   <span className="truncate">{card.name}</span>
-                  <span className="shrink-0 ml-2 text-ink-subtle text-[10px]">{card.typeLine.split("—")[0]?.trim()}</span>
+                  <span className="shrink-0 ml-2 text-ink-subtle text-xs">{card.typeLine.split("—")[0]?.trim()}</span>
                 </button>
               );
             })}
@@ -337,14 +337,14 @@ export function SynergyPreAnalysisPanel({
       {/* ── Selected seeds list ── */}
       {selectedSeeds.length > 0 && (
         <div>
-          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">
+          <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-subtle">
             Active seeds
           </div>
           <div className="flex flex-wrap gap-1.5">
             {selectedSeeds.map((card) => (
               <span
                 key={card.oracleId}
-                className="flex items-center gap-1 rounded-full border border-gold/60 bg-flame-deep/30 px-2 py-0.5 text-[11px] text-flame-light"
+                className="flex items-center gap-1 rounded-full border border-gold/60 bg-flame-deep/30 px-2 py-0.5 text-xs text-flame-light"
               >
                 {card.name}
                 <button
@@ -363,7 +363,7 @@ export function SynergyPreAnalysisPanel({
       {/* ── Filters ── */}
       <div className="grid grid-cols-3 gap-2">
         <div>
-          <label className="mb-1 block text-[11px] text-ink-subtle">Max mana value</label>
+          <label className="mb-1 block text-xs text-ink-subtle">Max mana value</label>
           <select
             value={maxCmc ?? ""}
             onChange={(e) => setMaxCmc(e.target.value === "" ? undefined : Number(e.target.value))}
@@ -375,7 +375,7 @@ export function SynergyPreAnalysisPanel({
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-ink-subtle">Card type</label>
+          <label className="mb-1 block text-xs text-ink-subtle">Card type</label>
           <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
@@ -387,7 +387,7 @@ export function SynergyPreAnalysisPanel({
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-[11px] text-ink-subtle">Format</label>
+          <label className="mb-1 block text-xs text-ink-subtle">Format</label>
           <select
             value={legalityFormat}
             onChange={(e) => setLegalityFormat(e.target.value)}
@@ -419,7 +419,7 @@ export function SynergyPreAnalysisPanel({
       </button>
 
       {analyzeError && (
-        <div className="rounded border border-danger/50 bg-danger/15 p-2 text-[11px] text-danger-ink">
+        <div className="rounded border border-danger/50 bg-danger/15 p-2 text-xs text-danger-ink">
           {analyzeError}
         </div>
       )}
@@ -429,13 +429,13 @@ export function SynergyPreAnalysisPanel({
         <div className="space-y-3">
           {/* Narrative + themes */}
           <div className="rounded-lg border border-line bg-surface-1/40 p-2.5">
-            <p className="text-[11px] leading-snug text-ink-muted">{recommendation.narrative}</p>
+            <p className="text-sm leading-snug text-ink-muted">{recommendation.narrative}</p>
             {recommendation.detectedThemes.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1">
                 {recommendation.detectedThemes.map((t) => (
                   <span
                     key={t}
-                    className="rounded-full border border-rose/60 bg-rose/10 px-2 py-0.5 text-[10px] text-rose"
+                    className="rounded-full border border-rose/60 bg-rose/10 px-2 py-0.5 text-xs text-rose"
                   >
                     {t}
                   </span>
@@ -445,7 +445,7 @@ export function SynergyPreAnalysisPanel({
           </div>
 
           {recommendation.candidates.length === 0 && (
-            <p className="text-center text-xs text-ink-subtle py-6">
+            <p className="text-center text-sm text-ink-subtle py-6">
               No synergy candidates found in the local database for these seeds.
               <br />Try adjusting filters or adding more seed cards.
             </p>
@@ -453,14 +453,14 @@ export function SynergyPreAnalysisPanel({
 
           {recommendation.candidates.length > 0 && (
             <div>
-              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-subtle">
+              <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-subtle">
                 {recommendation.candidates.length} suggestions sorted by synergy score
               </div>
               <div className="space-y-1.5">
                 {recommendation.candidates.map((candidate) => (
                   <div key={candidate.card.oracleId} className="relative">
                     {addedIds.has(candidate.card.oracleId) && (
-                      <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-flame-deep/30 border border-flame-deep text-[11px] text-flame-light font-medium pointer-events-none">
+                      <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-flame-deep/30 border border-flame-deep text-xs text-flame-light font-medium pointer-events-none">
                         ✓ Added to deck
                       </div>
                     )}
@@ -475,7 +475,7 @@ export function SynergyPreAnalysisPanel({
             </div>
           )}
 
-          <p className="text-[10px] text-ink-subtle text-center">
+          <p className="text-sm text-ink-subtle text-center">
             Analysis is local-only — no AI or network required. Results update each time you re-run.
           </p>
         </div>

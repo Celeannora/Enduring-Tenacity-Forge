@@ -52,6 +52,8 @@ interface CliArgs {
   aiProfile: string;
   cachePath: string | null;
   optimize: boolean;
+  /** Card names the optimizer must never cut (the deck's seeds). */
+  protect: string[];
   maxRounds: number;
   candidatesPerRound: number;
   cardsJsonl?: string;
@@ -74,6 +76,7 @@ function parseArgs(argv: string[]): CliArgs {
   let aiProfile = "Default";
   let cachePath: string | null = null;
   let optimize = false;
+  const protect: string[] = [];
   let maxRounds = 2;
   let candidatesPerRound = 4;
   let cardsJsonl = process.env.ETF_CARDS_JSONL;
@@ -115,6 +118,7 @@ function parseArgs(argv: string[]): CliArgs {
         seeds = Array.from({ length: count }, (_, idx) => DEFAULT_CHAMPIONSHIP_SEEDS[idx] ?? (20260000 + idx * 9973));
       }
     } else if (a === "--optimize") optimize = true;
+    else if (a === "--protect") protect.push(next().toLowerCase());
     else if (a === "--rounds") maxRounds = Math.max(1, Number(next()));
     else if (a === "--candidates") candidatesPerRound = Math.max(1, Number(next()));
     else if (a === "--cards-jsonl") cardsJsonl = next();
@@ -145,6 +149,7 @@ function parseArgs(argv: string[]): CliArgs {
     aiProfile,
     cachePath,
     optimize,
+    protect,
     maxRounds,
     candidatesPerRound,
     cardsJsonl,
@@ -169,6 +174,7 @@ function printUsage(): void {
       "  --games <n>             Games per opponent per seed (default: 8)",
       "  --concurrency <n>       Parallel Forge jobs (default: 2)",
       "  --optimize              Run multi-round coupled-package + counter championship optimizer",
+      "  --protect <card name>   Never cut this card with --optimize (repeatable; use for the deck's seeds)",
       "  --rounds <n>            Max optimization rounds with --optimize (default: 2)",
       "  --candidates <n>        Candidates screened per round with --optimize (default: 4)",
       "  --cards-jsonl <path>    Scryfall Oracle JSONL path (recommended for --optimize / Arena set codes)",
@@ -180,6 +186,7 @@ function printUsage(): void {
 }
 
 interface RawScryfallCard {
+  layout?: string;
   id: string;
   oracle_id?: string;
   name: string;
@@ -311,14 +318,18 @@ async function loadCardIndex(
   const todayIso = new Date().toISOString().slice(0, 10);
   const rl = readline.createInterface({ input: createReadStream(jsonlPath), crlfDelay: Infinity });
   for await (const line of rl) {
-    if (!line) continue;
+    // Accept JSONL and Scryfall's bulk array file (one card per line, trailing commas).
+    const row = line.trim().replace(/,$/, "");
+    if (!row || row === "[" || row === "]") continue;
     let raw: RawScryfallCard;
     try {
-      raw = JSON.parse(line) as RawScryfallCard;
+      raw = JSON.parse(row) as RawScryfallCard;
     } catch {
       continue;
     }
     if (!raw?.name) continue;
+    // Bulk files also hold art cards, tokens and emblems that share real card names.
+    if (/^(?:art_series|token|double_faced_token|emblem|vanguard|scheme|planar)$/.test(raw.layout ?? "")) continue;
     const rec = rawToCardRecord(raw);
     const prev = byName.get(rec.name);
     // Prefer active MTG Arena released printings with numeric collector numbers
@@ -330,7 +341,9 @@ async function loadCardIndex(
     if (!prev || recGood) {
       byName.set(rec.name, rec);
       const front = rec.name.split(" // ")[0];
-      if (front !== rec.name) byName.set(front, rec);
+      // A front-face alias never replaces a card that really has that name.
+      const held = byName.get(front);
+      if (front !== rec.name && (!held || held.name !== front)) byName.set(front, rec);
     }
   }
   const seenOracle = new Set<string>();
@@ -428,6 +441,11 @@ async function main(): Promise<void> {
       throw new Error("--optimize requires --cards-jsonl <oracle_cards.jsonl> so candidate discovery has full Oracle rules text.");
     }
     const target = parsedEntrants[0];
+    const protectedEntries = args.protect.map((name) => {
+      const hit = target.main.find((e) => e.card.name.toLowerCase() === name);
+      if (!hit) throw new Error(`--protect "${name}" is not in the mainboard.`);
+      return hit.card.oracleId;
+    });
     const result = await optimizeDeckChampionship({
       engine,
       deckName: target.name,
@@ -435,6 +453,7 @@ async function main(): Promise<void> {
       side: target.side,
       format: args.format,
       cardPool: formatPool,
+      protect: new Set(protectedEntries),
       opponents,
       maxRounds: args.maxRounds,
       candidatesPerRound: args.candidatesPerRound,
@@ -457,6 +476,10 @@ async function main(): Promise<void> {
     const cWr = ((result.championStanding.weightedWinRate ?? 0) * 100).toFixed(1);
     console.log(`Baseline: ${result.initialStanding.wins}-${result.initialStanding.losses} (${bWr}% meta-weighted)`);
     console.log(`Champion: ${result.championStanding.wins}-${result.championStanding.losses} (${cWr}% meta-weighted, ${result.promotions.length} promotions)`);
+    if (result.verification) {
+      const { original, champion, lift, held } = result.verification;
+      console.log(`Held-out check: original ${original.wins}-${original.losses}, optimized ${champion.wins}-${champion.losses} (${(lift.diff * 100).toFixed(1)} pts, z ${lift.z.toFixed(2)})${held ? "" : "; original kept"}`);
+    }
     console.log("");
     console.log(exported);
     return;

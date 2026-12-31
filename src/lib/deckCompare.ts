@@ -143,24 +143,3 @@ export function compareDecks(a: SimpleEntry[], b: SimpleEntry[]): DeckCompareRes
 
   return { shared, onlyInA, onlyInB, curve, types, totalA, totalB, overlapCount, overlapPct, unenrichedB };
 }
-
-/**
- * Parse a plain-text decklist:
- *   4 Lightning Bolt
- *   2 Island
- *   // Sideboard (ignored)
- *
- * Entries are tagged enriched:false so enrichFromDB can track which
- * cards were actually found in the local IndexedDB.
- */
-export function parsePlainDecklist(text: string): SimpleEntry[] {
-  const entries: SimpleEntry[] = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("//") || line.startsWith("#")) continue;
-    const match = line.match(/^(\d+)x?\s+(.+)$/);
-    if (!match) continue;
-    entries.push({ name: match[2].trim(), quantity: parseInt(match[1], 10), enriched: false });
-  }
-  return entries;
-}

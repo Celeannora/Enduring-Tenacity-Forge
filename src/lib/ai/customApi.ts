@@ -4,9 +4,9 @@ import { normalizeOpenAIBase } from "./models";
 import { readOpenAISSE } from "./openai";
 import { withRetry } from "./retry";
 
-export class LlamaCppProvider implements AIProvider {
-  readonly id = "llamacpp";
-  readonly label = "llama.cpp / LM Studio (local)";
+export class CustomApiProvider implements AIProvider {
+  readonly id = "custom";
+  readonly label = "Custom API (OpenAI-compatible)";
   private baseUrl: string;
   private model: string;
   private apiKey: string;
@@ -15,12 +15,14 @@ export class LlamaCppProvider implements AIProvider {
   private useJsonSchema: boolean;
 
   constructor(settings: AISettings) {
-    this.baseUrl = normalizeOpenAIBase(settings.llamaCppBaseUrl ?? "http://localhost:8080");
-    this.model = settings.llamaCppModel ?? "local";
-    this.apiKey = settings.llamaCppApiKey ?? "";
+    // Legacy llamaCpp* fields are read as fallbacks for settings saved before
+    // the provider was generalized to any OpenAI-compatible endpoint.
+    this.baseUrl = normalizeOpenAIBase(settings.customBaseUrl ?? settings.llamaCppBaseUrl ?? "http://localhost:8080");
+    this.model = settings.customModel ?? settings.llamaCppModel ?? "local";
+    this.apiKey = settings.customApiKey ?? settings.llamaCppApiKey ?? "";
     this.defaultMaxTokens = settings.maxTokens;
     this.defaultTimeoutMs = settings.requestTimeoutMs;
-    this.useJsonSchema = settings.llamaCppUseJsonSchema ?? false;
+    this.useJsonSchema = settings.customUseJsonSchema ?? settings.llamaCppUseJsonSchema ?? false;
   }
 
   async isReady(): Promise<boolean> {
@@ -45,11 +47,11 @@ export class LlamaCppProvider implements AIProvider {
   }
 
   private buildBody(req: AIGenerationRequest, stream: boolean): string {
-    // response_format json_schema is off by default: many LM Studio / llama.cpp
-    // loadouts hang or silently refuse to emit tokens when grammar-constrained
+    // response_format json_schema is off by default: many local OpenAI-compatible
+    // servers hang or silently refuse to emit tokens when grammar-constrained
     // JSON mode is requested but the loaded model doesn't support it, so we
     // normally rely on the system prompt to request strict JSON. When the user
-    // opts in via the `llamaCppUseJsonSchema` setting AND a schema is supplied,
+    // opts in via the `customUseJsonSchema` setting AND a schema is supplied,
     // send it using the OpenAI-compatible json_schema response_format.
     const body: Record<string, unknown> = {
       model: this.model,
@@ -82,11 +84,11 @@ export class LlamaCppProvider implements AIProvider {
 
       if (!res.ok) {
         const txt = await res.text();
-        throw new Error(`llama.cpp ${res.status}: ${txt.slice(0, 240)}`);
+        throw new Error(`custom API ${res.status}: ${txt.slice(0, 240)}`);
       }
       const data = await res.json();
       const content = data?.choices?.[0]?.message?.content;
-      if (typeof content !== "string") throw new Error("llama.cpp returned no content");
+      if (typeof content !== "string") throw new Error("custom API returned no content");
       return content;
     }, req.retry);
   }
@@ -104,14 +106,14 @@ export class LlamaCppProvider implements AIProvider {
       });
       if (!res.ok || !res.body) {
         const txt = res.body ? await res.text() : "";
-        throw new Error(`llama.cpp ${res.status}: ${txt.slice(0, 240)}`);
+        throw new Error(`custom API ${res.status}: ${txt.slice(0, 240)}`);
       }
       try {
         return await readOpenAISSE(res.body, onToken);
       } catch (err) {
         if (isStreamAbortError(err)) {
           throw new Error(
-            "LM Studio/llama.cpp stream was aborted. The prompt may be too large for the loaded model/context window; try reducing AI Digest Size to 100–250, or load a model with a larger context."
+            "Custom API stream was aborted. The prompt may be too large for the loaded model/context window; try reducing AI Digest Size to 100–250, or load a model with a larger context."
           );
         }
         throw err;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { searchCards, type CardFilters, type SortField } from "../lib/search";
+import { parseCardSearchQuery, searchCards, type CardFilters, type SortField } from "../lib/search";
 import type { CardRecord, ManaColor } from "../lib/types";
 import { useDeckStore } from "../store/deckStore";
 import { computeSynergyScoreV2 } from "../lib/generator/synergyModel";
@@ -7,17 +7,34 @@ import { cardSynergyTags, quickSynergyView } from "../lib/analysis/reasoningView
 import { recommendSynergyCards, type SynergyCandidate } from "../lib/analysis/synergyRecommender";
 import { CONSTRUCTED_FORMATS, type ConstructedFormat } from "../lib/formats";
 import { ManaPip } from "./ui/brand";
+import { copyStatus } from "./deckViewState";
 
 // How many real synergistic cards to surface in the inline quick-check panel.
 const QUICK_SYNERGY_LIMIT = 8;
-// App-wide default format for synergy filtering (matches SynergyPreAnalysisPanel).
-const DEFAULT_SYNERGY_FORMAT: ConstructedFormat = "standard";
 
 const COLORS = ["W", "U", "B", "R", "G"];
 const COLOR_LABEL: Record<string, string> = {
   W: "White", U: "Blue", B: "Black", R: "Red", G: "Green",
 };
-const RARITIES = ["common", "uncommon", "rare", "mythic"];
+const RARITIES = ["common", "uncommon", "rare", "mythic"] as const;
+const RARITY_STYLES: Record<(typeof RARITIES)[number], { inactive: string; active: string }> = {
+  common: {
+    inactive: "border-ink-subtle/35 bg-ink-subtle/5 text-ink-subtle hover:border-ink-subtle/55 hover:bg-ink-subtle/10",
+    active: "border-ink-muted/65 bg-ink-muted/20 text-ink",
+  },
+  uncommon: {
+    inactive: "border-slate-300/35 bg-slate-300/5 text-slate-200 hover:border-slate-200/60 hover:bg-slate-300/10",
+    active: "border-slate-200/70 bg-slate-300/20 text-white",
+  },
+  rare: {
+    inactive: "border-gold/40 bg-gold/5 text-gold-light hover:border-gold/65 hover:bg-gold/10",
+    active: "border-gold/80 bg-gold/20 text-gold-highlight",
+  },
+  mythic: {
+    inactive: "border-ember/45 bg-ember/5 text-ember-ink hover:border-ember/70 hover:bg-ember/10",
+    active: "border-ember bg-ember/20 text-parchment",
+  },
+};
 
 function ColorBadge({ colors }: { colors: string[] }) {
   if (!colors.length) return <span className="text-ink-subtle text-xs">Colorless</span>;
@@ -67,11 +84,12 @@ export function CardRow({
   const [recs, setRecs] = useState<SynergyCandidate[] | null>(null);
   const [recsLoading, setRecsLoading] = useState(false);
   const [recsError, setRecsError] = useState<string | null>(null);
-  // Legality format the recommendations are filtered to. Local per-panel state —
-  // there is no shared/global format concept in the store — defaulting to the
-  // app-wide default of "standard" so the quick-check never suggests cards that
-  // are illegal in the format the user is building for.
-  const [synergyFormat, setSynergyFormat] = useState<ConstructedFormat>(DEFAULT_SYNERGY_FORMAT);
+  // Recommendations follow the deck's format until the user picks another one here.
+  const deckFormat = useDeckStore((s) => s.format);
+  const deckEntries = useDeckStore((s) => s.entries);
+  const [formatOverride, setSynergyFormat] = useState<ConstructedFormat | null>(null);
+  const synergyFormat = formatOverride ?? deckFormat;
+  const { count, max, atLimit } = copyStatus(deckEntries, card, deckFormat);
   // Cache key includes the format so switching formats re-runs instead of showing
   // stale results filtered for a different format.
   const fetchedForRef = useRef<string | null>(null);
@@ -119,6 +137,11 @@ export function CardRow({
             <span className="mt-0.5 block truncate text-xs text-ink-muted">
               {card.typeLine}{card.cmc > 0 && <> · MV {card.cmc}</>}
             </span>
+            {count > 0 && (
+              <span className="mt-0.5 block text-xs font-medium text-gold">
+                {max >= 99 ? `${count} in deck` : `${count}/${max} in deck`}
+              </span>
+            )}
             {synergy !== null && synergy > 0 && (
               <span className={`mt-0.5 block text-xs ${synergy >= 20 ? "text-ember-ink" : synergy >= 10 ? "text-flame-light" : "text-ink-subtle"}`}
                 aria-label={`Synergy with your deck: ${synergy} out of 30`}>
@@ -143,10 +166,12 @@ export function CardRow({
         </button>
         <button
           onClick={() => onAdd(card)}
-          className="shrink-0 rounded-md bg-gold px-3 py-1.5 text-sm font-semibold text-on-accent hover:bg-gold-light"
-          aria-label={`Add ${card.name} to deck`}
+          disabled={atLimit}
+          title={atLimit ? `Your deck has the maximum of ${max}` : undefined}
+          className="min-h-[36px] shrink-0 rounded-md bg-gold px-3 text-sm font-semibold text-on-accent hover:bg-gold-light disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-ink-muted"
+          aria-label={atLimit ? `${card.name}: maximum of ${max} in deck` : `Add ${card.name} to deck`}
         >
-          <span aria-hidden="true">+ Add</span>
+          <span aria-hidden="true">{atLimit ? "Max" : "+ Add"}</span>
         </button>
       </div>
 
@@ -174,13 +199,13 @@ export function CardRow({
           {/* PRIMARY: real synergistic cards from the database, seeded with this card. */}
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="font-medium text-ink">Synergistic cards</span>
-            <label className="flex items-center gap-1 text-[10px] text-ink-subtle">
+            <label className="flex items-center gap-1 text-xs text-ink-subtle">
               <span className="sr-only sm:not-sr-only">Format</span>
               <select
                 value={synergyFormat}
                 onChange={(e) => setSynergyFormat(e.target.value as ConstructedFormat)}
                 aria-label={`Synergy format filter for ${card.name}`}
-                className="rounded border border-line-strong bg-surface-1 px-1.5 py-0.5 text-[10px] text-ink"
+                className="rounded border border-line-strong bg-surface-1 px-1.5 py-0.5 text-xs text-ink"
               >
                 {CONSTRUCTED_FORMATS.map((f) => (
                   <option key={f.id} value={f.id}>{f.label}</option>
@@ -189,13 +214,13 @@ export function CardRow({
             </label>
           </div>
           {recsLoading && (
-            <p className="text-[11px] text-ink-subtle" aria-live="polite">Finding synergistic cards…</p>
+            <p className="text-sm text-ink-subtle" aria-live="polite">Finding synergistic cards…</p>
           )}
           {recsError && (
-            <p className="text-[11px] text-danger-ink">Couldn’t load synergy suggestions: {recsError}</p>
+            <p className="text-sm text-danger-ink">Couldn’t load synergy suggestions: {recsError}</p>
           )}
           {!recsLoading && !recsError && recs && recs.length === 0 && (
-            <p className="text-[11px] text-ink-subtle">No synergistic cards found in the database for {card.name}.</p>
+            <p className="text-sm text-ink-subtle">No synergistic cards found in the database for {card.name}.</p>
           )}
           {!recsLoading && recs && recs.length > 0 && (
             <ul className="space-y-1">
@@ -210,18 +235,18 @@ export function CardRow({
                     title={onCardClick ? `View ${cand.card.name}` : undefined}
                   >
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-[11px] font-medium text-ink">{cand.card.name}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-ink-subtle" title="Synergy score">
+                      <span className="truncate text-xs font-medium text-ink">{cand.card.name}</span>
+                      <span className="shrink-0 font-mono text-xs text-ink-subtle" title="Synergy score">
                         {cand.score.toFixed(1)}
                       </span>
                     </span>
                     {cand.reasons[0] && (
-                      <span className="mt-0.5 block text-[10px] leading-snug text-ink-subtle">{cand.reasons[0]}</span>
+                      <span className="mt-0.5 block text-xs leading-snug text-ink-subtle">{cand.reasons[0]}</span>
                     )}
                   </button>
                   <button
                     onClick={() => onAdd(cand.card)}
-                    className="shrink-0 rounded bg-gold px-1.5 py-0.5 text-[11px] font-medium text-on-accent hover:bg-gold-light"
+                    className="shrink-0 rounded bg-gold px-1.5 py-0.5 text-xs font-medium text-on-accent hover:bg-gold-light"
                     aria-label={`Add ${cand.card.name} to deck`}
                   >
                     <span aria-hidden="true">+</span>
@@ -246,7 +271,7 @@ export function CardRow({
                   {synergyDetail.sharedAxes.map((axis) => (
                     <span
                       key={axis}
-                      className="rounded-full border border-flame-deep/60 bg-flame-deep/40 px-1.5 py-0.5 text-[10px] text-flame-light"
+                      className="rounded-full border border-flame-deep/60 bg-flame-deep/40 px-1.5 py-0.5 text-xs text-flame-light"
                     >
                       {axis}
                     </span>
@@ -257,22 +282,22 @@ export function CardRow({
               )}
 
               {synergyDetail.feeds.length > 0 && (
-                <p className="text-[11px] leading-snug text-ink-muted">
+                <p className="text-sm leading-snug text-ink-muted">
                   <span className="text-ink-subtle">Feeds:</span> {synergyDetail.feeds.join(", ")}
                 </p>
               )}
               {synergyDetail.fedBy.length > 0 && (
-                <p className="text-[11px] leading-snug text-ink-muted">
+                <p className="text-sm leading-snug text-ink-muted">
                   <span className="text-ink-subtle">Fed by:</span> {synergyDetail.fedBy.join(", ")}
                 </p>
               )}
               {synergyDetail.partnerCount === 0 && (
-                <p className="text-[11px] leading-snug text-ink-subtle">
+                <p className="text-sm leading-snug text-ink-subtle">
                   No direct source↔payoff partners in the deck yet.
                 </p>
               )}
               {synergyDetail.partnerCount > 0 && (
-                <p className="mt-1 text-[10px] text-ink-subtle">
+                <p className="mt-1 text-sm text-ink-subtle">
                   {synergyDetail.partnerCount} synergy partner{synergyDetail.partnerCount === 1 ? "" : "s"} in deck
                 </p>
               )}
@@ -280,7 +305,7 @@ export function CardRow({
           ) : cardTags ? (
             <>
               <div className="mb-1.5 font-medium text-ink">Card synergy tags</div>
-              <p className="mb-1.5 text-[11px] leading-snug text-ink-subtle">
+              <p className="mb-1.5 text-sm leading-snug text-ink-subtle">
                 Your deck is empty — add a few cards first to see partner synergy. Meanwhile, here is what this card brings on its own:
               </p>
 
@@ -290,7 +315,7 @@ export function CardRow({
                   {cardTags.sourceAxes.map((axis) => (
                     <span
                       key={`src-${axis}`}
-                      className="rounded-full border border-flame-deep/60 bg-flame-deep/40 px-1.5 py-0.5 text-[10px] text-flame-light"
+                      className="rounded-full border border-flame-deep/60 bg-flame-deep/40 px-1.5 py-0.5 text-xs text-flame-light"
                     >
                       {axis}
                     </span>
@@ -303,7 +328,7 @@ export function CardRow({
                   {cardTags.payoffAxes.map((axis) => (
                     <span
                       key={`pay-${axis}`}
-                      className="rounded-full border border-ember/60 bg-ember/15 px-1.5 py-0.5 text-[10px] text-ember-ink"
+                      className="rounded-full border border-ember/60 bg-ember/15 px-1.5 py-0.5 text-xs text-ember-ink"
                     >
                       {axis}
                     </span>
@@ -311,11 +336,11 @@ export function CardRow({
                 </div>
               )}
               {cardTags.sourceAxes.length === 0 && cardTags.payoffAxes.length === 0 && (
-                <p className="mb-1 text-[11px] leading-snug text-ink-subtle">
+                <p className="mb-1 text-sm leading-snug text-ink-subtle">
                   No notable mechanic axes detected for this card.
                 </p>
               )}
-              <p className="mt-1 text-[10px] text-ink-subtle">Role: {cardTags.engineRole}</p>
+              <p className="mt-1 text-sm text-ink-subtle">Role: {cardTags.engineRole}</p>
             </>
           ) : null}
           </div>
@@ -333,21 +358,29 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
   const [query, setQuery]       = useState("");
   const [colors, setColors]     = useState<string[]>([]);
   const [rarities, setRarities] = useState<string[]>([]);
+  const [typeFilter, setTypeFilter] = useState("");
+  const [subtypeFilter, setSubtypeFilter] = useState("");
   const [cmcMin, setCmcMin]     = useState<string>("");
   const [cmcMax, setCmcMax]     = useState<string>("");
+  const [moreFilters, setMoreFilters] = useState(false);
   const [sortBy, setSortBy]     = useState<SortField>("name");
   const [results, setResults]   = useState<CardRecord[]>([]);
   const [page, setPage]         = useState(1);
   const [total, setTotal]       = useState(0);
   const [loading, setLoading]   = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const PER_PAGE = 30;
 
   const run = useCallback(
     async (pageNum: number) => {
       setLoading(true);
+      setSearchError(null);
+      const queryFilters = parseCardSearchQuery(query);
       const filters: CardFilters = {
-        text:     query || undefined,
+        ...queryFilters,
+        types: [...(queryFilters.types ?? []), ...(typeFilter ? [typeFilter] : [])],
+        subtype: subtypeFilter || undefined,
         colors:   colors.length   ? colors   : undefined,
         rarities: rarities.length ? rarities : undefined,
         cmcMin:   cmcMin !== ""   ? Number(cmcMin) : undefined,
@@ -357,16 +390,26 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
         page:     pageNum,
         perPage:  PER_PAGE,
       };
-      const { cards, total: t } = await searchCards(filters);
-      setResults((prev) => (pageNum === 1 ? cards : [...prev, ...cards]));
-      setTotal(t);
-      setLoading(false);
+      try {
+        const { cards, total: t } = await searchCards(filters);
+        setResults((prev) => (pageNum === 1 ? cards : [...prev, ...cards]));
+        setTotal(t);
+      } catch (error) {
+        setSearchError(error instanceof Error ? error.message : "Unknown search error");
+        if (pageNum === 1) {
+          setResults([]);
+          setTotal(0);
+        }
+      } finally {
+        setLoading(false);
+      }
     },
-    [query, colors, rarities, cmcMin, cmcMax, sortBy]
+    [query, colors, rarities, typeFilter, subtypeFilter, cmcMin, cmcMax, sortBy]
   );
 
   useEffect(() => {
     setPage(1);
+    setSearchError(null);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => run(1), 300);
     return () => { if (timerRef.current) clearTimeout(timerRef.current); };
@@ -383,6 +426,8 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
 
   const resultAnnouncement = loading
     ? "Searching…"
+    : searchError
+    ? `Search failed: ${searchError}`
     : results.length === 0
     ? "No cards found"
     : `${results.length} of ${total} card${total === 1 ? "" : "s"} shown`;
@@ -401,85 +446,135 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search cards…"
+          aria-describedby="card-search-help"
           className="w-full rounded-lg border border-line-strong bg-surface-1 px-3 py-2.5 text-[15px] text-ink placeholder-ink-subtle focus:border-gold focus:outline-none"
         />
       </div>
 
-      {/* Color filters */}
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by color">
-        {COLORS.map((c) => (
-          <button
-            key={c}
-            onClick={() => toggleColor(c)}
-            aria-pressed={colors.includes(c)}
-            className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${
-              colors.includes(c)
-                ? "bg-gold text-on-accent"
-                : "bg-surface-2 text-ink-muted hover:bg-surface-3"
-            }`}
-          >
-            <ManaPip color={c as ManaColor} size={14} />{COLOR_LABEL[c]}
-          </button>
-        ))}
-      </div>
-
-      {/* Rarity filters */}
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by rarity">
-        {RARITIES.map((r) => (
-          <button
-            key={r}
-            onClick={() => toggleRarity(r)}
-            aria-pressed={rarities.includes(r)}
-            className={`inline-flex min-h-[32px] items-center rounded-full px-3 text-xs font-medium capitalize transition-colors ${
-              rarities.includes(r)
-                ? "bg-gold text-on-accent"
-                : "bg-surface-2 text-ink-muted hover:bg-surface-3"
-            }`}
-          >
-            {r}
-          </button>
-        ))}
-      </div>
-
-      {/* CMC + sort */}
-      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-        <span>Mana value</span>
-        <label htmlFor="cmc-min" className="sr-only">Minimum mana value</label>
-        <input
-          id="cmc-min"
-          type="number"
-          min={0}
-          value={cmcMin}
-          onChange={(e) => setCmcMin(e.target.value)}
-          placeholder="min"
-          aria-label="Minimum converted mana cost"
-          className="h-8 w-16 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink placeholder-ink-subtle"
-        />
-        <label htmlFor="cmc-max" className="sr-only">Maximum mana value</label>
-        <input
-          id="cmc-max"
-          type="number"
-          min={0}
-          value={cmcMax}
-          onChange={(e) => setCmcMax(e.target.value)}
-          placeholder="max"
-          aria-label="Maximum converted mana cost"
-          className="h-8 w-16 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink placeholder-ink-subtle"
-        />
-        <span className="ml-auto flex items-center gap-2">
-        <label htmlFor="sort-by">Sort by</label>
-        <select
-          id="sort-by"
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as SortField)}
-          className="h-8 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink"
+      {/* Color and rarity filters */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by color">
+          {COLORS.map((c) => (
+            <button
+              key={c}
+              onClick={() => toggleColor(c)}
+              aria-pressed={colors.includes(c)}
+              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors ${
+                colors.includes(c)
+                  ? "bg-gold text-on-accent"
+                  : "bg-surface-2 text-ink-muted hover:bg-surface-3"
+              }`}
+            >
+              <ManaPip color={c as ManaColor} size={14} />{COLOR_LABEL[c]}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          aria-expanded={moreFilters}
+          aria-controls="card-more-filters"
+          onClick={() => setMoreFilters((open) => !open)}
+          className={`ml-auto inline-flex min-h-[32px] items-center rounded-full border px-3 text-xs font-medium transition-colors min-[1500px]:hidden ${
+            rarities.length ? "border-gold/60 text-gold" : "border-line-strong text-ink-muted hover:text-ink"
+          }`}
         >
-          <option value="name">Name</option>
-          <option value="cmc">Mana value</option>
-          <option value="rarity">Rarity</option>
-          <option value="priceUsd">Price</option>
-          <option value="edhrecRank">Popularity</option>
-        </select>
+          {moreFilters ? "Fewer filters" : "More filters"}{rarities.length > 0 && ` (${rarities.length} on)`}
+        </button>
+        <div id="card-more-filters" className={`${moreFilters ? "flex" : "hidden"} w-full flex-wrap items-center gap-x-4 gap-y-2 min-[1500px]:flex min-[1500px]:w-auto`}>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by rarity">
+          {RARITIES.map((r) => {
+            const selected = rarities.includes(r);
+            return (
+              <button
+                key={r}
+                onClick={() => toggleRarity(r)}
+                aria-pressed={selected}
+                className={`inline-flex min-h-[32px] items-center rounded-full border px-3 text-xs font-medium capitalize transition-colors ${
+                  RARITY_STYLES[r][selected ? "active" : "inactive"]
+                }`}
+              >
+                {r}
+              </button>
+            );
+          })}
+        </div>
+        <p id="card-search-help" className="text-sm text-ink-subtle min-[1500px]:hidden">
+          You can also search card text with <code>oracle:draw</code> or names with <code>name:Ajani</code>.
+        </p>
+        </div>
+      </div>
+
+      {/* Type, subtype, mana-value, and sort filters */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-2 text-xs text-ink-muted">
+        <div role="group" aria-label="Filter by type and subtype" className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="inline-flex items-center gap-1">
+            <label htmlFor="card-type-filter" className="sr-only">Type</label>
+            <select
+              id="card-type-filter"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              aria-label="Filter by card type"
+              className="h-8 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink"
+            >
+              <option value="">Any type</option>
+              {["Creature", "Instant", "Sorcery", "Artifact", "Enchantment", "Planeswalker", "Land", "Battle", "Kindred"].map((type) => (
+                <option key={type} value={type}>{type}</option>
+              ))}
+            </select>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <label htmlFor="card-subtype-filter" className="sr-only">Subtype</label>
+            <input
+              id="card-subtype-filter"
+              type="search"
+              value={subtypeFilter}
+              onChange={(e) => setSubtypeFilter(e.target.value)}
+              placeholder="Subtype, e.g. Elf"
+              aria-label="Filter by creature or card subtype"
+              className="h-8 w-32 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink placeholder-ink-subtle"
+            />
+          </span>
+        </div>
+        <span aria-hidden="true" className="hidden h-5 w-px shrink-0 bg-line-strong/70 min-[1500px]:block" />
+        <div role="group" aria-label="Filter by mana value" className="flex min-w-0 flex-wrap items-center gap-1">
+          <span>Mana value</span>
+          <label htmlFor="cmc-min" className="sr-only">Minimum mana value</label>
+          <input
+            id="cmc-min"
+            type="number"
+            min={0}
+            value={cmcMin}
+            onChange={(e) => setCmcMin(e.target.value)}
+            placeholder="min"
+            aria-label="Minimum converted mana cost"
+            className="h-8 w-14 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink placeholder-ink-subtle"
+          />
+          <label htmlFor="cmc-max" className="sr-only">Maximum mana value</label>
+          <input
+            id="cmc-max"
+            type="number"
+            min={0}
+            value={cmcMax}
+            onChange={(e) => setCmcMax(e.target.value)}
+            placeholder="max"
+            aria-label="Maximum converted mana cost"
+            className="h-8 w-14 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink placeholder-ink-subtle"
+          />
+        </div>
+        <span className="ml-auto flex items-center gap-1">
+          <label htmlFor="sort-by">Sort by</label>
+          <select
+            id="sort-by"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortField)}
+            className="h-8 rounded-md border border-line-strong bg-surface-1 px-2 text-sm text-ink"
+          >
+            <option value="name">Name</option>
+            <option value="cmc">Mana value</option>
+            <option value="rarity">Rarity</option>
+            <option value="priceUsd">Price</option>
+            <option value="edhrecRank">Popularity</option>
+          </select>
         </span>
       </div>
 
@@ -500,7 +595,7 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
           />
         ))}
         {loading && (
-          <p className="text-center text-xs text-ink-subtle py-4" aria-live="polite">Loading…</p>
+          <p className="text-center text-sm text-ink-subtle py-4" aria-live="polite">Loading…</p>
         )}
         {!loading && hasMore && (
           <button
@@ -510,8 +605,13 @@ export function CardSearchPanel({ onCardClick }: { onCardClick?: (card: CardReco
             Load more
           </button>
         )}
-        {!loading && results.length === 0 && (
-          <p className="text-center text-xs text-ink-subtle py-8">No cards found</p>
+        {!loading && searchError && (
+          <p role="alert" className="rounded border border-danger/40 bg-danger/10 px-3 py-2 text-center text-sm text-danger-ink">
+            Card search failed: {searchError}. Check your filters and try again.
+          </p>
+        )}
+        {!loading && !searchError && results.length === 0 && (
+          <p className="text-center text-sm text-ink-subtle py-8">No cards found</p>
         )}
       </div>
     </div>

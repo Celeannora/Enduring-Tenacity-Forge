@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ForgeSimPanel } from "./ForgeSimPanel";
 import { RealMatchesPanel } from "./RealMatchesPanel";
 import { SideboardPlanPanel } from "./SideboardPlanPanel";
+import { TestRunReset } from "./TestRunReset";
 import { Tabs, TabPanel } from "./ui/Tabs";
 import { useMainboardEntries, useSideboardEntries } from "../store/deckStore";
 
@@ -19,8 +20,9 @@ export function TestView({ onBack, onExport }: { activeDeckId?: string; onBack: 
     <div className="mx-auto w-full max-w-6xl space-y-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center gap-2">
         <Tabs items={TABS} value={tab} onChange={setTab} label="Test tools" idPrefix="test" className="w-full overflow-x-auto sm:w-auto sm:flex-1" />
-        <div className="hidden gap-2 sm:flex">
-          <button type="button" className="btn-secondary" onClick={onBack}>Back to Build</button>
+        {tab === "simulate" && <TestRunReset />}
+        <div className="flex gap-2">
+          <button type="button" className="btn-secondary" onClick={onBack}>Back to deck</button>
           <button type="button" className="btn-secondary" onClick={onExport}>Export deck</button>
         </div>
       </div>

@@ -23,6 +23,24 @@ describe("parseDecklistText", () => {
     ]);
   });
 
+  it("infers a blank-line sideboard separator for a constructed decklist", () => {
+    const parsed = parseDecklistText("60 Main Card\n\n15 Side Card");
+
+    expect(parsed.mainboard).toEqual([
+      { quantity: 60, cardName: "Main Card", board: "main" },
+    ]);
+    expect(parsed.sideboard).toEqual([
+      { quantity: 15, cardName: "Side Card", board: "side" },
+    ]);
+  });
+
+  it("does not infer a sideboard from a small blank-separated list", () => {
+    const parsed = parseDecklistText("4 Cut Down\n\n3 Duress");
+
+    expect(parsed.mainboard).toHaveLength(2);
+    expect(parsed.sideboard).toHaveLength(0);
+  });
+
   it("preserves split-card names when // is part of the card name", () => {
     const parsed = parseDecklistText("1 Fire // Ice");
 

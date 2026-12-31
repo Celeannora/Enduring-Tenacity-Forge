@@ -111,7 +111,7 @@ and build pass. No UI change and no behavior change for users.
 
 > **Decision (2026-11-28):** Forge runs locally beside the app as a bundled,
 > pinned release (Forge 2.0.16 on a bundled Temurin 17 JRE). One file,
-> `Setup and Play.cmd`, downloads, verifies (SHA-256), installs and launches
+> `Start Enduring Tenacity.cmd`, downloads, verifies (SHA-256), installs and launches
 > everything. The bridge is a small Java program compiled against the released
 > Forge jar, not a Maven build of Forge source. Running Forge inside the browser
 > (CheerpJ/TeaVM) is deferred; see the progress log. The original P1-1 and P1-7

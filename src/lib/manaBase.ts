@@ -390,20 +390,30 @@ const CONDITIONAL_UNTAPPED_PATTERNS = [
 
 function getDualTier(card: CardRecord): DualLandTier {
   const text = (card.oracleText ?? "").toLowerCase();
-
-  // Conditionally-untapped lands must be tested FIRST. Shocklands ("As Watery
-  // Grave enters, you may pay 2 life. If you don't, it enters tapped"),
-  // fastlands ("enters tapped unless you control two or fewer other lands") and
-  // checklands all contain the literal phrase "enters tapped", so testing the
-  // tapped patterns first demoted every one of them to the tapland tier and
-  // recommended 2 copies alongside actual Temples.
-  const conditional = CONDITIONAL_UNTAPPED_PATTERNS.some(p => text.includes(p));
-  if (conditional) return 2;
-
   const tapped = ENTERS_TAPPED_PATTERNS.some(p => text.includes(p));
-  if (tapped) return 3;
 
-  return 1;
+  // Unconditionally untapped duals (e.g. Verges, painlands) are Tier 1 even if
+  // their activated abilities mention "if you control a Plains or an Island".
+  if (!tapped) return 1;
+
+  // Shocklands ("pay 2 life") and fastlands/slowlands enter untapped on curve
+  // in Constructed play and belong in Tier 1 (4 copies).
+  if (
+    text.includes("pay 2 life") ||
+    text.includes("two or fewer other lands") ||
+    text.includes("two or more other lands")
+  ) {
+    return 1;
+  }
+
+  // Exclude late-game life-threshold taplands ("unless a player has 13 or less life")
+  // from Tier 2 since they always enter tapped in the opening turns.
+  const conditional =
+    !text.includes("13 or less life") &&
+    CONDITIONAL_UNTAPPED_PATTERNS.some(p => text.includes(p));
+  if (conditional || /(?:when|as) [^.]* enters[^.]*\b(?:surveil|scry)\b/.test(text)) return 2;
+
+  return 3;
 }
 
 export function recommendDualLands(
@@ -423,12 +433,18 @@ export function recommendDualLands(
   };
 
   const duals = allCards.filter(card => {
-    if (!card.typeLine.includes("Land")) return false;
+    const frontType = card.typeLine.split("//")[0];
+    if (!frontType.includes("Land")) return false;
     if (BASIC_LAND_NAMES.has(card.name)) return false;
     if (!isCardLegalInFormat(card, format)) return false;
 
+    const text = (card.oracleText ?? "").toLowerCase();
+    // Exclude filter/sink lands that cost mana or require tapping a creature
+    // just to produce colored mana.
+    if (/\{[1-9x]\}[^{:]*:\s*add\b/i.test(text)) return false;
+    if (/tap an untapped (?:creature|artifact)/i.test(text)) return false;
+
     const ci: string[] = JSON.parse(card.colorIdentityJson || "[]");
-    // Must cover exactly 2 of our active colors (and only those colors)
     const relevantColors = ci.filter(c => colorSet.has(c as "W" | "U" | "B" | "R" | "G"));
     return relevantColors.length >= 2 && ci.length <= activeColors.length;
   });

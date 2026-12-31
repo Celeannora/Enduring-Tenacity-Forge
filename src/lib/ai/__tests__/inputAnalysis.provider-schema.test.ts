@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analyzeInputCards, clearInputAnalysisCache } from '../inputAnalysis';
-import { LlamaCppProvider } from '../llamacpp';
+import { CustomApiProvider } from '../customApi';
 import { OpenAIProvider } from '../openai';
 import { INPUT_ANALYSIS_JSON_SCHEMA, validateInputCardBlueprint } from '../inputAnalysisSchema';
 import { blueprint, request } from './inputAnalysis.fixtures';
@@ -15,7 +15,7 @@ function unsupported(schema: Record<string,unknown>, path='root'):string|undefin
 }
 afterEach(()=>{vi.unstubAllGlobals();clearInputAnalysisCache();});
 describe('input analysis structured-output provider compatibility',()=>{
-  it.each(['llamacpp','openai'] as const)('passes the strict supported schema through actual %s transport',async id=>{
+  it.each(['custom','openai'] as const)('passes the strict supported schema through actual %s transport',async id=>{
     let posts=0;
     vi.stubGlobal('fetch',vi.fn(async (_url:unknown,init?:RequestInit)=>{
       if(init?.method==='GET')return new Response(JSON.stringify({data:[]}),{status:200});
@@ -25,9 +25,13 @@ describe('input analysis structured-output provider compatibility',()=>{
         ? "In context=('properties', 'secondaryArchetypes'), 'uniqueItems' is not permitted"
         : unsupported(format.json_schema.schema);
       if(issue)return new Response(JSON.stringify({error:{message:`Invalid schema for response_format 'input_card_blueprint': ${issue} is not permitted`}}),{status:400});
+      if (body.stream) {
+        const chunk = `data: ${JSON.stringify({choices:[{delta:{content:JSON.stringify(blueprint())}}]})}\n\ndata: [DONE]\n\n`;
+        return new Response(chunk,{status:200});
+      }
       return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(blueprint())}}]}),{status:200});
     }));
-    const provider=id==='llamacpp'?new LlamaCppProvider({providerId:'llamacpp',llamaCppUseJsonSchema:true}):new OpenAIProvider({providerId:'openai',openaiApiKey:'test-placeholder'});
+    const provider=id==='custom'?new CustomApiProvider({providerId:'custom',customUseJsonSchema:true}):new OpenAIProvider({providerId:'openai',openaiApiKey:'test-placeholder'});
     await expect(analyzeInputCards(request(),provider)).resolves.toMatchObject({blueprint:{title:'Angels'}});
     expect(posts).toBe(1);
     expect(unsupported(INPUT_ANALYSIS_JSON_SCHEMA.schema)).toBeUndefined();

@@ -55,9 +55,9 @@ test('only supported maintenance tooling and direct dependencies remain', () => 
 });
 
 test('one-shot setup pins every download and ships the engine bridge', () => {
-  const cmd = readFileSync(resolve(root, 'Setup and Play.cmd'), 'utf8');
+  const cmd = readFileSync(resolve(root, 'Start Enduring Tenacity.cmd'), 'utf8');
   assert.match(cmd, /Setup-EnduringTenacity\.ps1/);
-  assert.match(cmd, /\r\n/, 'Setup and Play.cmd must use CRLF line endings');
+  assert.match(cmd, /\r\n/, 'Start Enduring Tenacity.cmd must use CRLF line endings');
   const ps = readFileSync(resolve(root, 'scripts/Setup-EnduringTenacity.ps1'), 'utf8');
   const shas = ps.match(/\b[0-9a-f]{64}\b/g) ?? [];
   assert.ok(shas.length >= 4, 'Every runtime download needs a pinned SHA-256');
@@ -96,7 +96,7 @@ test('production payload contains only runtime assets and the license', () => {
     'icons/icon-192.png', 'icons/icon-512.png'];
   // Self-hosted brand assets: favicons, the header mark, and the two OFL fonts with their licenses.
   const brandAssets = ['favicon.ico', 'icons/icon-16.png', 'icons/icon-32.png', 'icons/icon-48.png',
-    'icons/icon-180.png', 'icons/mark-96.png', 'fonts/Inter.ttf', 'fonts/Cinzel.ttf',
+    'icons/icon-180.png', 'icons/mark-96.png', 'fonts/Inter.woff2', 'fonts/Inter-ext.woff2', 'fonts/Cinzel.woff2',
     'fonts/OFL-Inter.txt', 'fonts/OFL-Cinzel.txt'];
   const names = files(dist).map(path => relative(dist, path).replaceAll('\\', '/'));
   for (const path of required) assert.ok(names.includes(path), `Missing ${path}`);

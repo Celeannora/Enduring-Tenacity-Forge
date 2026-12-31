@@ -25,7 +25,16 @@ export function answerCoverage(card: CardRecord): number {
   const t = text(card);
   let cov = 1;
   const mv = /mana value (\d+) or less/.exec(t) ?? /(?:power|toughness) (\d+) or less/.exec(t);
-  if (mv) cov *= reach(Number(mv[1]));
+  if (mv) {
+    cov *= reach(Number(mv[1]));
+    if (card.cmc > Number(mv[1]) && card.cmc >= 4) cov *= 0.7;
+  }
+  const gt = /(?:mana value|power|toughness) (\d+) or greater/.exec(t);
+  if (gt) cov *= Math.max(0.2, Math.min(1, (7 - Number(gt[1])) / 6));
+  if (/\{[2-9]\}[^:]*:\s*[\s\S]*?(?:destroy|exile|deals? \d+ damage)/.test(t)) cov *= 0.4;
+  if (card.cmc >= 4 && !card.typeLine.includes("Instant") && /until (?:this |\w+ )leaves the battlefield/.test(t)) {
+    cov *= 0.55;
+  }
   if (/target (?:attacking|blocking|tapped)|attacking or blocking|attacking creature/.test(t)) cov *= 0.6;
   if (/creature with (?:flying|reach|a counter)|creature (?:that|which) (?:has|have)/.test(t)) cov *= 0.5;
   if (/\bnon[a-z-]+ creature/.test(t)) cov *= 0.85;
@@ -37,7 +46,7 @@ export function answerCoverage(card: CardRecord): number {
 /** An answer is narrow when it reaches under 60% of a generic threat distribution. */
 export const isNarrowAnswer = (card: CardRecord) => answerCoverage(card) < 0.6;
 
-const GATED = /\b(?:if you(?:'ve)? gained|if you(?:'ve)? (?:lost|sacrificed|cast|drew)|you gained|your second card|second card each turn|first time you|prepared|becomes prepared|whenever (?:you|another|a)[^.]*(?:gain|lose|sacrifice|die|dies)[^.]*life|sacrifice another|if an opponent|opponent casts|this turn)\b/;
+const GATED = /\b(?:if you(?:'ve)? gained|if you(?:'ve)? (?:lost|sacrificed|cast|drew)|you gained|your second card|second card each turn|first time you|prepared|becomes prepared|whenever (?:you|another|a)[^.]*(?:gain|lose|sacrifice|die|dies)[^.]*life|sacrifice another|if an opponent|opponent casts|this turn|can't attack or block unless)\b/;
 const EVASION = /\b(?:flying|menace|trample|unblockable|can't be blocked|haste|deathtouch|lifelink|first strike|double strike|hexproof|ward)\b/;
 const UNCOND_VALUE = /(?:when(?:ever)? [^.]*enters[^.]*(?:draw|create|destroy|exile|search|return)|draw (?:a|two|three|\d+) cards?|create (?:a|two|three|\d+)[^.]*token|search your library|scry|surveil|exile target|destroy target)/;
 
@@ -73,6 +82,7 @@ export function standaloneValue(card: CardRecord): number {
   if (!isCreature && !UNCOND_VALUE.test(t) && !EVASION.test(t)) v += 0.15;
   if (GATED.test(t)) v *= 0.75;
   if (isConditional(card)) v *= 0.8;
+  if (/can't attack or block unless/.test(t)) v *= 0.35;
   // Fodder: a small body whose only text is a death trigger does nothing until it
   // is already gone, so it is a blank draw on its own.
   if (isCreature && mv <= 2) {

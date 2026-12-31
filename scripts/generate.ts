@@ -102,24 +102,33 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-async function loadPool(path: string, wanted: Set<string>): Promise<{ pool: CardRecord[]; profilePool: CardRecord[]; byName: Map<string, CardRecord> }> {
+async function loadPool(
+  path: string,
+  wanted: Set<string>,
+  format: ConstructedFormat = "standard",
+): Promise<{ pool: CardRecord[]; profilePool: CardRecord[]; byName: Map<string, CardRecord> }> {
   const pool: CardRecord[] = [];
   const profilePool: CardRecord[] = [];
   const byName = new Map<string, CardRecord>();
   const rl = readline.createInterface({ input: fs.createReadStream(path) });
   const importedAt = new Date(0).toISOString();
-  for await (const line of rl) {
-    if (!line.trim()) continue;
+  for await (const rawLine of rl) {
+    const line = rawLine.trim().replace(/,$/, "");
+    if (!line || line === "[" || line === "]") continue;
     const raw = JSON.parse(line) as ScryfallCard;
-    if (raw.legalities?.standard === "legal") profilePool.push(toCardRecord(raw, importedAt));
-    if (raw.legalities?.standard !== "legal" || !raw.arena_id) continue;
+    if (raw.legalities?.[format] !== "legal") continue;
+    const record = toCardRecord(raw, importedAt);
+    profilePool.push(record);
     // Universes Beyond sets whose paper codes differ from the Arena import codes.
     if (["spm", "msh", "trk", "trc", "mdd"].includes(String(raw.set).toLowerCase())) continue;
-    if (raw.games && !raw.games.includes("arena")) continue;
-    const record = toCardRecord(raw, importedAt);
+    if (raw.games && raw.games.length > 0 && !raw.games.includes("arena") && !raw.games.includes("paper")) continue;
     pool.push(record);
     const name = record.name.toLocaleLowerCase();
     if (wanted.has(name)) byName.set(name, record);
+    if (name.includes(" // ")) {
+      const front = name.split(" // ")[0]!.trim();
+      if (wanted.has(front)) byName.set(front, record);
+    }
   }
   return { pool, profilePool, byName };
 }
@@ -136,7 +145,7 @@ function deckCounts(entries: DeckEntry[]): Map<string, number> {
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const wanted = new Set(args.seeds.map((name) => name.toLocaleLowerCase()));
-  const { pool, profilePool, byName } = await loadPool(args.cardsJsonl, wanted);
+  const { pool, profilePool, byName } = await loadPool(args.cardsJsonl, wanted, args.format);
 
   const seeds: DeckEntry[] = [];
   for (const name of args.seeds) {

@@ -13,7 +13,7 @@ evidence (Forge and XMage) on top of the existing heuristic analysis. See
 
 ## Setup and play (Windows, one step)
 
-Double-click **`Setup and Play.cmd`**. No administrator rights and no existing
+Double-click **`Start Enduring Tenacity.cmd`**. No administrator rights and no existing
 Node.js or Java are needed.
 
 - The first run downloads about 650 MB (Node.js, a Java 17 runtime and the Forge
@@ -26,20 +26,20 @@ Node.js or Java are needed.
   press **Run**. Forge plays the games AI vs. AI and the panel shows each
   matchup's record, win rate, 95% range and a meta-weighted overall rate.
   Real decks take roughly 15-40 seconds per game.
-- **Auto-improve** (same tab): type a target win rate and it tests, swaps cards
-  and retests until the deck reaches it. See [`docs/auto-improve.md`](docs/auto-improve.md).
+- **Auto-improve** (same tab): press **Improve my deck** and it tests card changes in
+  Forge games and keeps the ones that win more. No settings are needed. See [`docs/auto-improve.md`](docs/auto-improve.md).
 - Closing the terminal stops the app and the engine. Logs are in `.runtime/logs/`.
 - Forge is GPL-3.0 and runs as a separate local program; see
   [`bridges/forge-bridge/README.md`](bridges/forge-bridge/README.md).
 
-## Older launcher file
+## Launcher notes
 
-`Start MTG Deck Builder.cmd` now does exactly the same as `Setup and Play.cmd`,
-so either file works. Running `scripts\Start-DeckBuilder.ps1` directly before
-setup has finished also hands off to setup automatically. Once running, the
-terminal menu offers **O** (open app), **S** (stop), **R** (start/restart),
-**L** (logs) and **Q** (quit). The address stays **http://localhost:5173**, so
-your browser data is kept.
+There is a single launcher file: `Start Enduring Tenacity.cmd`. Running
+`scripts\Start-DeckBuilder.ps1` directly before setup has finished also
+hands off to setup automatically. Once running, the terminal menu offers
+**O** (open app), **S** (stop), **R** (start/restart), **L** (logs) and
+**Q** (quit). The address stays **http://localhost:5173**, so your browser
+data is kept.
 
 Launcher checks (Windows): `node --test tests/launcher.test.mjs` and
 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/launcher-gui.ps1`.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_AUTOLOOP, DEFAULT_CONTINUOUS_LOOP, candidateKey, holdsUp, runAutoLoop, type AutoLoopDeps, type Candidate, type Measurement } from "../autoloop";
+import { compareMeasurements, DEFAULT_AUTOLOOP, DEFAULT_CONTINUOUS_LOOP, candidateKey, holdsUp, runAutoLoop, type AutoLoopDeps, type Candidate, type Measurement } from "../autoloop";
 
 const cand = (id: string): Candidate => ({ label: `swap ${id}`, changes: [{ oracleId: id, name: id, delta: 1 }] });
 const meas = (p: number, n = 400): Measurement => ({ wins: Math.round(p * n), losses: n - Math.round(p * n), rate: p });
@@ -49,6 +49,33 @@ describe("runAutoLoop", () => {
     expect(["stalled", "noCandidates"]).toContain(r.reason);
     expect(r.kept).toEqual([]);
   });
+  it("uses matchup weights in the fresh confirmation, not just in the screen", async () => {
+    const field = (major: number, minor: number): Measurement => {
+      const n = 1000;
+      const majorWins = Math.round(major * n), minorWins = Math.round(minor * n);
+      return {
+        wins: majorWins + minorWins, losses: 2 * n - majorWins - minorWins,
+        rate: 0.9 * major + 0.1 * minor,
+        matchups: [
+          { id: "major", metaShare: 0.9, wins: majorWins, losses: n - majorWins },
+          { id: "minor", metaShare: 0.1, wins: minorWins, losses: n - minorWins },
+        ],
+      };
+    };
+    let baseRuns = 0, candidateRuns = 0, kept = false;
+    const deps: AutoLoopDeps = {
+      async measure(changes) {
+        if (changes.length > 0) return candidateRuns++ === 0 ? field(0.6, 0.6) : field(0.5, 0.99);
+        return baseRuns++ === 0 ? field(0.5, 0.5) : field(0.56, 0.8);
+      },
+      async propose({ tried }) { return [cand("a")].filter((c) => !tried.has(candidateKey(c))); },
+      keep() { kept = true; },
+    };
+    const r = await runAutoLoop(deps, { ...opts, target: 0.99 });
+    expect(r.kept).toEqual([]);
+    expect(kept).toBe(false);
+  });
+
   it("does not keep a swap that only wins by noise", async () => {
     const f = fake({ a: 0.01 });
     const r = await runAutoLoop(f.deps, opts);
@@ -150,6 +177,26 @@ describe("continuous loop", () => {
 });
 
 describe("holdsUp", () => {
+  it("compares the meta-weighted rate rather than pooled games", () => {
+    const base: Measurement = {
+      wins: 90, losses: 110, rate: 0.81,
+      matchups: [
+        { id: "major", metaShare: 0.9, wins: 90, losses: 10 },
+        { id: "minor", metaShare: 0.1, wins: 0, losses: 100 },
+      ],
+    };
+    const variant: Measurement = {
+      wins: 90, losses: 110, rate: 0.73,
+      matchups: [
+        { id: "major", metaShare: 0.9, wins: 80, losses: 20 },
+        { id: "minor", metaShare: 0.1, wins: 10, losses: 90 },
+      ],
+    };
+    expect(variant.wins / (variant.wins + variant.losses)).toBe(base.wins / (base.wins + base.losses));
+    expect(compareMeasurements(base, variant).diff).toBeCloseTo(-0.08);
+    expect(holdsUp(base, variant).ok).toBe(false);
+  });
+
   it("needs a real gain with a bound above zero", () => {
     expect(holdsUp({ wins: 50, losses: 50 }, { wins: 51, losses: 49 }).ok).toBe(false);
     expect(holdsUp({ wins: 200, losses: 200 }, { wins: 150, losses: 100 }).ok).toBe(true);
