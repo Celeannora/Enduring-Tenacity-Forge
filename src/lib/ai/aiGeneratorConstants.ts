@@ -1,0 +1,2 @@
+export const DEFAULT_DIGEST_LIMIT = 220;
+export const DEFAULT_AI_TEMPERATURE = 0.4;

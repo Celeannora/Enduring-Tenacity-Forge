@@ -16,7 +16,7 @@ function Sub({ title, hint, children }: { title: string; hint?: string; children
     <div className="space-y-2">
       <div>
         <h4 className="text-sm font-semibold text-ink">{title}</h4>
-        {hint && <p className="text-xs text-ink-subtle">{hint}</p>}
+        {hint && <p className="text-sm text-ink-subtle">{hint}</p>}
       </div>
       {children}
     </div>
@@ -166,7 +166,7 @@ function DualList({ main, recommended, colors }: { main: DeckEntry[]; recommende
     () => recommendDualLands(lands, colors as ("W" | "U" | "B" | "R" | "G")[], recommended).filter((d) => !have.has(d.card.oracleId)).slice(0, 8),
     [lands, colors, recommended, have],
   );
-  if (duals.length === 0) return <p className="px-3 pb-3 text-xs text-ink-subtle">No suggestions in the local card database.</p>;
+  if (duals.length === 0) return <p className="px-3 pb-3 text-sm text-ink-subtle">No suggestions in the local card database.</p>;
   return (
     <ul className="space-y-1 px-3 pb-3">
       {duals.map((d) => (

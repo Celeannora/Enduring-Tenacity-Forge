@@ -33,7 +33,7 @@ export function ScenarioCoveragePanel({ coverage }: Props) {
               <span className="font-medium text-ink">{scenario.scenarioName}</span>
               <span
                 className={[
-                  "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide",
+                  "rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wide",
                   scenario.covered
                     ? "bg-flame-deep/30 text-flame-light"
                     : "bg-danger/15 text-danger-ink",
@@ -42,13 +42,13 @@ export function ScenarioCoveragePanel({ coverage }: Props) {
                 {scenario.covered ? "✓ Covered" : "⚠ Gap"}
               </span>
               {scenario.sourceArchetypeNames.length > 0 && (
-                <span className="text-[11px] text-ink-subtle">
+                <span className="text-xs text-ink-subtle">
                   vs {scenario.sourceArchetypeNames.join(", ")}
                 </span>
               )}
             </div>
             {scenario.covered && scenario.answeringCards.length > 0 && (
-              <p className="mt-0.5 text-[11px] text-ink-subtle">
+              <p className="mt-0.5 text-sm text-ink-subtle">
                 Answered by: {scenario.answeringCards.slice(0, 3).join(", ")}
               </p>
             )}

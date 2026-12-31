@@ -3,14 +3,14 @@ Set-StrictMode -Version Latest
 function Get-LauncherEnvironment {
     param([Parameter(Mandatory)][string]$ProjectRoot)
     $root = [IO.Path]::GetFullPath($ProjectRoot)
-    # Prefer the portable Node.js installed by Setup and Play.cmd; fall back to a system install.
+    # Prefer the portable Node.js installed by Start Enduring Tenacity.cmd; fall back to a system install.
     $bundled = Join-Path $root '.runtime\node\node.exe'
     $node = if (Test-Path -LiteralPath $bundled -PathType Leaf) { [pscustomobject]@{ Source = $bundled } } else { Get-Command node.exe -ErrorAction SilentlyContinue }
     $vite = Join-Path $root 'node_modules\vite\bin\vite.js'
     $npm = if ($node) { Join-Path (Split-Path $node.Source) 'node_modules\npm\bin\npm-cli.js' } else { '' }
     $kind = 'Ready'; $message = 'Ready to start.'
     if (-not (Test-Path (Join-Path $root 'package.json') -PathType Leaf)) { $kind='Folder'; $message='The application folder is missing. Keep the launcher with the app files.' }
-    elseif (-not $node) { $kind='Node'; $message='Node.js was not found. Double-click Setup and Play.cmd to install everything automatically.' }
+    elseif (-not $node) { $kind='Node'; $message='Node.js was not found. Double-click Start Enduring Tenacity.cmd to install everything automatically.' }
     elseif (-not (Test-Path $vite -PathType Leaf)) { $kind='Dependencies'; $message='First-time setup needed. Click Install required files (internet connection needed).' }
     [pscustomobject]@{ Ready=($kind -eq 'Ready'); Kind=$kind; Message=$message; ProjectRoot=$root; NodePath=$(if($node){$node.Source}else{''}); VitePath=$vite; NpmPath=$npm }
 }
@@ -56,13 +56,15 @@ function Get-LauncherSourceRoot {
     $response=$null; $reader=$null
     try {
         $request=[Net.HttpWebRequest]::Create(('http://localhost:'+$Port+'/src/App.tsx'))
-        $request.Proxy=$null; $request.AllowAutoRedirect=$false; $request.Timeout=800; $request.ReadWriteTimeout=800
+        # A cold Vite transform of App.tsx can take several seconds on a dev server.
+        # Bound this local identity check at 10 seconds without rejecting a slow first compile.
+        $request.Proxy=$null; $request.AllowAutoRedirect=$false; $request.Timeout=10000; $request.ReadWriteTimeout=10000
         $response=$request.GetResponse()
         if ([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt 1048576) { return $null }
         $reader=[IO.StreamReader]::new($response.GetResponseStream())
         $buffer=New-Object char[] 1048577
         $read=$reader.ReadBlockAsync($buffer,0,$buffer.Length)
-        if (-not $read.Wait(800)) { $request.Abort(); return $null }
+        if (-not $read.Wait(10000)) { $request.Abort(); return $null }
         $count=$read.Result
         if ($count -ge $buffer.Length) { return $null }
         $text=[string]::new($buffer,0,$count)
@@ -102,7 +104,9 @@ function Start-LauncherServer {
     # The server stops itself when every app tab is closed, or when this launcher process goes away.
     $env:ETF_AUTO_EXIT = '1'
     $env:ETF_PARENT_PID = [string]$PID
-    $p = Start-Process -FilePath $env.NodePath -ArgumentList $args -WorkingDirectory $env.ProjectRoot -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    # Keep the server attached to the launcher's console. Windows terminates console-attached
+    # children when that terminal closes; the Vite parent-PID watcher is a secondary safeguard.
+    $p = Start-Process -FilePath $env.NodePath -ArgumentList $args -WorkingDirectory $env.ProjectRoot -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     # Touch the handle now so ExitCode stays readable after the process exits.
     $null = $p.Handle
     [pscustomobject]@{Process=$p;LogPath=$stderr;OutputPath=$stdout;Mode=$(if ($preview) { 'Preview' } else { 'Dev' })}

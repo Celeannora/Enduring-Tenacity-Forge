@@ -85,7 +85,7 @@ export function SideboardPlanPanel({ mainboard, sideboard }: Props) {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h3 id="sb-guide-h" className="text-sm font-semibold">Sideboard guide</h3>
-          <p className="text-xs text-ink-subtle">What to bring in and take out, based on what the opponent's list actually plays.</p>
+          <p className="text-sm text-ink-subtle">What to bring in and take out, based on what the opponent's list actually plays.</p>
         </div>
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
           Opponent
@@ -105,10 +105,10 @@ export function SideboardPlanPanel({ mainboard, sideboard }: Props) {
         </label>
       </div>
 
-      {busy && <p className="text-xs text-ink-subtle" role="status">Reading their list…</p>}
+      {busy && <p className="text-sm text-ink-subtle" role="status">Reading their list…</p>}
       {plan && !busy && (
         <>
-          <p className="text-xs text-ink-muted">{plan.notes}</p>
+          <p className="text-sm text-ink-muted">{plan.notes}</p>
           {(plan.bringIn.length > 0 || plan.takeOut.length > 0) && (
             <div className="grid gap-4 sm:grid-cols-2">
               <PlanList title="Bring in" tone="text-flame-light" cards={plan.bringIn} />
@@ -131,7 +131,7 @@ function PlanList({ title, tone, cards }: { title: string; tone: string; cards: 
             <span className="w-5 shrink-0 text-sm font-medium tabular-nums">{c.quantity}</span>
             <div>
               <p className="text-sm">{c.name}</p>
-              <p className="text-xs text-ink-subtle">{c.rationale}</p>
+              <p className="text-sm text-ink-subtle">{c.rationale}</p>
             </div>
           </li>
         ))}

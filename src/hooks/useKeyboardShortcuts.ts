@@ -12,7 +12,7 @@
  *   Ctrl/Cmd + S   → save current deck
  *   B              → Build view
  *   T              → Test view
- *   M              → My decks view
+ *   M              → Saved decks (Deck tab)
  *   [              → prev mobile panel
  *   ]              → next mobile panel
  *   Escape         → close open overlays (handled by callers via callbacks)
@@ -24,6 +24,8 @@ export interface ShortcutHandlers {
   onToggleCheatsheet: () => void;
   onToggleLog?: () => void;
   onViewChange: (v: AppView) => void;
+  /** Opens the saved-decks tab inside the Deck column (default: Build view). */
+  onOpenSavedDecks?: () => void;
   onNewDeck: () => void;
   onSaveDeck: () => void;
   onEscape: () => void;
@@ -57,6 +59,9 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
       // are never hijacked by single-letter shortcuts).
       if (isTyping(e.target)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      // An open dialog owns the keyboard; only Escape passes through.
+      if (e.key !== "Escape" && document.querySelector('[aria-modal="true"]')) return;
 
       switch (e.key) {
         case "?":
@@ -106,7 +111,7 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers) {
         case "m":
         case "M":
           e.preventDefault();
-          handlers.onViewChange("decks");
+          (handlers.onOpenSavedDecks ?? (() => handlers.onViewChange("build")))();
           break;
 
         case "[":

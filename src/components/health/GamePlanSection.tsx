@@ -60,7 +60,7 @@ export function GamePlanSection({ main, detection, colors }: { main: DeckEntry[]
       <div className="space-y-2">
         <div>
           <h4 className="text-sm font-semibold text-ink">Roles</h4>
-          <p className="text-xs text-ink-subtle">
+          <p className="text-sm text-ink-subtle">
             {detection.archetype === "Unknown" ? "Card counts by job." : `Card counts by job, against a typical ${detection.archetype} deck.`}
           </p>
         </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { searchCards, getCardById, getAllKeywords, getStandardSets } from "../search";
+import { parseCardSearchQuery, searchCards, getCardById, getAllKeywords, getStandardSets } from "../search";
 import type { CardRecord } from "../types";
 
 // ---------------------------------------------------------------------------
@@ -241,6 +241,23 @@ describe("searchCards — pagination", () => {
   it("total reflects unfiltered count", async () => {
     const { total } = await searchCards({});
     expect(total).toBe(legalCards.length);
+  });
+});
+
+describe("card search query qualifiers", () => {
+  it("parses type, subtype, name, and oracle qualifiers while preserving plain terms", () => {
+    expect(parseCardSearchQuery('type:creature subtype:"Human Warrior" oracle:draw name:Adi')).toEqual({
+      types: ["creature"], subtypes: ["Human Warrior"], oracleTerms: ["draw"], nameTerms: ["Adi"],
+    });
+    expect(parseCardSearchQuery("elf type:creature")).toEqual({ text: "elf", types: ["creature"] });
+    expect(parseCardSearchQuery("t:creature st:elf o:draw n:Adeline")).toEqual({
+      types: ["creature"], subtypes: ["elf"], oracleTerms: ["draw"], nameTerms: ["Adeline"],
+    });
+  });
+
+  it("applies qualifiers together as filters", async () => {
+    const { cards } = await searchCards(parseCardSearchQuery("type:creature subtype:warrior oracle:draw"));
+    expect(cards.map((c) => c.id)).toEqual(["c1"]);
   });
 });
 

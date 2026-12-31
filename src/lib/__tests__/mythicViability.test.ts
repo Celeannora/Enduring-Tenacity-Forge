@@ -16,6 +16,9 @@ import {
   resolveCompetitiveStrength,
   computeMythicViability,
   fourOfDensityScore,
+  axisDepthScore,
+  roleDepthScore,
+  synergyDensityScore,
 } from "../mythicViability";
 
 // ── Test helpers ─────────────────────────────────────────────────────────────
@@ -159,6 +162,71 @@ describe("computeStructuralSoundness", () => {
     expect(computeStructuralSoundness(make60CardDeck()).score).toBeGreaterThan(
       computeStructuralSoundness([]).score,
     );
+  });
+});
+
+// ── synergyDensityScore: role redundancy OR closed axis depth ────────────────
+
+describe("synergyDensityScore (axis-aware)", () => {
+  // A lifegain engine whose pieces register as no generic role: sources are
+  // plain "you gain life" sorceries, payoffs plain enchantments. The old
+  // role-only scorer gave this deck 0; the closed lifegain axis should score.
+  function makeLifegainEngine(): DeckEntry[] {
+    return [
+      ...["LG Source A", "LG Source B", "LG Source C"].map((name, i) => makeEntry({
+        name, oracleId: `lg-src-${i}`, typeLine: "Sorcery", cmc: 2,
+        oracleText: "You gain 3 life.", quantity: 2,
+      })),
+      ...["LG Payoff A", "LG Payoff B"].map((name, i) => makeEntry({
+        name, oracleId: `lg-pay-${i}`, typeLine: "Enchantment", cmc: 2,
+        oracleText: "Whenever you gain life, each opponent loses 1 life.", quantity: 2,
+      })),
+      makeEntry({ name: "Filler Creature", oracleId: "filler-1", cmc: 3, quantity: 4 }),
+      makeLand("Plains", 24),
+    ];
+  }
+
+  it("credits a closed lifegain axis even when role buckets are nearly empty", () => {
+    const deck = makeLifegainEngine();
+    // Only accidental signal: the payoffs count as non-creature Finishers.
+    expect(roleDepthScore(deck)).toBe(20);
+    // weaker side = min(6 source copies, 4 payoff copies) = 4; 5 distinct cards
+    // → 45 + 4*5 + 5*4 = 85
+    expect(axisDepthScore(deck)).toBe(85);
+    expect(synergyDensityScore(deck)).toBe(85);
+    expect(computeStructuralSoundness(deck).synergyDensity).toBe(85);
+  });
+
+  it("does not credit a single source→payoff pair (flavour link, not engine depth)", () => {
+    const pair: DeckEntry[] = [
+      makeEntry({ name: "LG Source", oracleId: "pair-src", typeLine: "Sorcery", cmc: 2, oracleText: "You gain 3 life.", quantity: 4 }),
+      makeEntry({ name: "LG Payoff", oracleId: "pair-pay", typeLine: "Enchantment", cmc: 2, oracleText: "Whenever you gain life, each opponent loses 1 life.", quantity: 4 }),
+      makeLand("Plains", 24),
+    ];
+    expect(axisDepthScore(pair)).toBe(0);
+    expect(synergyDensityScore(pair)).toBe(roleDepthScore(pair));
+  });
+
+  it("does not credit one-sided axes (sources with no payoff)", () => {
+    const sourcesOnly: DeckEntry[] = [
+      makeEntry({ name: "LG Source A", oracleId: "one-src-a", typeLine: "Sorcery", cmc: 2, oracleText: "You gain 3 life.", quantity: 4 }),
+      makeEntry({ name: "LG Source B", oracleId: "one-src-b", typeLine: "Sorcery", cmc: 2, oracleText: "You gain 3 life.", quantity: 4 }),
+      makeLand("Plains", 24),
+    ];
+    expect(axisDepthScore(sourcesOnly)).toBe(0);
+  });
+
+  it("leaves role-only decks scoring exactly as before", () => {
+    const roleOnly: DeckEntry[] = [
+      makeEntry({ name: "Kill Spell", oracleId: "role-kill", cmc: 2, oracleText: "Destroy target creature.", quantity: 4 }),
+      makeEntry({ name: "Draw Spell", oracleId: "role-draw", cmc: 2, oracleText: "Draw two cards.", quantity: 4 }),
+      makeEntry({ name: "Filler Creature", oracleId: "role-filler", cmc: 3, quantity: 4 }),
+      makeLand("Plains", 24),
+    ];
+    // removal ≥3 and draw ≥3 → 40; no role ≥6 and no closed axis.
+    expect(roleDepthScore(roleOnly)).toBe(40);
+    expect(axisDepthScore(roleOnly)).toBe(0);
+    expect(synergyDensityScore(roleOnly)).toBe(40);
   });
 });
 

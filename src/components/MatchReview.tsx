@@ -1,3 +1,4 @@
+import { useDialog } from "./ui/useDialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GameRecord, GameReview, ReviewEvent, ReviewSide, ReviewTurn } from "../lib/engine";
 import type { MatchupOutcome } from "../lib/engine";
@@ -76,8 +77,8 @@ function LifeChart({ review }: { review: GameReview }) {
       </figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} className="h-28 w-full" role="img" aria-label={`Life totals over ${pts.length - 1} turns. You ended at ${last.you}, the opponent at ${last.opp}.`}>
         <line x1={P} x2={W - P} y1={y(0)} y2={y(0)} className="stroke-line" strokeDasharray="3 3" />
-        <text x={2} y={y(0) + 3} className="fill-ink-subtle text-[9px]">0</text>
-        <text x={2} y={y(20) + 3} className="fill-ink-subtle text-[9px]">20</text>
+        <text x={2} y={y(0) + 3} className="fill-ink-subtle text-xs">0</text>
+        <text x={2} y={y(20) + 3} className="fill-ink-subtle text-xs">20</text>
         <path d={line("opp")} fill="none" className="stroke-flame" strokeWidth={2} />
         <path d={line("you")} fill="none" className="stroke-gold" strokeWidth={2} />
       </svg>
@@ -88,7 +89,7 @@ function LifeChart({ review }: { review: GameReview }) {
 function Stats({ side, label }: { side?: ReviewSide; label: string }) {
   if (!side) return null;
   return (
-    <dl className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-ink-muted" aria-label={`${label} at the start of the turn`}>
+    <dl className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-muted" aria-label={`${label} at the start of the turn`}>
       <div className="flex gap-1"><dt>Life</dt><dd className="font-semibold tabular-nums text-ink">{side.life}</dd></div>
       <div className="flex gap-1"><dt>Hand</dt><dd className="tabular-nums text-ink">{side.hand}</dd></div>
       <div className="flex gap-1"><dt>Lands</dt><dd className="tabular-nums text-ink">{side.lands}</dd></div>
@@ -109,14 +110,14 @@ function TurnCell({ turn, who, showAll, first, round }: { turn?: ReviewTurn; who
         <Stats side={side} label={who === "you" ? "You" : "Opponent"} />
       </header>
       {events.length === 0
-        ? <p className="text-xs text-ink-subtle">Nothing notable happened.</p>
+        ? <p className="text-sm text-ink-subtle">Nothing notable happened.</p>
         : (
           <ul className="space-y-1">
             {events.map((e, i) => {
               const t = labelFor(e);
               return (
                 <li key={i} className="flex gap-2 text-[13px] leading-snug text-ink">
-                  <span className={`mt-0.5 w-[58px] shrink-0 self-start rounded border px-1 text-center text-[10px] font-semibold uppercase tracking-wide ${t?.cls ?? "border-line text-ink-subtle"}`}>{t?.label ?? "Info"}</span>
+                  <span className={`mt-0.5 w-[58px] shrink-0 self-start rounded border px-1 text-center text-xs font-semibold uppercase tracking-wide ${t?.cls ?? "border-line text-ink-subtle"}`}>{t?.label ?? "Info"}</span>
                   <span className="min-w-0 break-words">{tidyReviewText(e.text)}</span>
                 </li>
               );
@@ -139,7 +140,7 @@ function GameDetail({ game, showAll }: { game: GameRecord; showAll: boolean }) {
         {outcome[0] && <span className="text-ink-muted">{tidyReviewText(outcome[0].text)}.</span>}
       </div>
       {review.pregame.length > 0 && (
-        <p className="text-xs text-ink-muted">Opening hands: {review.pregame.map(e => tidyReviewText(e.text).replace(/\.+$/, "")).join(". ")}.</p>
+        <p className="text-sm text-ink-muted">Opening hands: {review.pregame.map(e => tidyReviewText(e.text).replace(/\.+$/, "")).join(". ")}.</p>
       )}
       <LifeChart review={review} />
 
@@ -158,7 +159,7 @@ function GameDetail({ game, showAll }: { game: GameRecord; showAll: boolean }) {
           </li>
         ))}
       </ol>
-      {review.truncated && <p className="text-xs text-ink-subtle">This game was long, so the engine stopped recording details partway through.</p>}
+      {review.truncated && <p className="text-sm text-ink-subtle">This game was long, so the engine stopped recording details partway through.</p>}
 
       {review.end && (
         <section aria-label="Final board" className="grid gap-2 rounded-xl border hairline bg-surface-2/50 p-3 sm:grid-cols-2">
@@ -167,7 +168,7 @@ function GameDetail({ game, showAll }: { game: GameRecord; showAll: boolean }) {
             <div key={w}>
               <p className="text-xs font-medium text-ink-muted">{w === "you" ? "You" : "Opponent"}</p>
               <Stats side={review.end[w]} label={w === "you" ? "You" : "Opponent"} />
-              <p className="text-[11px] text-ink-subtle">{review.end[w]!.graveyard} in graveyard, {review.end[w]!.library} left in library</p>
+              <p className="text-xs text-ink-subtle">{review.end[w]!.graveyard} in graveyard, {review.end[w]!.library} left in library</p>
             </div>
           ))}
         </section>
@@ -182,25 +183,24 @@ export function MatchReview({ outcome, onClose }: { outcome: MatchupOutcome; onC
   const reviewed = records.filter(g => g.review && g.review.turns.length > 0);
   const [sel, setSel] = useState(reviewed[0]?.game ?? null);
   const [showAll, setShowAll] = useState(false);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useDialog(onClose);
   const bodyRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { closeRef.current?.focus(); }, []);
   useEffect(() => { bodyRef.current?.scrollTo({ top: 0 }); }, [sel]);
   const game = reviewed.find(g => g.game === sel);
 
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-abyss/70 sm:p-6" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-labelledby="match-review-title"
+      <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="match-review-title"
         className="flex w-full max-w-6xl flex-col overflow-hidden border-line-strong bg-surface-1 shadow-2xl sm:rounded-2xl sm:border"
-        onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === "Escape") onClose(); }}>
+        onClick={e => e.stopPropagation()}>
         <header className="flex items-start justify-between gap-3 border-b hairline p-4">
           <div>
             <h2 id="match-review-title" className="text-base font-semibold text-ink">Game review: you vs {outcome.name}</h2>
-            <p className="text-xs text-ink-muted">
+            <p className="text-sm text-ink-muted">
               {outcome.run.wins} won, {outcome.run.losses} lost. Forge {outcome.run.engineVersion} played both decks; this is what each side did, turn by turn.
             </p>
           </div>
-          <button ref={closeRef} type="button" className="btn-ghost h-8 w-8 shrink-0 px-0" onClick={onClose} aria-label="Close game review">
+          <button data-autofocus type="button" className="btn-ghost h-8 w-8 shrink-0 px-0" onClick={onClose} aria-label="Close game review">
             <IconClose size={16} />
           </button>
         </header>
@@ -209,7 +209,7 @@ export function MatchReview({ outcome, onClose }: { outcome: MatchupOutcome; onC
           <div className="p-8 text-center text-sm text-ink-muted">
             {records.length === 0
               ? "This engine did not send any game details."
-              : "Update the engine (run \"Setup and Play\" again) to see turn-by-turn game reviews."}
+              : "Update the engine (run \"Start Enduring Tenacity\" again) to see turn-by-turn game reviews."}
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -222,14 +222,14 @@ export function MatchReview({ outcome, onClose }: { outcome: MatchupOutcome; onC
                       <span>Game {g.game}</span>
                       <span className="flex items-baseline gap-2">
                         <span className={`font-semibold ${outcomeCls(g)}`}>{outcomeText(g)}</span>
-                        <span className="text-[11px] text-ink-subtle">T{g.turns}</span>
+                        <span className="text-xs text-ink-subtle">T{g.turns}</span>
                       </span>
                     </button>
                   </li>
                 ))}
               </ul>
               {records.length > reviewed.length && (
-                <p className="hidden px-3 pb-3 text-[11px] text-ink-subtle md:block">Details are kept for the first {reviewed.length} of {records.length} games.</p>
+                <p className="hidden px-3 pb-3 text-sm text-ink-subtle md:block">Details are kept for the first {reviewed.length} of {records.length} games.</p>
               )}
             </nav>
             <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto p-4">

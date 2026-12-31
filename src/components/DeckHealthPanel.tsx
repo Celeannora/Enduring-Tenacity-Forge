@@ -100,7 +100,7 @@ export function DeckHealthPanel() {
           <div className="rounded-lg bg-abyss-2/70 p-2"><dt className="text-xs text-ink-subtle">Average cost</dt><dd className="tabular-nums text-ink">{stats.avgMV === null ? "n/a" : stats.avgMV.toFixed(2)}</dd></div>
           <div className="rounded-lg bg-abyss-2/70 p-2"><dt className="text-xs text-ink-subtle">Plays like</dt><dd className="flex items-center gap-1 text-ink">{detection.archetype === "Unknown" ? "Unclear" : detection.archetype}{stats.colors.map((c) => <ManaPip key={c} color={c} size={16} />)}</dd></div>
         </dl>
-        <p className="text-xs text-ink-subtle">Three checks below, in order. Each one answers in its header; open it for the detail.</p>
+        <p className="text-sm text-ink-subtle">Three checks below, in order. Each one answers in its header; open it for the detail.</p>
       </section>
 
       <Category id="legality" title="Legal?" verdict={legalVerdict} defaultOpen={!validation.legal}>

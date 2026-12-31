@@ -59,7 +59,7 @@ export function RealMatchesPanel() {
     <div className="space-y-4 text-ink">
       <section className="rounded-xl border border-line bg-surface-1/40 p-4" aria-labelledby="log-h">
         <h3 id="log-h" className="text-sm font-semibold">Log a match</h3>
-        <p className="mb-3 text-xs text-ink-subtle">Results update this deck's record on the Home screen.</p>
+        <p className="mb-3 text-sm text-ink-subtle">Results update this deck's record on the Home screen.</p>
         <div className="grid gap-2 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-xs text-ink-muted">
             Opponent deck
@@ -122,7 +122,7 @@ export function RealMatchesPanel() {
               </div>
             ))}
           </dl>
-          {s.total < 10 && <p className="text-xs text-ink-subtle">{s.total} match{s.total === 1 ? "" : "es"} is too few to judge a win rate; treat these as notes.</p>}
+          {s.total < 10 && <p className="text-sm text-ink-subtle">{s.total} match{s.total === 1 ? "" : "es"} is too few to judge a win rate; treat these as notes.</p>}
           {s.byOpponent.length > 1 && (
             <table className="w-full text-sm">
               <thead className="text-xs text-ink-muted"><tr><th className="py-1 text-left font-medium">Opponent</th><th className="text-right font-medium">W–L–D</th><th className="text-right font-medium">Win rate</th></tr></thead>
@@ -142,7 +142,7 @@ export function RealMatchesPanel() {
               <li key={m.id} className="flex items-start justify-between gap-2 rounded-lg border border-line bg-surface-1 px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate text-sm"><span className={`mr-2 font-semibold ${TONE[m.result]}`}>{LABEL[m.result]}</span>vs {m.opponent}</p>
-                  <p className="text-xs text-ink-subtle">
+                  <p className="text-sm text-ink-subtle">
                     {new Date(m.playedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
                     {m.games?.length ? ` · games ${m.games.map((g) => g.result[0].toUpperCase()).join("")}` : ""}
                     {m.notes ? ` · ${m.notes}` : ""}

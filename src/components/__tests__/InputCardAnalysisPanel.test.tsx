@@ -24,11 +24,18 @@ let settings: AISettings;
 let sequence = 0;
 const onApply = vi.fn();
 const adviceFor = (messages: AIChatMessage[]) => {
-  const payload = JSON.parse(messages.at(-1)!.content) as { inputs: { oracleId: string; quantity: number; quantityLocked: boolean }[] };
-  return JSON.stringify({ ...advice, inputs: payload.inputs.map(input => ({ ...advice.inputs[0], oracleId: input.oracleId, recommendedQuantity: input.quantityLocked ? input.quantity : Math.max(input.quantity, 1) })) });
+  const payload = JSON.parse(messages.at(-1)!.content) as { sourceCards: { oracleId: string; quantity: number; quantityLocked: boolean }[] };
+  return JSON.stringify({ ...advice, inputs: payload.sourceCards.map(input => ({ ...advice.inputs[0], oracleId: input.oracleId, recommendedQuantity: input.quantityLocked ? input.quantity : Math.max(input.quantity, 1) })) });
 };
 const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text);
-const click = async (text: string) => { await act(async () => button(text)!.click()); };
+const openAnalysisPanel = async () => {
+  const details = host.querySelector<HTMLDetailsElement>('[data-testid="llm-card-analysis"] > details');
+  if (details && !details.open) await act(async () => details.querySelector("summary")!.click());
+};
+const click = async (text: string) => {
+  if (text === "Analyze inputs") await openAnalysisPanel();
+  await act(async () => button(text)!.click());
+};
 const render = async (extra = {}) => { await act(async () => root.render(<InputCardAnalysisPanel entries={entries} format="standard" mainboardSize={60} colors={[]} onApply={onApply} {...extra} />)); };
 beforeEach(async () => {
   sequence++;
@@ -41,6 +48,35 @@ beforeEach(async () => {
   await render();
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+it("shows the live analysis log and partial streamed model response", async () => {
+  let emit!: (chunk: string) => void;
+  let finish!: (value: string) => void;
+  const generateStream = vi.fn((_request: Parameters<NonNullable<AIProvider["generateStream"]>>[0], onToken: (chunk: string) => void) => {
+    emit = onToken;
+    return new Promise<string>(resolve => { finish = resolve; });
+  });
+  vi.mocked(makeProvider).mockReturnValue({
+    id: "streaming", label: "Streaming mock", isReady: vi.fn().mockResolvedValue(true),
+    generate: vi.fn(), generateStream,
+  });
+  await click("Analyze inputs");
+  expect(host.textContent).toContain("Checking Streaming mock availability");
+  const partial = '{"schemaVersion":1,"title":"in progress';
+  await act(async () => emit(partial));
+  expect(host.querySelector('[aria-label="Streamed model response"]')?.textContent).toBe(partial);
+  const raw = adviceFor([{ role: "user", content: JSON.stringify({ sourceCards: [{ oracleId: "source", quantity: 1, quantityLocked: false }] }) }]);
+  await act(async () => { emit(raw); finish(raw); });
+  expect(host.textContent).toContain("Blueprint validated successfully.");
+  expect(host.textContent).toContain("Component plan");
+});
+it("keeps the blueprint section collapsed while its controls update", async () => {
+  await openAnalysisPanel();
+  const disclosure = host.querySelector<HTMLDetailsElement>('[data-testid="llm-card-analysis"] details')!;
+  expect(disclosure.open).toBe(true);
+  disclosure.open = false;
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  expect(disclosure.open).toBe(false);
+});
 it("keeps pinned quantities and required state read-only", async () => {
   entries = [{ ...entries[0], quantity: 2 }];
   await render({ pins: { source: 3 } });
@@ -52,7 +88,11 @@ it("keeps pinned quantities and required state read-only", async () => {
 });
 it("only applies explicitly checked setting groups", async () => {
   await click("Analyze inputs");
+  expect(host.textContent).toContain("Archetype: Aggro · speed: fast · spell mix: balanced");
+  expect(host.textContent).toContain("Colors: Red (R)");
+  expect(host.textContent).toContain("24 lands · avg MV 2 · curve 0:0 1:12 2:12 3:8 4:4 5:0 6+:0");
   for (const group of ["Strategy", "Colors", "Themes", "Roles"]) await act(async () => host.querySelector<HTMLInputElement>(`[aria-label="Apply ${group}"]`)!.click());
+  expect(host.textContent).toContain("1 of 5 groups selected. Unchecked groups will stay as they are.");
   await click("Apply selected settings");
   expect(onApply).toHaveBeenCalledWith({ landCountTarget: 24, curveTargets: advice.curveTargets, targetAverageManaValue: 2 });
 });
@@ -134,37 +174,38 @@ it("automatically sends every distinct current mainboard card in one Analyze act
   entries.push({ ...entries[0], card: card("sideboard-only", { typeLine: "Creature" }), board: "side" });
   const pins = { "input-0": 3 };
   await render({ pins });
-  expect(host.textContent).toContain("Current Main deck inputs (7)");
+  expect(host.textContent).toContain("Main deck cards · 7");
+  expect(host.querySelector('[aria-label="Current Main deck inputs"]')?.closest("details")?.open).toBe(false);
   expect(host.querySelector('[aria-label^="Analyze input-"]')).toBeNull();
   expect(host.querySelector('[aria-label^="Required input-"]')).toBeNull();
   await click("Analyze inputs");
   const ai = vi.mocked(makeProvider).mock.results.at(-1)!.value!;
   expect(ai.generate).toHaveBeenCalledTimes(1);
   const payload = JSON.parse(ai.generate.mock.calls[0][0].messages[1].content);
-  expect(payload.inputs).toHaveLength(7);
-  expect(payload.inputs.map((input: { oracleId: string }) => input.oracleId)).toEqual(currentMainEntries.map(e => e.card.oracleId));
-  expect(payload.inputs.map((input: { name: string }) => input.name)).toEqual(currentMainEntries.map(e => e.card.name));
-  expect(payload.inputs[0]).toMatchObject({ quantity: 3, quantityLocked: true, required: true, typeLine: "Creature", manaValue: 1 });
-  expect(payload.inputs[1]).toMatchObject({ quantity: 1, quantityLocked: true, required: true });
-  expect(payload.inputs.slice(2).every((input: { quantityLocked: boolean; required: boolean }) => !input.quantityLocked && input.required)).toBe(true);
+  expect(payload.sourceCards).toHaveLength(7);
+  expect(payload.sourceCards.map((input: { oracleId: string }) => input.oracleId)).toEqual(currentMainEntries.map(e => e.card.oracleId));
+  expect(payload.sourceCards.map((input: { name: string }) => input.name)).toEqual(currentMainEntries.map(e => e.card.name));
+  expect(payload.sourceCards[0]).toMatchObject({ oracleId: "input-0", quantity: 3, quantityLocked: true, required: true, typeLine: "Creature", manaValue: 1 });
+  expect(payload.sourceCards[1]).toMatchObject({ oracleId: "input-1", quantity: 1, quantityLocked: true, required: true });
+  expect(payload.sourceCards.slice(2).every((input: { quantityLocked: boolean; required: boolean }) => !input.quantityLocked && input.required)).toBe(true);
 });
 it("automatically includes new and replacement mainboard cards and excludes removed cards", async () => {
   await click("Analyze inputs");
   const ai = vi.mocked(makeProvider).mock.results.at(-1)!.value!;
   const userPayload = () => JSON.parse(ai.generate.mock.calls.at(-1)![0].messages[1].content);
-  expect(userPayload().inputs.map((input: { oracleId: string }) => input.oracleId)).toEqual(["source"]);
+  expect(userPayload().sourceCards.map((input: { oracleId: string }) => input.oracleId)).toEqual(["source"]);
   entries = [...entries, { ...entries[0], card: card("added", { typeLine: "Creature", colorIdentityJson: "[]" }) }];
   await render();
   await click("Analyze inputs");
-  expect(userPayload().inputs.map((input: { oracleId: string }) => input.oracleId)).toEqual(["source", "added"]);
+  expect(userPayload().sourceCards.map((input: { oracleId: string }) => input.oracleId)).toEqual(["source", "added"]);
   entries = entries.filter(e => e.card.oracleId !== "source");
   await render();
   await click("Analyze inputs");
-  expect(userPayload().inputs.map((input: { oracleId: string }) => input.oracleId)).toEqual(["added"]);
+  expect(userPayload().sourceCards.map((input: { oracleId: string }) => input.oracleId)).toEqual(["added"]);
   entries = [{ ...entries[0], card: card("replacement", { typeLine: "Creature", colorIdentityJson: "[]" }) }];
   await render();
   await click("Analyze inputs");
-  expect(userPayload().inputs.map((input: { oracleId: string }) => input.oracleId)).toEqual(["replacement"]);
+  expect(userPayload().sourceCards.map((input: { oracleId: string }) => input.oracleId)).toEqual(["replacement"]);
 });
 it("asks for cards in Main and disables analysis for an empty deck", async () => {
   entries = []; await render();

@@ -70,22 +70,22 @@ function CompetitiveTrack({ report }: { report: MythicViabilityReport }) {
     return (
       <div className="rounded-md border border-line-strong bg-surface-1/60 p-2 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${tier1 ? "bg-ember text-on-accent" : "bg-rose text-ink"}`}>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-bold uppercase tracking-wide ${tier1 ? "bg-ember text-on-accent" : "bg-rose text-ink"}`}>
             {tier1 ? "🏆 Tier-1 win rate" : "💎 Competitive"}
           </span>
           <span className="text-sm font-bold text-ink tabular-nums">{c.winRate.toFixed(1)}% WR</span>
           {c.confidenceInterval && (
-            <span className="text-[11px] text-ink-subtle tabular-nums">
+            <span className="text-xs text-ink-subtle tabular-nums">
               95% CI {c.confidenceInterval[0].toFixed(1)}–{c.confidenceInterval[1].toFixed(1)}%
             </span>
           )}
         </div>
-        <div className="text-[11px] text-ink-muted">
+        <div className="text-xs text-ink-muted">
           Matched <strong className="text-ink">{c.sourceArchetype}</strong>
           {c.sampleSize != null && <span className="text-ink-subtle"> · {c.sampleSize.toLocaleString()} games</span>}
           {c.matchConfidence != null && <span className="text-ink-subtle"> · match {(c.matchConfidence * 100).toFixed(0)}%</span>}
         </div>
-        <div className="text-[10px] text-ink-subtle">
+        <div className="text-xs text-ink-subtle">
           Real ladder win rate{c.source ? ` · ${c.source}` : ""}{age ? ` · ${age}` : ""}
         </div>
       </div>
@@ -102,12 +102,12 @@ function CompetitiveTrack({ report }: { report: MythicViabilityReport }) {
   return (
     <div className="rounded-md border border-dashed border-line-strong bg-surface-1/40 p-2 space-y-1">
       <div className="flex items-center gap-2">
-        <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink">
+        <span className="rounded-full bg-surface-3 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-ink">
           ❔ No market data
         </span>
         <span className="text-xs text-ink-muted">Structural soundness only</span>
       </div>
-      <div className="text-[11px] text-ink-subtle">{message}</div>
+      <div className="text-xs text-ink-subtle">{message}</div>
     </div>
   );
 }
@@ -171,13 +171,13 @@ export function MythicViabilityPanel({ report, tempoScore, cardAdvantageScore, c
           <div className="text-xs font-semibold uppercase tracking-wide text-ink">Combo chains found</div>
           <div className="space-y-1">
             {uniqueChains(comboChains).slice(0, 5).map((chain) => (
-              <div key={`${chain.kind}:${chain.oracleIds.join("|")}`} className="rounded border border-flame-deep/50 bg-flame-deep/20 px-2 py-1.5 text-[11px] text-ink">
+              <div key={`${chain.kind}:${chain.oracleIds.join("|")}`} className="rounded border border-flame-deep/50 bg-flame-deep/20 px-2 py-1.5 text-xs text-ink">
                 <span className="mr-1 font-semibold text-flame-light">{chain.kind === "loop" ? "Recurring loop" : "Chain"}</span>
                 <span>{chain.explanation}</span>
               </div>
             ))}
             {verifiedCombos.slice(0, 5).map((combo) => (
-              <div key={combo.id} className="rounded border border-rose/50 bg-rose/10 px-2 py-1.5 text-[11px] text-ink">
+              <div key={combo.id} className="rounded border border-rose/50 bg-rose/10 px-2 py-1.5 text-xs text-ink">
                 <span className="mr-1 font-semibold text-rose">Verified combo</span>
                 <span>{combo.explanation}</span>
               </div>

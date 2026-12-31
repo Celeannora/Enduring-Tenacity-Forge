@@ -16,6 +16,10 @@
 
 import { db } from "../db";
 import type { CardRecord, ManaColor } from "../types";
+import type { ConstructedFormat } from "../formats";
+import { computePowerScore } from "../powerScore";
+import { getCompetitivePower } from "../competitivePower";
+import { standaloneValue, STANDALONE_FLOOR } from "../generator/playability";
 import {
   axisLinks,
   axisPhrase,
@@ -64,6 +68,8 @@ export type RecommenderFilter = {
    * Older DB rows that lack `legalitiesJson` are always allowed through.
    */
   legalityFormat?: string;
+  /** Optional in-memory card pool for CLI / headless execution */
+  cardPool?: readonly CardRecord[];
 };
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -213,7 +219,7 @@ export async function recommendSynergyCards(
   seeds: CardRecord[],
   filter: RecommenderFilter = {}
 ): Promise<SynergyRecommendation> {
-  const { limit = 40, excludeOracleIds = new Set<string>(), maxCmc, typeFilter = [], legalityFormat } = filter;
+  const { limit = 40, excludeOracleIds = new Set<string>(), maxCmc, typeFilter = [], legalityFormat, cardPool } = filter;
 
   if (seeds.length === 0) {
     return {
@@ -246,14 +252,16 @@ export async function recommendSynergyCards(
   const seedIds = new Set(seeds.map((s) => s.oracleId));
   const excluded = new Set([...seedIds, ...excludeOracleIds]);
 
-  let query = db.cards.toCollection();
-
-  // Apply CMC filter if requested
-  if (maxCmc !== undefined) {
-    query = db.cards.where("cmc").belowOrEqual(maxCmc);
+  let allCandidates: readonly CardRecord[];
+  if (cardPool && cardPool.length > 0) {
+    allCandidates = maxCmc !== undefined ? cardPool.filter((c) => (c.cmc ?? 0) <= maxCmc) : cardPool;
+  } else {
+    let query = db.cards.toCollection();
+    if (maxCmc !== undefined) {
+      query = db.cards.where("cmc").belowOrEqual(maxCmc);
+    }
+    allCandidates = await query.toArray();
   }
-
-  const allCandidates = await query.toArray();
 
   // ── 3. Score candidates ────────────────────────────────────────────────────
   const scored: SynergyCandidate[] = [];
@@ -277,7 +285,7 @@ export async function recommendSynergyCards(
     // Legality filter
     if (legalityFormat && legalityFormat !== "any" && !isCardLegalInFormat(card, legalityFormat)) continue;
 
-    const result = scoreCandidateAgainstSeeds(card, features, rankedAxes, seeds);
+    const result = scoreCandidateAgainstSeeds(card, features, rankedAxes, seeds, legalityFormat);
     if (result.score <= 0) continue;
 
     scored.push(result);
@@ -352,7 +360,8 @@ function scoreCandidateAgainstSeeds(
   card: CardRecord,
   seedFeatures: SeedFeatures[],
   rankedAxes: MechanicAxis[],
-  _seeds: CardRecord[]
+  _seeds: CardRecord[],
+  legalityFormat?: string,
 ): SynergyCandidate {
   const candidateProfile = buildSynergyProfile(card);
   const candidateText = (card.oracleText ?? "").toLowerCase();
@@ -452,6 +461,20 @@ function scoreCandidateAgainstSeeds(
   if (isDraw && score > 0) { score += 1; addReason(reasons, "Provides card draw."); }
   if (isRemoval && score > 0) { score += 0.5; addReason(reasons, "Interaction / removal."); }
   if (isProtection && score > 0) { score += 0.5; }
+
+  // ── Constructed power & standalone playability ─────────────────────────────
+  if (score > 0) {
+    const fmt = (legalityFormat && legalityFormat !== "any" ? legalityFormat : "standard") as ConstructedFormat;
+    const compPower = getCompetitivePower(card);
+    const power = computePowerScore(card, compPower, fmt);
+    const sv = standaloneValue(card);
+    score += power * 0.4 + sv * 3;
+    if (/can't attack or block unless|cursed role token attached to it/i.test(candidateText)) {
+      score *= 0.35;
+    } else if (card.typeLine.includes("Creature") && sv < STANDALONE_FLOOR) {
+      score *= 0.55;
+    }
+  }
 
   // ── EDHREC popularity slight tiebreaker ─────────────────────────────────────
   if (card.edhrecRank != null && score > 0) {

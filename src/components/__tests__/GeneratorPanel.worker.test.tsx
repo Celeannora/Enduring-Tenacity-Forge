@@ -25,7 +25,10 @@ let root: Root;
 let container: HTMLDivElement;
 let mounted: boolean;
 const button = (text: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === text)!;
-async function click(text: string) { await act(async () => button(text).click()); }
+async function click(text: string) {
+  await vi.waitFor(() => expect(button(text)).toBeDefined());
+  await act(async () => button(text).click());
+}
 async function type(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
     const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -64,7 +67,7 @@ describe("GeneratorPanel worker dispatch", () => {
     expect(MockGeneratorWorker.instances).toHaveLength(0);
     const message = container.querySelector("#gen-color-message")!;
     expect(message.getAttribute("role")).toBe("alert");
-    expect(message.textContent).toContain("Pick at least one color");
+    expect(message.textContent).toContain("Choose at least one color");
   });
 
   it("rechecks a variant before applying and preserves the accepted deck on failure", async () => {
@@ -179,6 +182,7 @@ describe("GeneratorPanel worker dispatch", () => {
     await click("Generate Deck");
     let finish!: (result: typeof initial) => void;
     vi.mocked(refineDeckAI).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Feedback"]')).not.toBeNull());
     await type(container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Feedback"]')!, "more removal");
     await click("Send & Regenerate");
     const config = vi.mocked(refineDeckAI).mock.calls[0][5]!;

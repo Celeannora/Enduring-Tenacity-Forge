@@ -58,14 +58,14 @@ import type { OpponentScenario } from "../simulation/scenarioTypes";
 
 // Per-archetype role multipliers — how much each card type matters.
 const ROLE_WEIGHT: Record<Archetype, Partial<Record<CardRole | "Threat" | "default", number>>> = {
-  Aggro:     { Beater: 2.1, EvasiveThreat: 2.3, Removal: 1.8, Protection: 1.2, BoardWipe: 0.05, Counterspell: 0.1, CardDraw: 0.8, Ramp: 0.2, Threat: 1.8, default: 0.55 },
-  Midrange:  { Beater: 1.6, EvasiveThreat: 1.6, ValueEngine: 2.4, Removal: 2.2, Discard: 2.0, CardDraw: 1.8, BoardWipe: 1.4, Counterspell: 1.4, Threat: 1.5, default: 0.8 },
-  Control:   { BoardWipe: 2.7, Counterspell: 2.8, CardDraw: 2.4, Removal: 2.4, Discard: 2.0, Bounce: 1.7, Finisher: 1.5, default: 0.45 },
-  Tempo:     { EvasiveThreat: 2.4, Counterspell: 2.3, Bounce: 2.0, Removal: 1.8, Discard: 1.7, CardDraw: 1.5, Threat: 1.5, default: 0.65 },
-  Combo:     { Tutor: 2.4, CardDraw: 2.0, Ramp: 1.6, Counterspell: 1.8, Discard: 1.8, Finisher: 1.5, default: 0.75 },
-  Ramp:      { Ramp: 2.5, LandFetch: 2.2, BoardWipe: 1.8, Removal: 1.6, Finisher: 1.9, CardDraw: 1.5, default: 0.65 },
-  Prison:    { BoardWipe: 2.2, Removal: 2.2, Counterspell: 2.0, CardDraw: 1.8, ValueEngine: 1.6, Finisher: 1.4, default: 0.5 },
-  Unknown:   { Removal: 1.9, Counterspell: 1.5, Discard: 1.5, CardDraw: 1.4, Threat: 1.3, default: 0.75 },
+  Aggro:     { Beater: 2.1, EvasiveThreat: 2.3, Removal: 1.8, Protection: 1.2, Payoff: 1.8, Enabler: 1.6, BoardWipe: 0.05, Counterspell: 0.1, CardDraw: 0.8, Ramp: 0.2, Threat: 1.8, default: 0.55 },
+  Midrange:  { Beater: 1.6, EvasiveThreat: 1.6, ValueEngine: 2.4, Removal: 2.2, Discard: 2.0, CardDraw: 1.8, Payoff: 1.6, Enabler: 1.5, BoardWipe: 1.4, Counterspell: 1.4, Threat: 1.5, default: 0.8 },
+  Control:   { BoardWipe: 2.7, Counterspell: 2.8, CardDraw: 2.4, Removal: 2.4, Discard: 2.0, Bounce: 1.7, Finisher: 1.5, Payoff: 1.4, Enabler: 1.3, default: 0.45 },
+  Tempo:     { EvasiveThreat: 2.4, Counterspell: 2.3, Bounce: 2.0, Removal: 1.8, Discard: 1.7, CardDraw: 1.5, Payoff: 1.6, Enabler: 1.5, Threat: 1.5, default: 0.65 },
+  Combo:     { Tutor: 2.4, CardDraw: 2.0, Ramp: 1.6, Counterspell: 1.8, Discard: 1.8, Finisher: 1.5, Payoff: 1.8, Enabler: 1.7, default: 0.75 },
+  Ramp:      { Ramp: 2.5, LandFetch: 2.2, BoardWipe: 1.8, Removal: 1.6, Finisher: 1.9, CardDraw: 1.5, Payoff: 1.4, Enabler: 1.3, default: 0.65 },
+  Prison:    { BoardWipe: 2.2, Removal: 2.2, Counterspell: 2.0, CardDraw: 1.8, ValueEngine: 1.6, Finisher: 1.4, Payoff: 1.4, Enabler: 1.3, default: 0.5 },
+  Unknown:   { Removal: 1.9, Counterspell: 1.5, Discard: 1.5, CardDraw: 1.4, Payoff: 1.4, Enabler: 1.3, Threat: 1.3, default: 0.75 },
 };
 
 const ARCHETYPE_TO_CURVE_PROFILE: Record<Archetype, ArchetypeCurveProfile> = {
@@ -112,10 +112,15 @@ export function roleMultiplier(card: CardRecord, archetype: Archetype): number {
   const weights = ROLE_WEIGHT[archetype];
   const def = weights.default ?? 1.0;
   const roles = assignRoles(card);
-  if (roles.length === 0) return def;
+  const text = (card.oracleText ?? "").toLowerCase();
+  const isScalingSynergyCreature =
+    card.typeLine.includes("Creature") && /\+1\/\+1 counter|whenever you gain life/.test(text);
+  if (roles.length === 0 && !isScalingSynergyCreature) return def;
 
   let max = def;
-  if (isThreat(roles) && weights.Threat) max = Math.max(max, weights.Threat);
+  if ((isThreat(roles) || isScalingSynergyCreature) && weights.Threat) {
+    max = Math.max(max, weights.Threat);
+  }
   for (const r of roles) {
     const w = weights[r];
     if (w !== undefined && w > max) max = w;
@@ -339,15 +344,29 @@ export interface CardScoreDetail {
  * whose text needs another event, and decks short on card flow are all things a
  * win-rate gauntlet hides but a player feels every game.
  */
-export function playabilityScoreTerm(card: CardRecord, deckSoFar: DeckEntry[]): number {
+export function playabilityScoreTerm(card: CardRecord, deckSoFar: DeckEntry[], options?: GenerateOptions): number {
   if (card.typeLine.includes("Land")) return 0;
   let term = 0;
   const isBody = /creature/i.test(card.typeLine.split("//")[0]);
   const flow = isCardFlow(card);
   const answer = interactionValue(card) > 0;
   const v = standaloneValue(card);
-  if (isBody && !flow && !answer && v < STANDALONE_FLOOR) term -= (STANDALONE_FLOOR - v) * 30;
-  if (isConditional(card)) {
+  const activeAxes = options?.synergyAxes ?? [];
+  const profile = activeAxes.length > 0 ? buildSynergyProfile(card) : null;
+  const res = options?.seedSynergyContext?.resourceSpec?.name;
+  const onActiveSynergyPlan =
+    Boolean(
+      profile &&
+        activeAxes.some(
+          (ax) => ax !== "draw" && ax !== "etb" && (profile.sourceTags.has(ax) || profile.payoffTags.has(ax))
+        )
+    ) ||
+    Boolean(res && new RegExp(`\\b${res}\\b`, "i").test(card.oracleText ?? ""));
+
+  if (isBody && !flow && !answer && v < STANDALONE_FLOOR && !onActiveSynergyPlan) {
+    term -= (STANDALONE_FLOOR - v) * 30;
+  }
+  if (isConditional(card) && !onActiveSynergyPlan) {
     const condCopies = deckSoFar.reduce((n, e) => n + (e.board === "main" && isConditional(e.card) ? e.quantity : 0), 0);
     term -= Math.min(18, 5 + 1.5 * condCopies);
   }
@@ -426,7 +445,7 @@ export function cardScoreDetail(
     : 0;
   const scenarioZeroCoverageWarning = scenarioRobustness?.zeroCoverage ?? false;
 
-  const playabilityTerm = playabilityScoreTerm(card, deckSoFar);
+  const playabilityTerm = playabilityScoreTerm(card, deckSoFar, options);
   const genericTotal =
     playabilityTerm +
     rolePowerContribution +

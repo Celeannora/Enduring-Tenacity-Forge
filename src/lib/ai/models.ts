@@ -3,9 +3,7 @@ import type { AISettings } from "./provider";
 function explainFetchError(e: unknown, label: string): Error {
   const msg = e instanceof Error ? e.message : String(e);
   if (/failed to fetch|networkerror|load failed/i.test(msg)) {
-    return new Error(
-      `${label}: network/CORS blocked. If using LM Studio, open Developer → Server and enable "CORS" (and confirm the server is running on the URL/port above).`
-    );
+    return new Error("Could not reach the server. Check the URL, and that the server is running with CORS enabled.");
   }
   return new Error(`${label}: ${msg}`);
 }
@@ -27,7 +25,7 @@ export function normalizeOpenAIBase(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "").replace(/\/api\/v0$/, "");
 }
 
-export async function listLlamaCppModels(baseUrl: string, apiKey?: string): Promise<string[]> {
+export async function listCustomApiModels(baseUrl: string, apiKey?: string): Promise<string[]> {
   const root = normalizeOpenAIBase(baseUrl);
   const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined;
   const candidates = [`${root}/v1/models`, `${root}/api/v0/models`];
@@ -49,9 +47,9 @@ export async function listLlamaCppModels(baseUrl: string, apiKey?: string): Prom
     }
   }
   if (lastErr instanceof TypeError || (lastErr instanceof Error && /failed to fetch|networkerror|load failed/i.test(lastErr.message))) {
-    throw explainFetchError(lastErr, "llama.cpp / LM Studio");
+    throw explainFetchError(lastErr, "Custom API");
   }
-  throw new Error(`llama.cpp / LM Studio: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
+  throw new Error(`Custom API: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`);
 }
 
 export async function listOpenAIModels(apiKey: string): Promise<string[]> {
@@ -75,8 +73,8 @@ export async function listModelsFor(settings: AISettings): Promise<string[]> {
   switch (settings.providerId) {
     case "ollama":
       return listOllamaModels(settings.ollamaBaseUrl ?? "http://localhost:11434");
-    case "llamacpp":
-      return listLlamaCppModels(settings.llamaCppBaseUrl ?? "http://localhost:8080", settings.llamaCppApiKey);
+    case "custom":
+      return listCustomApiModels(settings.customBaseUrl ?? settings.llamaCppBaseUrl ?? "http://localhost:8080", settings.customApiKey ?? settings.llamaCppApiKey);
     case "openai":
       return listOpenAIModels(settings.openaiApiKey ?? "");
     default:

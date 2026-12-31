@@ -1,5 +1,5 @@
-const CACHE_NAME = "mtg-builder-v4";
-const PRECACHE = ["/", "/manifest.webmanifest", "/fonts/Inter.ttf", "/fonts/Cinzel.ttf", "/icons/mark-96.png"];
+const CACHE_NAME = "mtg-builder-v5";
+const PRECACHE = ["/", "/manifest.webmanifest", "/fonts/Inter.woff2", "/fonts/Cinzel.woff2", "/icons/mark-96.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

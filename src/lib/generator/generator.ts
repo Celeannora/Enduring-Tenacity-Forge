@@ -597,7 +597,7 @@ function generateOne(
   // stronger axis evidence than inferPrimaryAxes (per-card tag coverage only).
   // The graph is also reused by aiGenerator when building the LLM prompt, so the
   // cache hit rate is high during AI generation flows.
-  const seedCardsForGraph = seedEntries.map((e) => e.card);
+  const seedCardsForGraph = (seedEntries.length > 0 ? seedEntries : focusSourceEntries).map((e) => e.card);
   const seedGraph = seedCardsForGraph.length >= 2 ? buildSeedSynergyGraph(seedCardsForGraph) : null;
 
   // Seed policy (resolved earlier, right after fuzz/overflow handling —
@@ -667,10 +667,20 @@ function generateOne(
   const focusEntries = buildFocusEntries(focusSourceEntries, options, target, targetAvgCmc, reasoning);
   const focusedCards = focusEntries.map((e) => e.card);
 
-  // Seed-synergy context: derived fresh from THIS call's seedEntries only,
+  // Seed-synergy context: derived fresh from THIS call's seedEntries (or
+  // build-around focusEntries when they express a concrete resource/anthem spec),
   // so role classification / resource cadence / feasibility checks are never
   // tied to any particular deck — see deriveSeedSynergyContext() above.
-  const seedSynergyContext = deriveSeedSynergyContext(seedEntries);
+  const rawFocusSynergyContext =
+    seedEntries.length === 0 && focusEntries.length > 0
+      ? deriveSeedSynergyContext(focusEntries)
+      : undefined;
+  const seedSynergyContext =
+    seedEntries.length > 0
+      ? deriveSeedSynergyContext(seedEntries)
+      : rawFocusSynergyContext && (rawFocusSynergyContext.resourceSpec || rawFocusSynergyContext.anthemSpec)
+        ? rawFocusSynergyContext
+        : undefined;
   if (seedSynergyContext) {
     reasoning.push(
       `Seed synergy: classifying candidates against ${seedSynergyContext.seedPackage.length} seed card(s)` +
@@ -785,20 +795,22 @@ function generateOne(
   const NONLAND_ROLE_SLOTS: RoleSlot[] = ["threats", "removal", "boardWipes", "counterspells", "cardDraw", "ramp"];
   const lockedNonlandCount = entries.reduce((s, e) => s + e.quantity, 0);
   const availableNonlandSlots = Math.max(0, targetMainboardSize - target.lands - lockedNonlandCount);
-  const requestedNonlandTotal = NONLAND_ROLE_SLOTS.reduce((s, slot) => s + (target[slot] ?? 0), 0);
+  const netRoleNeed = (slot: RoleSlot) => Math.max(0, (target[slot] ?? 0) - (seedRoleCounts[slot] ?? 0));
+  const requestedNonlandTotal = NONLAND_ROLE_SLOTS.reduce((s, slot) => s + netRoleNeed(slot), 0);
   if (requestedNonlandTotal > availableNonlandSlots && requestedNonlandTotal > 0) {
     const overriddenSlots = new Set(Object.keys(options.roleTargetOverrides ?? {}) as RoleSlot[]);
     const fixedTotal = NONLAND_ROLE_SLOTS.filter((s) => overriddenSlots.has(s)).reduce(
-      (s, slot) => s + (target[slot] ?? 0),
+      (s, slot) => s + netRoleNeed(slot),
       0
     );
     const flexibleSlots = NONLAND_ROLE_SLOTS.filter((s) => !overriddenSlots.has(s));
-    const flexibleTotal = flexibleSlots.reduce((s, slot) => s + (target[slot] ?? 0), 0);
+    const flexibleTotal = flexibleSlots.reduce((s, slot) => s + netRoleNeed(slot), 0);
     const flexibleBudget = Math.max(0, availableNonlandSlots - fixedTotal);
     if (flexibleTotal > 0 && flexibleBudget < flexibleTotal) {
       const ratio = flexibleBudget / flexibleTotal;
       for (const slot of flexibleSlots) {
-        target[slot] = Math.round((target[slot] ?? 0) * ratio);
+        const seedSatisfied = seedRoleCounts[slot] ?? 0;
+        target[slot] = seedSatisfied + Math.round(netRoleNeed(slot) * ratio);
       }
       reasoning.push(
         `Role targets scaled down (×${ratio.toFixed(2)}) on non-overridden roles to fit ${availableNonlandSlots} available nonland slots (requested ${requestedNonlandTotal}).`
@@ -1168,12 +1180,75 @@ function generateOne(
       (optimizedRoleCounts[slot] ?? 0) < Math.min(baselineRoleCounts[slot] ?? 0, target[slot] ?? 0)
   );
   if (regressedRoles.length > 0) {
-    reasoning.push(
-      `Optimizer guard: restored pre-optimizer role counts after ${regressedRoles.join(", ")} regressed below Phase 1 levels (${regressedRoles
-        .map((slot) => `${slot}: ${optimizedRoleCounts[slot]} < ${baselineRoleCounts[slot]}`)
-        .join("; ")})`
-    );
-    finalEntries = cloneEntries(entries);
+    // Surgically restore only the missing copies for regressed roles from Phase 1
+    // entries instead of discarding the entire 200+ iteration optimization run.
+    let surgicallyRestored = true;
+    const repaired = cloneEntries(finalEntries);
+    const inRepaired = new Map(repaired.map((e) => [e.card.oracleId, e]));
+    for (const slot of regressedRoles) {
+      const floor = Math.min(baselineRoleCounts[slot] ?? 0, target[slot] ?? 0);
+      let current = roleCountsIn(repaired)[slot] ?? 0;
+      if (current >= floor) continue;
+      const roleDonors = entries
+        .filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && matchesRole(slot, assignRoles(e.card)))
+        .sort((a, b) => cardScore(b.card, repaired, effectiveOptions, targetAvgCmc) - cardScore(a.card, repaired, effectiveOptions, targetAvgCmc));
+      for (const restoreEntry of roleDonors) {
+        if (current >= floor) break;
+        const haveQty = inRepaired.get(restoreEntry.card.oracleId)?.quantity ?? 0;
+        const canAdd = Math.min(restoreEntry.quantity - haveQty, floor - current);
+        if (canAdd <= 0) continue;
+        // Find lowest-scoring unlocked nonland entries in `repaired` that won't break another role floor
+        let needed = canAdd;
+        while (needed > 0) {
+          const liveCounts = roleCountsIn(repaired);
+          const victim = repaired
+            .filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId) && e.card.oracleId !== restoreEntry.card.oracleId)
+            .filter((e) => {
+              const r = assignRoles(e.card);
+              if (matchesRole(slot, r)) return false;
+              return ROLE_ORDER.every((other) => {
+                if (!matchesRole(other, r)) return true;
+                const otherFloor = Math.min(baselineRoleCounts[other] ?? 0, target[other] ?? 0);
+                return (liveCounts[other] ?? 0) - 1 >= otherFloor;
+              });
+            })
+            .sort((a, b) => cardScore(a.card, repaired, effectiveOptions, targetAvgCmc) - cardScore(b.card, repaired, effectiveOptions, targetAvgCmc))[0];
+          if (!victim) break;
+          victim.quantity -= 1;
+          if (victim.quantity <= 0) {
+            repaired.splice(repaired.indexOf(victim), 1);
+            inRepaired.delete(victim.card.oracleId);
+          }
+          const existing = inRepaired.get(restoreEntry.card.oracleId);
+          if (existing) {
+            existing.quantity += 1;
+          } else {
+            const added: DeckEntry = { card: restoreEntry.card, quantity: 1, board: "main" };
+            repaired.push(added);
+            inRepaired.set(restoreEntry.card.oracleId, added);
+          }
+          current += 1;
+          needed -= 1;
+        }
+      }
+      if ((roleCountsIn(repaired)[slot] ?? 0) < floor) {
+        surgicallyRestored = false;
+        break;
+      }
+    }
+    if (surgicallyRestored) {
+      reasoning.push(
+        `Optimizer guard: surgically restored ${regressedRoles.join(", ")} role floor(s) while preserving Phase 2 optimization gains`
+      );
+      finalEntries = repaired;
+    } else {
+      reasoning.push(
+        `Optimizer guard: restored pre-optimizer role counts after ${regressedRoles.join(", ")} regressed below Phase 1 levels (${regressedRoles
+          .map((slot) => `${slot}: ${optimizedRoleCounts[slot]} < ${baselineRoleCounts[slot]}`)
+          .join("; ")})`
+      );
+      finalEntries = cloneEntries(entries);
+    }
   }
 
   // Final invariant: regardless of any prior trim/optimizer step, never leave
@@ -1391,8 +1466,6 @@ function generateOne(
   // Copy passes above can undo the floors; restore them and measure the result.
   finalEntries = reconcileFloors(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
     enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
-  finalEntries = repairPlayability(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
-    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
   if (effectiveOptions.fitnessSearch) {
     const field = buildFieldProfiles(
       resolveFieldDecks(getGauntletSnapshot("bo1").archetypes as unknown as FieldDeckSource[], allCards),
@@ -1412,6 +1485,13 @@ function generateOne(
     reasoning.push(
       `Fitness search: ${found.accepted}/${found.evaluated} swaps kept, modelled field win rate ${(found.before.total * 100).toFixed(1)}% -> ${(found.after.total * 100).toFixed(1)}% (screw ${(found.after.goldfish.screwRate * 100).toFixed(0)}%, colour screw ${(found.after.goldfish.colourScrewRate * 100).toFixed(0)}%, flood ${(found.after.goldfish.floodRate * 100).toFixed(0)}%, mean goldfish kill turn ${found.after.goldfish.meanKillTurn.toFixed(1)})`,
       ...found.log.map((l) => `  Fitness swap ${l}`),
+    );
+  }
+  finalEntries = repairPlayability(finalEntries, pool, lockedIds, effectiveOptions, targetAvgCmc, reasoning, (list) =>
+    enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
+  if (options.curveTargets) {
+    fitInitialCurve(finalEntries, pool, effectiveOptions, lockedIds, (card) =>
+      cardScore(card, finalEntries, effectiveOptions, targetAvgCmc)
     );
   }
   const surrogate = surrogateMetrics(finalEntries, { trials: 1500, plan: effectiveOptions.comboPlan });
@@ -1580,7 +1660,7 @@ function fillRole(
   const candidates = pool.filter((c) => {
     if (used.has(c.oracleId)) return false;
     const roles = assignRoles(c);
-    if (!matchesRole(role, roles)) return false;
+    if (!matchesRole(role, roles, c, options)) return false;
     if (role === "threats" && spellRatio) {
       const isCreature = c.typeLine.includes("Creature");
       if (spellRatio === "creature-heavy" && !isCreature) return false;
@@ -1591,24 +1671,51 @@ function fillRole(
 
   const inCurve = candidates.filter((c) => c.cmc <= target.maxAvgCmc + 1);
   const outCurve = candidates.filter((c) => c.cmc > target.maxAvgCmc + 1);
-  const ordered = [...inCurve, ...outCurve]
-    .map((card) => ({
-      card,
-      score: cardScore(card, deckSoFar, { ...options, keywordFocus: mergeAxesIntoKeywordFocus(options.keywordFocus, deckAxes) }, targetAvgCmc),
-    }))
-    // scoreCandidate uses -Infinity as a hard seed-role veto. Exclude it
-    // before placement rather than merely sorting it below valid candidates.
-    // Combo/chain completion bonuses are added inside cardScore, but cannot
-    // make a -Infinity seed score selectable.
-    .filter(({ score }) => Number.isFinite(score))
-    .sort((a, b) => b.score - a.score);
+  const candidatePool = [...inCurve, ...outCurve];
+  const mergedOptions = { ...options, keywordFocus: mergeAxesIntoKeywordFocus(options.keywordFocus, deckAxes) };
+
+  if (!options.seedSynergyContext) {
+    const ordered = candidatePool
+      .map((card) => ({
+        card,
+        score: cardScore(card, deckSoFar, mergedOptions, targetAvgCmc),
+      }))
+      .filter(({ score }) => Number.isFinite(score))
+      .sort((a, b) => b.score - a.score);
+
+    const result: DeckEntry[] = [];
+    let placed = 0;
+    for (const { card } of ordered) {
+      if (placed >= need) break;
+      const qty = recommendedCopyCount(card, role, need - placed, options.format);
+      result.push({ card, quantity: qty, board: "main" });
+      placed += qty;
+    }
+    return result;
+  }
 
   const result: DeckEntry[] = [];
+  const pickedIds = new Set<string>();
   let placed = 0;
-  for (const { card } of ordered) {
-    if (placed >= need) break;
-    const qty = recommendedCopyCount(card, role, need - placed, options.format);
-    result.push({ card, quantity: qty, board: "main" });
+  while (placed < need) {
+    const workingDeck = [...deckSoFar, ...result];
+    let bestCard: CardRecord | null = null;
+    let bestScore = -Infinity;
+    for (const card of candidatePool) {
+      if (pickedIds.has(card.oracleId)) continue;
+      const score = cardScore(card, workingDeck, mergedOptions, targetAvgCmc);
+      // scoreCandidate uses -Infinity as a hard seed-role veto. Exclude it
+      // before placement rather than merely sorting it below valid candidates.
+      if (!Number.isFinite(score)) continue;
+      if (score > bestScore) {
+        bestScore = score;
+        bestCard = card;
+      }
+    }
+    if (!bestCard) break;
+    pickedIds.add(bestCard.oracleId);
+    const qty = recommendedCopyCount(bestCard, role, need - placed, options.format);
+    result.push({ card: bestCard, quantity: qty, board: "main" });
     placed += qty;
   }
   return result;
@@ -1688,29 +1795,58 @@ function recommendedFocusCopyCount(card: CardRecord, currentQuantity: number, ta
   if (cap <= 0) return 0;
 
   const roles = assignRoles(card);
-  let desired = 2;
+  let desired = card.cmc <= 2 ? 4 : 3;
 
   if (roles.includes("BoardWipe")) desired = 1;
   else if (isThreat(roles) && card.cmc <= targetAvgCmc + 0.75) desired = 4;
   else if (isThreat(roles)) desired = 3;
   else if (roles.includes("Removal") || roles.includes("Counterspell") || roles.includes("CardDraw") || roles.includes("Ramp")) desired = 3;
+  else if (roles.includes("Enabler") || roles.includes("Payoff")) desired = card.cmc <= 2 ? 4 : 3;
 
   if (card.typeLine.includes("Legendary") || card.gameChanger) desired = Math.min(desired, 2);
   if (card.cmc >= targetAvgCmc + 2) desired = Math.min(desired, 2);
 
   // Build-around should preserve the user's strategy core, not explode every
   // imported 1-of into a 3–4-of package that crowds out all new candidates.
+  // When the user explicitly supplied multiple copies (e.g. 4-of build-around),
+  // honour their requested copy count up to the format cap.
+  if (currentQuantity > 1) {
+    return Math.max(1, Math.min(cap, currentQuantity));
+  }
   return Math.max(1, Math.min(cap, currentQuantity, desired));
 }
 
-function matchesRole(slot: RoleSlot, roles: CardRole[]): boolean {
+function matchesRole(slot: RoleSlot, roles: CardRole[], card?: CardRecord, options?: GenerateOptions): boolean {
   switch (slot) {
-    case "threats":      return isThreat(roles);
-    case "removal":      return roles.includes("Removal");
-    case "boardWipes":   return roles.includes("BoardWipe");
+    case "threats": {
+      if (isThreat(roles)) return true;
+      if (!card) return false;
+      const text = (card.oracleText ?? "").toLowerCase();
+      // Scaling/synergy creatures (e.g. Essence Channeler, Ajani's Pridemate, Aerith)
+      // whose base power is < 3 are still primary threats.
+      if (card.typeLine.includes("Creature") && /\+1\/\+1 counter|whenever you gain life|lifelink/.test(text)) {
+        return true;
+      }
+      // Proactive synergy engine pieces (e.g. Authority of the Consuls, Space-Time Anomaly,
+      // The Water Crystal) that don't belong to interaction/draw/ramp compete for threat slots.
+      if (
+        options?.seedSynergyContext &&
+        (roles.includes("Enabler") || roles.includes("Payoff") || roles.includes("Lifegain")) &&
+        !roles.includes("Removal") &&
+        !roles.includes("BoardWipe") &&
+        !roles.includes("Counterspell") &&
+        !roles.includes("CardDraw") &&
+        !roles.includes("Ramp")
+      ) {
+        return true;
+      }
+      return false;
+    }
+    case "removal":      return roles.includes("Removal") && (!card || !isNarrowAnswer(card));
+    case "boardWipes":   return roles.includes("BoardWipe") && (!card || card.cmc >= 3 || isEarlySweeper(card));
     case "counterspells":return roles.includes("Counterspell");
     case "cardDraw":     return roles.includes("CardDraw");
-    case "ramp":         return roles.includes("Ramp");
+    case "ramp":         return roles.includes("Ramp") || Boolean(card && card.cmc <= 4 && /\bspells? you cast cost \{[1-9]\}/i.test(card.oracleText ?? ""));
   }
 }
 
@@ -1809,9 +1945,12 @@ function pickManaBaseLands(
   const totalLandTarget = seedLandTotal + count;
   const fixingSlots = Math.max(0, count - recommendedBasicLandReserve(colors, totalLandTarget));
   let remainingFixing = fixingSlots;
+  const maxTier3Taplands = colors.length === 2 ? 2 : 4;
+  let tier3Used = 0;
 
   for (const suggestion of recommendDualLands(allCards, colors, fixingSlots, format)) {
     if (remainingFixing <= 0) break;
+    if (suggestion.tier === 3 && tier3Used >= maxTier3Taplands) continue;
     const already = existingByOracle.get(suggestion.card.oracleId) ?? 0;
     const available = Math.max(0, maxCopiesForCard(suggestion.card, format) - already);
 
@@ -1822,10 +1961,12 @@ function pickManaBaseLands(
     const wouldHelp = ci.some((c) => (currentSources[c] ?? 0) < (targetMap[c] ?? 0));
     if (!wouldHelp) continue;
 
-    const qty = Math.min(remainingFixing, suggestion.quantity, available);
+    const tierCap = suggestion.tier === 3 ? Math.max(0, maxTier3Taplands - tier3Used) : suggestion.quantity;
+    const qty = Math.min(remainingFixing, suggestion.quantity, tierCap, available);
     if (qty <= 0) continue;
     entries.push({ card: suggestion.card, quantity: qty, board: "main" });
     remainingFixing -= qty;
+    if (suggestion.tier === 3) tier3Used += qty;
     // Update current sources for each color the dual produces.
     for (const c of ci) {
       if (c in currentSources) currentSources[c] = (currentSources[c] ?? 0) + qty;
@@ -1840,6 +1981,18 @@ function pickManaBaseLands(
   for (const t of colorTargets) basicCounts[t.color] = 0;
 
   let slotsLeft = basicSlotsAvailable;
+
+  // Ensure each pip-bearing color with basic headroom gets at least 1-2 basic
+  // lands when basic slots permit (enables Verge-style basic checks and fetches).
+  for (const t of colorTargets) {
+    if (slotsLeft <= 0) break;
+    const minBasics = Math.min(2, maxBasicsMap[t.color] ?? 0);
+    while (slotsLeft > 0 && (basicCounts[t.color] ?? 0) < minBasics) {
+      basicCounts[t.color] = (basicCounts[t.color] ?? 0) + 1;
+      currentSources[t.color] = (currentSources[t.color] ?? 0) + 1;
+      slotsLeft--;
+    }
+  }
 
   // First pass: fill deficits up to target, respecting maxBasics cap.
   while (slotsLeft > 0) {
@@ -1954,13 +2107,18 @@ function deriveDeckAxes(
   seedProfiles: ReturnType<typeof buildSynergyProfile>[],
   graphConfirmedAxes: MechanicAxis[] = [],
 ): MechanicAxis[] {
+  const inferredFromSeeds = inferPrimaryAxes(seedProfiles);
+  const archAxes =
+    seedProfiles.length >= 2 && inferredFromSeeds.length >= 2
+      ? archetypeAxes(options.archetype).filter((a) => a !== "etb" || inferredFromSeeds.includes("etb"))
+      : archetypeAxes(options.archetype);
   return uniqueAxes([
     ...graphConfirmedAxes,             // highest confidence: proven pairwise links
-    ...archetypeAxes(options.archetype),
-    ...(options.secondaryArchetypes ?? []).flatMap(archetypeAxes),
+    ...inferredFromSeeds,              // explicit seed/focus card mechanical axes
     ...(options.themes ?? []),
     ...keywordFocusToAxes(options.keywordFocus ?? []),
-    ...inferPrimaryAxes(seedProfiles), // lowest confidence: per-card tag coverage
+    ...archAxes,                       // fallback archetype defaults
+    ...(options.secondaryArchetypes ?? []).flatMap(archetypeAxes),
   ]).slice(0, 4);
 }
 
@@ -2440,19 +2598,25 @@ export function buildAnchoredComboPlan(
       plan.requireStarter = true;
       for (const ev of group.events) if (!plan.events.includes(ev)) plan.events.push(ev);
       const planned = new Set([...plan.hubIds, ...plan.partnerIds]);
-      const starters = pool
-        .filter((c) => !planned.has(c.oracleId) && !used.has(c.oracleId))
+      const starters = [...cards.values()]
+        .filter((c) => !planned.has(c.oracleId) && (!used.has(c.oracleId) || pinned.has(c.oracleId)))
         .filter((c) => !c.typeLine.includes("Land") && c.cmc <= 3)
         .filter((c) => group.events.some((ev) => producesEvent(c.oracleText ?? "", ev)))
-        .filter((c) => Number.isFinite(generic(c)) && !hasSelfDrain(c))
-        // Starters must earn their slot: prefer ones that also answer threats.
-        .sort((a, b) => (generic(b) + 25 * interactionValue(b, options.metaProfile)) - (generic(a) + 25 * interactionValue(a, options.metaProfile)) || a.cmc - b.cmc || a.oracleId.localeCompare(b.oracleId));
-      const starterBudget = Math.max(0, PLAN_MAX_LOCKED_SLOTS - hubQty - partnerCopies);
+        .filter((c) => pinned.has(c.oracleId) || (Number.isFinite(generic(c)) && !hasSelfDrain(c)))
+        // Pinned starter seeds first, then starters that also answer threats.
+        .sort((a, b) =>
+          Number(pinned.has(b.oracleId)) - Number(pinned.has(a.oracleId)) ||
+          (generic(b) + 25 * interactionValue(b, options.metaProfile)) - (generic(a) + 25 * interactionValue(a, options.metaProfile)) ||
+          a.cmc - b.cmc ||
+          a.oracleId.localeCompare(b.oracleId));
+      const hasPinnedStarter = starters.some((s) => pinned.has(s.oracleId));
+      const starterBudget = Math.max(hasPinnedStarter ? 4 : 0, PLAN_MAX_LOCKED_SLOTS - hubQty - partnerCopies);
       let starterCopies = 0;
       const starterNames: string[] = [];
       for (const starter of starters) {
         if (starterCopies >= starterBudget) break;
-        const qty = setQuantity(starter, Math.min(3, capFor(starter), starterBudget - starterCopies));
+        const maxStarterQty = pinned.has(starter.oracleId) ? 4 : 3;
+        const qty = setQuantity(starter, Math.min(maxStarterQty, capFor(starter), starterBudget - starterCopies));
         starterCopies += qty;
         plan.starterIds.push(starter.oracleId);
         locked.push(starter.oracleId);
@@ -2588,13 +2752,36 @@ export function repairPlayability(
   const size = generationMainboardSize(options);
   const isAnswer = (c: CardRecord) => interactionValue(c) > 0;
   const rep = () => playabilityReport(entries, { archetype: options.archetype, deckSize: size, isAnswer, locked: lockedIds });
+  const unsupportedPayoffNames = (): Set<string> => {
+    const vs = validateSynergyPairs(entries, options.archetype);
+    const out = new Set<string>();
+    for (const v of vs) {
+      if (v.severity === "error" || v.sourceCount < v.requiredSources) {
+        for (const name of v.payoffCards) out.add(name);
+      }
+    }
+    return out;
+  };
   const before = rep();
-  if (before.issues.length === 0) {
+  const initialUnsupported = unsupportedPayoffNames();
+  if (before.issues.length === 0 && initialUnsupported.size === 0) {
     reasoning.push("Playability gate: no issues");
     return entries;
   }
   const inDeck = (id: string) => entries.find((e) => e.board === "main" && e.card.oracleId === id);
   const cap = (card: CardRecord) => Math.min(maxCopiesForCard(card, options.format), 4);
+  const activeAxes = options.synergyAxes ?? [];
+  const seedRes = options.seedSynergyContext?.resourceSpec?.name;
+  const onSynergyPlan = (c: CardRecord): boolean => {
+    if (seedRes && new RegExp(`\\b${seedRes}\\b`, "i").test(c.oracleText ?? "")) return true;
+    if (activeAxes.length > 0) {
+      const p = buildSynergyProfile(c);
+      if (activeAxes.some((ax) => ax !== "draw" && ax !== "etb" && (p.sourceTags.has(ax) || p.payoffTags.has(ax)))) {
+        return true;
+      }
+    }
+    return false;
+  };
   const scoreOf = (c: CardRecord) => {
     const s = cardScore(c, entries, options, targetAvgCmc);
     return Number.isFinite(s) ? s : -1e9;
@@ -2602,7 +2789,8 @@ export function repairPlayability(
   let swaps = 0;
   for (let step = 0; step < 16; step++) {
     const r = rep();
-    if (r.issues.length === 0) break;
+    const unsupported = unsupportedPayoffNames();
+    if (r.issues.length === 0 && unsupported.size === 0) break;
     const scale = size / 60;
     const flowNeed = Math.round((options.archetype === "Aggro" ? 3 : options.archetype === "Control" ? 8 : 6) * scale);
     const needFlow = r.flowCopies < flowNeed;
@@ -2613,10 +2801,12 @@ export function repairPlayability(
     const main = entries.filter((e) => e.board === "main" && !e.card.typeLine.includes("Land") && !lockedIds.has(e.card.oracleId));
     const flaw = (e: DeckEntry): number => {
       const c = e.card;
+      const synergyAligned = onSynergyPlan(c);
       let f = 0;
+      if (unsupported.has(c.name)) f += 5;
       if (narrowOver && isAnswer(c) && isNarrowAnswer(c)) f += 3;
-      if (condOver && isConditional(c)) f += 2;
-      if (chaffOver && /creature/i.test(c.typeLine.split("//")[0]) && !isAnswer(c) && !isCardFlow(c) && standaloneValue(c) < STANDALONE_FLOOR) f += 2;
+      if (condOver && isConditional(c) && !synergyAligned) f += 2;
+      if (chaffOver && !synergyAligned && /creature/i.test(c.typeLine.split("//")[0]) && !isAnswer(c) && !isCardFlow(c) && standaloneValue(c) < STANDALONE_FLOOR) f += 2;
       if (r.orphanOneOfs > 0 && e.quantity === 1 && !isCardFlow(c) && !isAnswer(c)) f += 1;
       return f;
     };
@@ -2626,13 +2816,18 @@ export function repairPlayability(
       .sort((a, b) => b.f - a.f || a.s - b.s || a.e.card.oracleId.localeCompare(b.e.card.oracleId));
     const victim = victims[0]?.e;
     if (!victim) break;
+    const victimFlaw = flaw(victim);
+    const isOrphanOnlyVictim =
+      victimFlaw === 1 && victim.quantity === 1 && !isCardFlow(victim.card) && !isAnswer(victim.card);
     const ok = (c: CardRecord) =>
       !c.typeLine.includes("Land") &&
       c.oracleId !== victim.card.oracleId &&
       (inDeck(c.oracleId)?.quantity ?? 0) < cap(c) &&
-      !isConditional(c) &&
+      (!isOrphanOnlyVictim || Boolean(inDeck(c.oracleId)) || isCardFlow(c) || isAnswer(c)) &&
+      (!isConditional(c) || onSynergyPlan(c)) &&
       !(isAnswer(c) && isNarrowAnswer(c)) &&
-      standaloneValue(c) >= STANDALONE_FLOOR;
+      !/can't attack or block unless there are (?:five|six|seven|eight|\d+) or more cards in exile/i.test(c.oracleText ?? "") &&
+      (standaloneValue(c) >= STANDALONE_FLOOR || onSynergyPlan(c));
     const wanted = (c: CardRecord) => (needFlow && isCardFlow(c)) || (needSink && isManaSink(c)) || (narrowOver && isAnswer(c));
     // Score each candidate once per step (cardScore is the expensive call).
     const scored = pool
@@ -2640,7 +2835,9 @@ export function repairPlayability(
       .map((c) => ({ c, s: scoreOf(c) }))
       .filter((x) => x.s > -1e8)
       .sort((a, b) => b.s - a.s || a.c.oracleId.localeCompare(b.c.oracleId));
-    const pick = (scored.find((x) => wanted(x.c)) ?? scored[0])?.c;
+    const wantedPick = scored.find((x) => wanted(x.c))?.c;
+    if (flaw(victim) === 0 && !wantedPick) break;
+    const pick = wantedPick ?? scored[0]?.c;
     if (!pick) break;
     victim.quantity -= 1;
     if (victim.quantity <= 0) entries.splice(entries.indexOf(victim), 1);

@@ -216,7 +216,7 @@ describe("ChampionshipPanel", () => {
               standing,
             },
           ],
-          testedCandidates: 6,
+          testedCandidates: 6, rounds: 1, stopReason: "rounds" as const,
         },
         championExport: {
           id: standing.id,

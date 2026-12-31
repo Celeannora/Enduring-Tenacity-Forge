@@ -46,7 +46,7 @@ and this document is wrong.
 
 ### `GET /v1/session` (bundled bridges)
 
-The bundled `forge-bridge` started by `Setup and Play.cmd` exposes this one
+The bundled `forge-bridge` started by `Start Enduring Tenacity.cmd` exposes this one
 unauthenticated endpoint so the app can pick up the per-launch token without
 the user copying it. It is safe because of the rules in section 1: the bridge
 answers only on loopback, rejects any `Host` other than

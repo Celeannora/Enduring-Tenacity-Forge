@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import gauntletJson from "../../../data/meta/standard-gauntlet.json";
 import bo1GauntletJson from "../../../data/meta/standard-bo1-gauntlet.json";
 import { finalizeRun } from "../evidence";
@@ -6,9 +6,17 @@ import {
   defaultOpponents, nameOnlyCardRef, resolveGauntletDecks, runGauntlet, summarizeGauntlet,
   type GauntletArchetype, type GauntletSnapshot, type MatchupOutcome,
 } from "../gauntlet";
-import { allKnownMetaArchetypeNames, getGauntletSnapshot, resolveGauntletMode } from "../gauntletField";
+import {
+  allKnownMetaArchetypeNames, getGauntletSnapshot, hasUpdatedGauntletSnapshots,
+  isValidGauntletSnapshot, restoreBundledGauntletSnapshots, resolveGauntletMode,
+  updateGauntletSnapshots,
+} from "../gauntletField";
 import type { SimulationEngine, SimulationRun } from "../types";
 import { card, faces } from "./fixtures";
+
+afterEach(() => {
+  restoreBundledGauntletSnapshots();
+});
 
 const arch = (id: string, metaShare: number, main: [string, number][]): GauntletArchetype => ({
   id, name: id.toUpperCase(), colors: [], metaShare, sourceUrl: "https://example.test",
@@ -59,6 +67,39 @@ describe("committed gauntlet", () => {
     expect(names).toContain(bo1.archetypes[0].name);
     expect(names).toContain((gauntletJson as GauntletSnapshot).archetypes[0].name);
     expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe("opponent snapshot updates", () => {
+  it("validates and activates both refreshed snapshots together", async () => {
+    const bo1 = { ...(bo1GauntletJson as GauntletSnapshot), updatedAt: "2027-01-01T00:00:00.000Z" };
+    const bo3 = { ...(gauntletJson as GauntletSnapshot), updatedAt: "2027-01-02T00:00:00.000Z" };
+    const fetcher: typeof fetch = async (input) => ({
+      ok: true,
+      status: 200,
+      json: async () => String(input).includes("bo1") ? bo1 : bo3,
+    } as Response);
+
+    expect(isValidGauntletSnapshot(bo1)).toBe(true);
+    const pair = await updateGauntletSnapshots(fetcher);
+    expect(pair.bo1.updatedAt).toBe(bo1.updatedAt);
+    expect(pair.bo3.updatedAt).toBe(bo3.updatedAt);
+    expect(getGauntletSnapshot("bo1").updatedAt).toBe(bo1.updatedAt);
+    expect(getGauntletSnapshot("bo3").updatedAt).toBe(bo3.updatedAt);
+    expect(hasUpdatedGauntletSnapshots()).toBe(true);
+  });
+
+  it("rejects invalid snapshots without replacing the current lists", async () => {
+    const before = getGauntletSnapshot("bo1");
+    const fetcher: typeof fetch = async (input) => ({
+      ok: true,
+      status: 200,
+      json: async () => String(input).includes("bo1") ? { schemaVersion: 99 } : gauntletJson,
+    } as Response);
+
+    await expect(updateGauntletSnapshots(fetcher)).rejects.toThrow("invalid snapshot format");
+    expect(getGauntletSnapshot("bo1")).toBe(before);
+    expect(hasUpdatedGauntletSnapshots()).toBe(false);
   });
 });
 

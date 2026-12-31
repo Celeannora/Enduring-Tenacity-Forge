@@ -324,31 +324,45 @@ export function reportFromRuns(runs: readonly EvidenceRun[], main: readonly Deck
   const cards: CardPerf[] = entries.map(e => {
     const id = e.card.oracleId;
     let drawn = 0, samples = 0, cast = 0, castSamples = 0, winsCast = 0, nCast = 0, winsNot = 0, nNot = 0, inDeckGames = 0;
+    let winsImpact = 0, nImpact = 0, winsOther = 0, nOther = 0;
     let held = 0, expensive = 0, stranded = 0, turnSum = 0, turnN = 0;
+    const isLand = Boolean(info.get(id)?.isLand);
     for (const g of games) {
       if (!(g.deck[id] > 0)) continue;
       inDeckGames++;
       const wasCast = g.cast.has(id);
+      const wasStrandedLoss = !wasCast && g.win === 0 && g.endHand.has(id) && !isLand;
       if (g.drawn.has(id)) { drawn += g.weight; samples++; }
       if (wasCast) { cast += g.weight; castSamples++; turnSum += g.cast.get(id)!; turnN++; }
       if (g.win !== null) {
         if (wasCast) { nCast += g.weight; winsCast += g.weight * g.win; }
         else { nNot += g.weight; winsNot += g.weight * g.win; }
+
+        // Survivorship correction for impact: a nonland card drawn and stranded
+        // uncast in hand at the end of a loss was an active liability in that game,
+        // not an "absent" card that belongs in the non-cast baseline.
+        if (wasCast || wasStrandedLoss) {
+          nImpact += g.weight;
+          winsImpact += g.weight * g.win;
+        } else {
+          nOther += g.weight;
+          winsOther += g.weight * g.win;
+        }
       }
       if ((g.heldTurns.get(id) ?? 0) >= 2) held += g.weight;
       if ((g.expensiveTurns.get(id) ?? 0) >= 2) expensive += g.weight;
-      if (g.win === 0 && g.endHand.has(id) && !info.get(id)?.isLand) stranded += g.weight;
+      if (wasStrandedLoss) stranded += g.weight;
     }
     return {
       oracleId: id,
       name: e.card.name,
       copies: e.quantity,
-      isLand: info.get(id)!.isLand,
+      isLand,
       cmc: e.card.cmc ?? 0,
       drawn, samples, cast, castSamples, inDeckGames,
       winsWhenCast: winsCast,
       winRateCast: nCast > 0 ? winsCast / nCast : null,
-      impact: nCast > 0 ? shrink(winsCast, nCast, base) - shrink(winsNot, nNot, base) : null,
+      impact: nImpact > 0 && nCast > 0 ? shrink(winsImpact, nImpact, base) - shrink(winsOther, nOther, base) : null,
       heldCastable: held,
       tooExpensive: expensive,
       strandedInLoss: stranded,

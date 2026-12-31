@@ -1,6 +1,8 @@
+import { openSavedDeck, startNewDeck } from "../store/deckSafety";
 import { useEffect, useRef, useState } from "react";
 import { useDeckStore } from "../store/deckStore";
 import type { SavedDeck } from "../lib/db";
+import { MultiDeckView } from "./MultiDeckView";
 
 function winRate(d: SavedDeck): string {
   const total = d.wins + d.losses + d.draws;
@@ -134,25 +136,24 @@ export function DeckListPanel({ onClose, variant = "drawer" }: Props) {
     savedDecks,
     loadSavedDecks,
     saveCurrentDeck,
-    loadSavedDeck,
     deleteSavedDeck,
     renameSavedDeck,
-    newDeck,
   } = useDeckStore();
 
   const [saving, setSaving]   = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [savedDeckLayout, setSavedDeckLayout] = useState<"list" | "multi">("list");
 
   useEffect(() => { loadSavedDecks(); }, []);
 
   const handleSave = async () => {
     setSaving(true);
-    await saveCurrentDeck();
+    try { await saveCurrentDeck(); } catch { /* shown by the save notice */ }
     setSaving(false);
   };
 
   const handleLoad = async (id: string) => {
-    await loadSavedDeck(id);
+    await openSavedDeck(id);
     onClose?.();
   };
 
@@ -177,7 +178,7 @@ export function DeckListPanel({ onClose, variant = "drawer" }: Props) {
       {/* Actions */}
       <div className="flex gap-2 px-3 py-2 border-b border-line">
         <button
-          onClick={() => { newDeck(); onClose?.(); }}
+          onClick={() => { void startNewDeck().then((started) => { if (started) onClose?.(); }); }}
           className="btn-secondary flex-1 text-xs"
         >
           New deck
@@ -191,28 +192,61 @@ export function DeckListPanel({ onClose, variant = "drawer" }: Props) {
         </button>
       </div>
 
-      {/* Deck list */}
-      <div className="flex-1 overflow-y-auto">
-        {savedDecks.length === 0 && (
-          <div className="flex flex-col items-center justify-center py-12 text-ink-subtle gap-2">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-8 w-8">
-              <path d="M19 11H5m14 0a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2m14 0V9a2 2 0 0 0-2-2M5 11V9a2 2 0 0 1 2-2m0 0V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2M7 7h10" />
-            </svg>
-            <p className="text-xs">No saved decks yet</p>
+      {variant === "page" && savedDecks.length > 0 && (
+        <div className="flex items-center justify-between gap-3 border-b border-line px-3 py-2">
+          <span className="text-xs text-ink-subtle">Saved deck layout</span>
+          <div role="group" aria-label="Saved deck layout" className="flex rounded-lg border border-line bg-abyss p-0.5">
+            <button
+              type="button"
+              aria-pressed={savedDeckLayout === "list"}
+              onClick={() => setSavedDeckLayout("list")}
+              className={`rounded-md px-2.5 py-1 text-xs ${savedDeckLayout === "list" ? "bg-surface-2 text-gold" : "text-ink-subtle hover:text-ink"}`}
+            >List</button>
+            <button
+              type="button"
+              aria-pressed={savedDeckLayout === "multi"}
+              onClick={() => setSavedDeckLayout("multi")}
+              className={`rounded-md px-2.5 py-1 text-xs ${savedDeckLayout === "multi" ? "bg-surface-2 text-gold" : "text-ink-subtle hover:text-ink"}`}
+            >Multi-deck view</button>
           </div>
-        )}
-        {savedDecks.map(deck => (
-          <DeckRow
-            key={deck.id}
-            deck={deck}
-            isActive={deck.id === activeDeckId}
-            confirming={confirm === deck.id}
-            onLoad={() => handleLoad(deck.id)}
-            onDelete={() => handleDelete(deck.id)}
-            onRename={name => renameSavedDeck(deck.id, name)}
+        </div>
+      )}
+
+      {/* Deck list or side-by-side saved decklists */}
+      {variant === "page" && savedDeckLayout === "multi" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <MultiDeckView
+            decks={savedDecks}
+            activeDeckId={activeDeckId}
+            confirmingId={confirm}
+            onLoad={handleLoad}
+            onDelete={handleDelete}
+            onRename={(id, name) => renameSavedDeck(id, name)}
           />
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto">
+          {savedDecks.length === 0 && (
+            <div className="flex flex-col items-center justify-center gap-2 py-12 text-ink-subtle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-8 w-8">
+                <path d="M19 11H5m14 0a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2m14 0V9a2 2 0 0 0-2-2M5 11V9a2 2 0 0 1 2-2m0 0V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v2M7 7h10" />
+              </svg>
+              <p className="text-xs">No saved decks yet</p>
+            </div>
+          )}
+          {savedDecks.map(deck => (
+            <DeckRow
+              key={deck.id}
+              deck={deck}
+              isActive={deck.id === activeDeckId}
+              confirming={confirm === deck.id}
+              onLoad={() => handleLoad(deck.id)}
+              onDelete={() => handleDelete(deck.id)}
+              onRename={name => renameSavedDeck(deck.id, name)}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Current deck hint */}
       <div className="px-3 py-2 border-t border-line text-xs text-ink-subtle">

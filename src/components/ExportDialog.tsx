@@ -1,25 +1,25 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { DeckExportPanel } from "./DeckExportPanel";
 import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
+import type { DeckSnapshot } from "../store/saveStatus";
+import { useDialog } from "./ui/useDialog";
 import { IconClose } from "./ui/icons";
 
-export function ExportDialog({ onClose }: { onClose: () => void }) {
-  const main = useMainboardEntries();
-  const side = useSideboardEntries();
-  const deckName = useDeckStore((s) => s.deckName);
-  const ref = useRef<HTMLDivElement | null>(null);
-  const deck = useMemo(() => ({
-    name: deckName,
-    mainboard: main.map((e) => ({ quantity: e.quantity, card: e.card })),
-    sideboard: side.map((e) => ({ quantity: e.quantity, card: e.card })),
-  }), [main, side, deckName]);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); prev?.focus(); };
-  }, [onClose]);
+/** Exports the open deck, or `snapshot` when a deck that could not be saved needs rescuing. */
+export function ExportDialog({ onClose, snapshot }: { onClose: () => void; snapshot?: DeckSnapshot | null }) {
+  const activeMain = useMainboardEntries();
+  const activeSide = useSideboardEntries();
+  const activeName = useDeckStore((s) => s.deckName);
+  const ref = useDialog(onClose);
+  const deck = useMemo(() => {
+    const main = snapshot ? snapshot.entries.filter((e) => e.board === "main") : activeMain;
+    const side = snapshot ? snapshot.entries.filter((e) => e.board === "side") : activeSide;
+    return {
+      name: snapshot ? snapshot.deckName : activeName,
+      mainboard: main.map((e) => ({ quantity: e.quantity, card: e.card })),
+      sideboard: side.map((e) => ({ quantity: e.quantity, card: e.card })),
+    };
+  }, [activeMain, activeSide, activeName, snapshot]);
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-abyss/70 backdrop-blur-sm sm:items-center" onClick={onClose}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Export deck"

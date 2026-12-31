@@ -11,6 +11,7 @@ function base({ size = 16, ...rest }: IconProps) {
 }
 
 export const IconSparkle = (p: IconProps) => <svg {...base(p)}><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.2 2.2M15.5 15.5l2.2 2.2M6.3 17.7l2.2-2.2M15.5 8.5l2.2-2.2" /></svg>;
+export const IconRainbowFish = (p: IconProps) => <svg {...base(p)}><path d="M7 4.5a8 8 0 0 1 10 1M8.7 6.5a5.5 5.5 0 0 1 6.6.5M4.2 12c2-2.7 4.7-4.1 8-4.1s5.7 1.4 7.6 4.1c-1.9 2.7-4.3 4.1-7.6 4.1S6.2 14.7 4.2 12Z" /><path d="m4.4 12-2.5-3v6zM10 8.3l1.5-2 1.6 2M10 15.7l1.5 2 1.6-2M16.2 10.6h.01" /><circle cx="16.2" cy="10.6" r=".55" fill="currentColor" /></svg>;
 export const IconDeck = (p: IconProps) => <svg {...base(p)}><rect x="6" y="4" width="12" height="16" rx="2" /><path d="M3 7v11a2 2 0 0 0 2 2M21 7v11a2 2 0 0 1-2 2" /></svg>;
 export const IconSearch = (p: IconProps) => <svg {...base(p)}><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></svg>;
 export const IconPulse = (p: IconProps) => <svg {...base(p)}><path d="M3 12h4l2.5-6 5 12 2.5-6h4" /></svg>;
@@ -30,3 +31,4 @@ export const IconLock = (p: IconProps) => <svg {...base(p)}><rect x="5" y="11" w
 export const IconDownload = (p: IconProps) => <svg {...base(p)}><path d="M12 4v11M7 10l5 5 5-5M4 20h16" /></svg>;
 export const IconHelp = (p: IconProps) => <svg {...base(p)}><circle cx="12" cy="12" r="9" /><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.7M12 17h.01" /></svg>;
 export const IconLog = (p: IconProps) => <svg {...base(p)}><path d="M8 6h12M8 12h12M8 18h12" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></svg>;
+export const IconGear = (p: IconProps) => <svg {...base(p)}><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8" /></svg>;

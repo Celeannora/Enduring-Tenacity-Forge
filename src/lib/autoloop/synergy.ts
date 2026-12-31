@@ -92,13 +92,23 @@ export function feedsEngine(card: CardRecord, seeds: readonly CardRecord[]): Syn
     bits.push(describeTagReason(g, match.seed.name, false));
   }
 
-  // Bidirectional donate check: a donate seed (e.g. Iroh, Tea Master) needs
-  // self-punishing permanents (Demonic Pact, Greed's Gambit) to hand away.
-  if (!hits.includes("donate") && needsOf(card).has("donate")) {
-    const donorSeed = seedProfiles.find(({ gives }) => gives.has("donate"));
-    if (donorSeed) {
-      hits.push("donate");
-      bits.push(describeTagReason("donate", donorSeed.seed.name, true));
+  // Bidirectional payoff check: if the card's own payoff needs are supplied by a seed
+  // (e.g. a donate seed supplying permanents, or a lifegain enabler seed like Authority of the Consuls
+  // feeding a lifegain payoff creature), recognise the synergy link.
+  if (hits.length === 0) {
+    for (const n of needsOf(card)) {
+      const donorSeed = seedProfiles.find(({ gives, profile }) => {
+        if (!gives.has(n)) return false;
+        if (n === "typal") return axisLinks("typal", profile, cardProfile);
+        return true;
+      });
+      if (!donorSeed) continue;
+      hits.push(n);
+      if (n === "donate") {
+        bits.push(describeTagReason("donate", donorSeed.seed.name, true));
+      } else {
+        bits.push(`rewards ${n === "lifegain" ? "lifegain" : n === "lifeloss" ? "lifeloss" : axisPhrase(n)} from ${donorSeed.seed.name}`);
+      }
     }
   }
 

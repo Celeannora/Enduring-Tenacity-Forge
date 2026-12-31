@@ -1,3 +1,4 @@
+import { useTestStore } from "../store/testStore";
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_CHAMPIONSHIP_SEEDS,
@@ -152,6 +153,17 @@ export function ChampionshipPanel({
       /* ignore */
     }
   }, [prefs]);
+
+  // Reset clears run output; pasted variants and settings are setup, so they stay.
+  const resetCount = useTestStore((s) => s.resetCount);
+  useEffect(() => {
+    setLogs([]);
+    setStandings(null);
+    setOptResult(null);
+    setExportsById({});
+    setExpandedId(null);
+    setRunError(null);
+  }, [resetCount]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -454,7 +466,7 @@ export function ChampionshipPanel({
             Stop championship
           </button>
         )}
-        <p className="text-xs text-ink-muted">
+        <p className="text-sm text-ink-muted">
           Benchmark plays {benchmarkGames} total games ({opponents} opponent{opponents === 1 ? "" : "s"} × {seeds.length} seed{seeds.length === 1 ? "" : "s"} × {prefs.gamesPerSeed} games{entrantCount > 1 ? ` × ${entrantCount} decks` : ""}), about {benchmarkMin} min.
         </p>
       </div>
@@ -486,7 +498,7 @@ export function ChampionshipPanel({
           <p className="font-medium text-ink">
             Baseline: {optResult.initialStanding.wins}-{optResult.initialStanding.losses} ({fmtPct(optResult.initialStanding.weightedWinRate)} meta-weighted) → Champion: {optResult.championStanding.wins}-{optResult.championStanding.losses} ({fmtPct(optResult.championStanding.weightedWinRate)} meta-weighted)
           </p>
-          <p className="text-xs text-ink-muted">
+          <p className="text-sm text-ink-muted">
             {optResult.promotions.length === 0
               ? `Tested ${optResult.testedCandidates} package and counter candidates; baseline held the championship.`
               : `Promoted ${optResult.promotions.length} upgrade${optResult.promotions.length === 1 ? "" : "s"} across ${optResult.testedCandidates} screened candidates: ${optResult.promotions.map((p) => `R${p.round} [${p.label}]`).join("; ")}.`}

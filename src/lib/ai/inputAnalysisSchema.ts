@@ -41,7 +41,124 @@ function providerShape(schema: Schema): Schema {
   return portable;
 }
 export const INPUT_ANALYSIS_JSON_SCHEMA: AIJsonSchema = { name: 'input_card_blueprint', strict: true, schema: providerShape(shape) };
+/** Constrain opaque card references to this request's exact input IDs at generation time. */
+export function inputAnalysisJsonSchemaFor(request: InputAnalysisRequest): AIJsonSchema {
+  const schema = structuredClone(INPUT_ANALYSIS_JSON_SCHEMA);
+  const ids = request.inputs.map(input => input.card.oracleId);
+  const properties = schema.schema.properties as Record<string, Schema>;
+  const inputProperties = (properties.inputs.items as Schema).properties as Record<string, Schema>;
+  inputProperties.oracleId.enum = ids;
+  const interactionProperties = (properties.interactions.items as Schema).properties as Record<string, Schema>;
+  (interactionProperties.oracleIds.items as Schema).enum = ids;
+  return schema;
+}
 
+function stripUnknownFields(value: unknown, schema: Schema): unknown {
+  if (schema.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    const record = value as Record<string, unknown>;
+    const properties = schema.properties as Record<string, Schema>;
+    return Object.fromEntries(Object.entries(properties)
+      .filter(([key]) => Object.hasOwn(record, key))
+      .map(([key, child]) => [key, stripUnknownFields(record[key], child)]));
+  }
+  if (schema.type === 'array' && Array.isArray(value)) return value.map(item => stripUnknownFields(item, schema.items as Schema));
+  return value;
+}
+/** Ignore model-added fields, but retain strict validation of every blueprint field we consume. */
+export function stripUnknownInputBlueprintFields(value: unknown): unknown {
+  return stripUnknownFields(value, shape);
+}
+/**
+ * Recover the text carried by a value a model emitted in the wrong JSON type
+ * (e.g. `strategy` as {summary, winCondition} or as a list of phases).
+ * Returns undefined for null/undefined/empty so callers can leave validation
+ * to reject it or apply a default; never invents content.
+ */
+function textFromUnknown(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) {
+    const parts = value.map(textFromUnknown).filter((part): part is string => Boolean(part));
+    return parts.length ? parts.join('; ') : undefined;
+  }
+  if (value && typeof value === 'object') {
+    const parts = Object.values(value as Record<string, unknown>).map(textFromUnknown).filter((part): part is string => Boolean(part));
+    return parts.length ? parts.join('; ') : undefined;
+  }
+  return undefined;
+}
+/**
+ * Repair recoverable type slips against `shape`: text fields given as an
+ * object/array/number become one string, a lone value for a string array is
+ * wrapped, and numeric strings become numbers. `null` is left untouched so
+ * the caller's defaults (or strict validation) decide. Semantic checks
+ * (enums, bounds, deck math) are untouched and still fail in validation.
+ */
+function coerceToShape(value: unknown, schema: Schema): unknown {
+  if (schema.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    const record = value as Record<string, unknown>;
+    const properties = schema.properties as Record<string, Schema>;
+    return Object.fromEntries(Object.entries(record)
+      .filter(([key]) => Object.hasOwn(properties, key))
+      .map(([key, child]) => [key, coerceToShape(child, properties[key])]));
+  }
+  if (schema.type === 'array') {
+    if (Array.isArray(value)) return value.map(item => coerceToShape(item, schema.items as Schema));
+    if ((schema.items as Schema | undefined)?.type === 'string') {
+      const text = textFromUnknown(value);
+      if (text !== undefined) return [text];
+    }
+    return value;
+  }
+  if (schema.type === 'string') {
+    return typeof value === 'string' ? value : (textFromUnknown(value) ?? value);
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return value;
+}
+const isMissing = (record: Record<string, unknown>, key: string): boolean =>
+  !Object.hasOwn(record, key) || record[key] === undefined || record[key] === null;
+/** Fill fixed-version/empty-list omissions and recover recoverable type slips; validate all supplied advice strictly. */
+export function normalizeInputBlueprintResponse(value: unknown): unknown {
+  const cleaned = coerceToShape(stripUnknownInputBlueprintFields(value), shape);
+  if (!cleaned || typeof cleaned !== 'object' || Array.isArray(cleaned)) return cleaned;
+  const record = { ...(cleaned as Record<string, unknown>) };
+  if (isMissing(record, 'schemaVersion')) record.schemaVersion = 1;
+  for (const key of ['secondaryArchetypes', 'themes', 'alternatives', 'uncertainties', 'interactions']) {
+    if (isMissing(record, key)) record[key] = [];
+  }
+  if (isMissing(record, 'title')) record.title = 'Deck blueprint';
+  if (isMissing(record, 'strategy')) record.strategy = 'No strategy provided.';
+  if (isMissing(record, 'rationale')) record.rationale = 'No rationale provided.';
+  if (Array.isArray(record.inputs)) record.inputs = record.inputs.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+    const input = { ...(row as Record<string, unknown>) };
+    if (isMissing(input, 'role')) input.role = 'Unspecified';
+    if (isMissing(input, 'support')) input.support = [];
+    if (isMissing(input, 'rationale')) input.rationale = 'No rationale provided.';
+    return input;
+  });
+  if (Array.isArray(record.interactions)) record.interactions = record.interactions.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+    const interaction = { ...(row as Record<string, unknown>) };
+    if (isMissing(interaction, 'explanation')) interaction.explanation = 'No explanation provided.';
+    if (isMissing(interaction, 'conditions')) interaction.conditions = [];
+    return interaction;
+  });
+  if (Array.isArray(record.alternatives)) record.alternatives = record.alternatives.map(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+    const alternative = { ...(row as Record<string, unknown>) };
+    if (isMissing(alternative, 'title')) alternative.title = 'Alternative';
+    if (isMissing(alternative, 'tradeoffs')) alternative.tradeoffs = 'No tradeoffs provided.';
+    return alternative;
+  });
+  return record;
+}
 function validateShape(value: unknown, schema: Schema, path: string): void {
   const fail = (message: string): never => { throw new Error(`${path}: ${message}`); };
   if (schema.type === 'object') {
@@ -103,7 +220,7 @@ export function validateInputCardBlueprint(value: unknown, request: InputAnalysi
   let requiredLands=0,requiredSpells=0;
   for (const row of b.inputs) {
     const input=request.inputs.find(i=>i.card.oracleId===row.oracleId);
-    if (!input) throw new Error('Unknown input reference');
+    if (!input) throw new Error(`Unknown input reference "${row.oracleId}"; copy an oracleId exactly from sourceCards, not a card name or other identifier`);
     if (row.recommendedQuantity>maxCopiesForCard(input.card,request.format)||(input.required&&row.recommendedQuantity<1)||(input.quantityLocked&&row.recommendedQuantity!==input.quantity)) throw new Error('Input quantity recommendation violates constraints');
     const f=buildInputCardFacts(input,request.format);
     if (row.recommendedQuantity>0&&f.colorIdentity.some(c=>!b.colors.includes(c))) throw new Error('Recommended input outside blueprint colors');

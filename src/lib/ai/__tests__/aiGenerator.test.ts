@@ -821,6 +821,35 @@ describe("feasibility / out-of-pool re-prompt gate (Fix 1 & 4)", () => {
     expect(result.entries.filter((e) => e.board === "main").length).toBeGreaterThan(0);
   });
 
+  it("re-prompts for resolvable cards that are excluded from the selected pool", async () => {
+    const pool = makePool(40);
+    const outside = makeCard({ name: "Red Intruder", colorsJson: '["R"]', colorIdentityJson: '["R"]' });
+    let calls = 0;
+    const requests: string[] = [];
+    const proposal = (extra: { name: string; qty: number; reason: string }[] = []) => ({
+      summary: "Green midrange",
+      game_plan: "Curve out and swing.",
+      main: [...pool.slice(0, 18).map((c) => ({ name: c.name, qty: 2, reason: "beater" })), ...extra],
+      side: [],
+    });
+    const provider: AIProvider = {
+      id: "mock",
+      label: "Mock",
+      isReady: async () => true,
+      generate: async (request) => {
+        calls++;
+        requests.push(request.messages.at(-1)?.content ?? "");
+        return JSON.stringify(proposal(calls === 1 ? [{ name: outside.name, qty: 2, reason: "not legal in these colors" }] : []));
+      },
+    };
+
+    const result = await generateDeckAI({ ...options, aiIterations: 1 }, [...pool, outside], provider);
+
+    expect(calls).toBe(2);
+    expect(requests[1]).toContain(outside.name);
+    expect(result.diagnostics.reasoning.some((line) => /re-prompt adopted/i.test(line))).toBe(true);
+  });
+
   it("caps the re-prompt at 1 even when the second proposal is still dirty", async () => {
     // Both passes reference an out-of-pool name, so the issue never clears.
     // The gate must still fire exactly once (2 total calls), keep the original

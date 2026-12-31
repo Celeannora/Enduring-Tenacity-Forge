@@ -34,10 +34,8 @@ import { isAbortLike } from "./retry";
 import { computeMythicViability } from "../mythicViability";
 import { validateSynergyPairs } from "../generator/synergyConstraints";
 import { computeTempoScore, computeCardAdvantageScore } from "../scoreEngine";
-
-
-export const DEFAULT_DIGEST_LIMIT = 220;
-export const DEFAULT_AI_TEMPERATURE = 0.4;
+import { DEFAULT_AI_TEMPERATURE, DEFAULT_DIGEST_LIMIT } from "./aiGeneratorConstants";
+export { DEFAULT_AI_TEMPERATURE, DEFAULT_DIGEST_LIMIT } from "./aiGeneratorConstants";
 const DEFAULT_LAND_DIGEST_LIMIT = 30;
 const DEFAULT_AI_MAX_TOKENS = 8000;
 const LOCAL_PROVIDER_DIGEST_WARNING_LIMIT = 300;
@@ -671,7 +669,7 @@ export async function generateDeckAI(
     if (signal.rejectionSummary) feedbackParts.push(signal.rejectionSummary);
     if (signal.unresolvedNames.length > 0) {
       feedbackParts.push(
-        `These card name(s) are NOT in the legal pool and could not be resolved — do NOT use them again; replace each with an EXACT name from the pool provided earlier: ${signal.unresolvedNames.slice(0, 20).join(", ")}.`
+        `These card name(s) are unavailable or outside the selected pool — do NOT use them again; replace each with an EXACT name from the candidate pool provided earlier: ${signal.unresolvedNames.slice(0, 20).join(", ")}.`
       );
     }
     const repromptMessages: ChatMessage[] = [
@@ -1157,7 +1155,7 @@ export async function runRefinementLoop(
 }
 
 function isLocalProvider(providerId: string): boolean {
-  return providerId === "llamacpp" || providerId === "ollama";
+  return providerId === "custom" || providerId === "ollama";
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -1497,7 +1495,13 @@ async function buildResultFromAIResponse(
     synergyViolations,
     deckSynergyGraph,
     warnings: warnings.length > 0 ? warnings : undefined,
-    repromptSignal: { rejectionSummary, unresolvedNames },
+    repromptSignal: {
+      rejectionSummary,
+      unresolvedNames: [...new Set([
+        ...unresolvedNames,
+        ...resolved.filter((entry) => !legalPoolIds.has(entry.card.id)).map((entry) => entry.card.name),
+      ])],
+    },
   };
 }
 

@@ -48,10 +48,21 @@ const cardB = makeCard("Card B");
 
 describe("deckStore pinning", () => {
   beforeEach(async () => {
+    useDeckStore.getState().setFormat("standard");
     useDeckStore.getState().clearDeck();
     await db.cards.clear();
     await db.savedDecks.clear();
     await db.cards.bulkPut([cardA, cardB]);
+  });
+
+  it("applies the selected format to validation and keeps it on a fresh deck", () => {
+    useDeckStore.getState().setFormat("commander");
+    expect(useDeckStore.getState().format).toBe("commander");
+    expect(useDeckStore.getState().validation.violations[0]?.message).toContain("minimum for Commander is 100");
+
+    useDeckStore.getState().newDeck("commander");
+    expect(useDeckStore.getState().format).toBe("commander");
+    expect(useDeckStore.getState().validation.violations[0]?.message).toContain("minimum for Commander is 100");
   });
 
   it("pins a mainboard card at its current quantity and reports it as pinned", () => {

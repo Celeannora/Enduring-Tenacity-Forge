@@ -44,7 +44,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idPrefix
         const cls = variant === "segmented"
           ? `min-h-[36px] rounded-lg px-3.5 text-sm font-medium transition-colors ${on ? "bg-surface-2 text-gold shadow-[inset_0_0_0_1px_rgb(var(--c-gold)/0.35)]" : "text-ink-muted hover:bg-surface-1 hover:text-ink"}`
           : variant === "bottom"
-          ? `flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${on ? "text-gold" : "text-ink-subtle hover:text-ink"}`
+          ? `flex min-h-[56px] flex-col items-center justify-center gap-0.5 text-xs font-medium ${on ? "text-gold" : "text-ink-subtle hover:text-ink"}`
           : `-mb-px min-h-[36px] border-b-2 px-3 text-sm font-medium transition-colors ${on ? "border-gold text-gold" : "border-transparent text-ink-muted hover:text-ink"}`;
         return (
           <button

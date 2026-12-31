@@ -26,7 +26,7 @@ export interface MetaProfile {
   resolvedShare: number;
 }
 
-const SWEEPER = /(?:creatures your opponents control|all creatures|each creature|each other creature) get -[\dx]+\/-[\dx]+|destroy all creatures|deals? [\dx]+ damage to each creature/;
+const SWEEPER = /(?:creatures your opponents control|all creatures|each creature|each other creature) get -[\dx]+\/-(?:[1-9]\d*|x)\b|(?:destroy|exile) all (?:(?:tapped|untapped|other|attacking|nonland|non-[a-z]+)\s+)?(?:artifacts and )?creatures|deals? [\dx]+ damage to each creature/;
 const SPOT = /(?:destroy|exile) target [^.]*?\b(?:creature|nonland permanent|permanent)\b(?! you control)|target creature (?!you control)[^.]*?gets? -(?:[2-9]|x)\/-(?:[2-9]|x)|deals? (?:[2-9]|\d{2,}|x) damage to (?:target creature|any target|target creature or planeswalker)/;
 const EDICT = /(?:target opponent|each opponent|target player) sacrifices (?:a|an|another) [^.]*creature/;
 const COUNTER = /counter target [^.]*spell/;
@@ -51,7 +51,9 @@ export function classifyInteraction(card: CardRecord): InteractionInfo {
   const frontType = card.typeLine.split("//")[0];
   const ownsTiming = card.typeLine.includes("//") && /adventure/i.test(card.typeLine) ? false : true;
   const instant = /\binstant\b/i.test(frontType) || (ownsTiming && /\bflash\b/i.test(text));
-  const info = { kind, instant, cmc: card.cmc };
+  const actCost = kind !== "none" ? /\{(\d+)\}[^:\n]*:\s*[^\n]*(?:destroy|exile|counter|deals? \d+ damage)/.exec(text) : null;
+  const effectiveCmc = actCost ? card.cmc + Number(actCost[1]) : card.cmc;
+  const info = { kind, instant, cmc: effectiveCmc };
   cache.set(key, info);
   return info;
 }
@@ -94,7 +96,10 @@ export function isInstantInteraction(card: CardRecord): boolean {
 
 export function isEarlySweeper(card: CardRecord): boolean {
   const info = classifyInteraction(card);
-  return info.kind === "sweeper" && info.cmc <= 4;
+  if (info.kind !== "sweeper" || info.cmc > 4) return false;
+  // Exclude Spree/kicker cards whose sweeper mode requires +3 or more extra mana.
+  if (/\+\s*\{[3-9]/.test(card.oracleText ?? "")) return false;
+  return true;
 }
 
 export interface InteractionCounts {

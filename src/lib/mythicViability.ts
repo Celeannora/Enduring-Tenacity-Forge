@@ -28,6 +28,7 @@ import type {
   CompetitiveStrength,
 } from "./generator/types";
 import { manaBaseCoverage } from "./generator/weights";
+import { axisLinks, buildSynergyProfile, type MechanicAxis } from "./generator/synergyModel";
 import { assignRoles, isThreat } from "./roles";
 import { matchArchetype } from "./meta/archetypeMatch";
 import { isFormatSupported, type LiveWinRateDataset } from "./meta/liveWinRate";
@@ -73,10 +74,13 @@ export function fourOfDensityScore(entries: DeckEntry[]): number {
 }
 
 /**
- * 0–100 synergy / engine-role depth: how many core role slots have ≥3-card
- * backup, plus a bonus for deeply-redundant roles (≥6 copies).
+ * 0–100 role redundancy: how many core role slots have ≥3-card backup,
+ * plus a bonus for deeply-redundant roles (≥6 copies). This is one way to
+ * be deep — but it is blind to mechanic synergy (a lifegain engine whose
+ * cards register as no generic role scores 0 here), which is why
+ * {@link synergyDensityScore} takes the stronger of this and the axis score.
  */
-export function synergyDensityScore(entries: DeckEntry[]): number {
+export function roleDepthScore(entries: DeckEntry[]): number {
   if (entries.length === 0) return 0;
 
   const roleTotals: Record<string, number> = {
@@ -103,6 +107,76 @@ export function synergyDensityScore(entries: DeckEntry[]): number {
   const depthBonus = Math.min(40, deepCoverage * 10);
 
   return Math.round(Math.min(100, coreCoverage + depthBonus));
+}
+
+/**
+ * 0–100 synergy-axis depth, from the same source→payoff model that builds
+ * the deck synergy graph (`synergyModel.buildSynergyProfile` + `axisLinks`).
+ *
+ * An axis only counts as *closed* when distinct cards actually link:
+ * at least one source card feeding a different payoff card (axisLinks
+ * respected, so a Cats payoff is not fed by Dogs sources), at least 2 copies
+ * on each side, and at least 3 distinct cards involved. A single pair of
+ * one-ofs is a flavour link, not engine depth, and scores 0.
+ *
+ * A closed axis scores from its weaker side (the scarcer half of the loop
+ * limits reliability) and from distinct-card redundancy:
+ * `45 + min(weakerSideQty, 5) * 5 + min(distinctCards, 6) * 4` (max 94).
+ * The deck score is the mean of the top two closed axes (or the single
+ * closed axis when there is only one), so one strong build-around engine
+ * is not diluted by unrelated axes.
+ */
+export function axisDepthScore(entries: DeckEntry[]): number {
+  const deck = entries
+    .filter((e) => !e.card.typeLine.includes("Land"))
+    .map((entry) => ({ entry, profile: buildSynergyProfile(entry.card) }));
+  if (deck.length < 3) return 0;
+
+  const axes = new Set<MechanicAxis>();
+  for (const { profile } of deck) {
+    for (const axis of profile.sourceTags) axes.add(axis);
+    for (const axis of profile.payoffTags) axes.add(axis);
+  }
+
+  const closed: number[] = [];
+  for (const axis of axes) {
+    const sources = deck.filter((d) => d.profile.sourceTags.has(axis));
+    const payoffs = deck.filter((d) => d.profile.payoffTags.has(axis));
+    const sourceQty = sources.reduce((n, d) => n + d.entry.quantity, 0);
+    const payoffQty = payoffs.reduce((n, d) => n + d.entry.quantity, 0);
+    if (sourceQty < 2 || payoffQty < 2) continue;
+
+    const distinctCards = new Set([
+      ...sources.map((d) => d.entry.card.oracleId),
+      ...payoffs.map((d) => d.entry.card.oracleId),
+    ]);
+    if (distinctCards.size < 3) continue;
+
+    const hasLink = sources.some((s) =>
+      payoffs.some((p) =>
+        p.entry.card.oracleId !== s.entry.card.oracleId && axisLinks(axis, s.profile, p.profile)));
+    if (!hasLink) continue;
+
+    const weakerSide = Math.min(sourceQty, payoffQty);
+    closed.push(45 + Math.min(weakerSide, 5) * 5 + Math.min(distinctCards.size, 6) * 4);
+  }
+
+  if (closed.length === 0) return 0;
+  closed.sort((a, b) => b - a);
+  return Math.round(closed.length > 1 ? (closed[0] + closed[1]) / 2 : closed[0]);
+}
+
+/**
+ * 0–100 synergy depth: the stronger of generic role redundancy
+ * ({@link roleDepthScore}) and closed source→payoff axis depth
+ * ({@link axisDepthScore}). Taking the max keeps role-only decks scoring
+ * exactly as before while a real engine (e.g. lifegain) no longer scores
+ * as if it were a pile of unrelated cards just because its pieces miss
+ * the generic role buckets.
+ */
+export function synergyDensityScore(entries: DeckEntry[]): number {
+  if (entries.length === 0) return 0;
+  return Math.round(Math.min(100, Math.max(roleDepthScore(entries), axisDepthScore(entries))));
 }
 
 /**
@@ -137,7 +211,7 @@ export function computeStructuralSoundness(entries: DeckEntry[]): StructuralSoun
     `Curve ${curve}/100: ${curve >= 80 ? "healthy curve" : curve >= 40 ? "acceptable curve" : "top-heavy / clumped curve"}`,
     `Land ratio ${landRatio}/100: ${landRatio >= 100 ? "ideal land count" : landRatio >= 70 ? "workable land count" : "land count off-target"}`,
     `Four-of density ${fourOfDensity}/100: ${fourOfDensity >= 75 ? "consistent 4-of core" : fourOfDensity >= 40 ? "some redundancy" : "few 4-ofs — inconsistent draws"}`,
-    `Synergy depth ${synergyDensity}/100: ${synergyDensity >= 70 ? "deep role coverage" : synergyDensity >= 45 ? "core roles covered" : "missing role redundancy"}`,
+    `Synergy depth ${synergyDensity}/100: ${synergyDensity >= 70 ? "deep engine coverage" : synergyDensity >= 45 ? "core roles or axes covered" : "missing role/axis redundancy"}`,
   ];
 
   return { score, manaBase, curve, landRatio, fourOfDensity, synergyDensity, notes };

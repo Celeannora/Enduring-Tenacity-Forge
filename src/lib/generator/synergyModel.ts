@@ -255,6 +255,7 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
     /for each (?:1 |one )?life you (?:gained|gain)/i,
     // Gap 1 fix: "where X is the amount of life you gained this turn" (Hope Estheim)
     /(?:where|equal to) .{0,20}(?:amount|number) .{0,10}life you (?:gained|gain)/i,
+    /equal to your life total/i,
     // Gap 1 fix: "5 or more life this turn" (Resplendent Angel)
     /(?:\d+ or more) life this turn/i,
     // Drain payoffs: lifegain triggered by an opponent losing life (Bloodthirsty
@@ -312,8 +313,10 @@ const PAYOFF_PATTERNS: Record<MechanicAxis, RegExp[]> = {
   ],
   mill: [
     /whenever (?:an opponent|one or more opponents).{0,40}mill/i,
+    /whenever .{0,30}cards? (?:is|are) put into (?:a|an opponent's|their) graveyard from a library/i,
     /whenever .{0,20}card .{0,20}put into (?:an opponent's|their) graveyard from/i,
-    /for each card in (?:their|an opponent'?s|opponents'?) graveyard/i,
+    /(?:for each|number of) cards? in (?:their|an opponent'?s|opponents'?) graveyards?/i,
+    /if (?:an opponent|a player) would mill/i,
   ],
   enchantress: [
     /whenever you cast an enchantment/i,
@@ -665,7 +668,7 @@ export function buildSynergyProfile(card: CardRecord): CardSynergyProfile {
  */
 function hasOpponentMillClause(text: string): boolean {
   return (
-    /(?:target (?:opponent|player)|each (?:opponent|player)|(?:defending|that|those) (?:player|players|opponent|opponents)) mills?/i.test(text) ||
+    /(?:target (?:opponent|player)s?(?:\s+each)?|each (?:opponent|player)|(?:defending|that|those) (?:player|players|opponent|opponents)) mills?/i.test(text) ||
     /(?:target (?:opponent|player)|each (?:opponent|player)).{0,80}put[s]? .{0,30}top .{0,40}(?:cards? )?of .{0,30}library .{0,40}graveyard/i.test(text) ||
     /whenever (?:an opponent|one or more opponents).{0,40}mill/i.test(text) ||
     // Opponent-mill amplifier wording (e.g. The Water Crystal): "they mill that
@@ -740,7 +743,7 @@ export function inferPrimaryAxesDetailed(profiles: CardSynergyProfile[]): AxisCo
     for (const a of p.sourceTags) {
       const current = axisCounts.get(a) ?? { sources: 0, payoffs: 0, engines: 0 };
       current.sources += 1;
-      if (p.engineRole === "engine") current.engines += 1;
+      if (p.engineRole === "engine" && p.payoffTags.has(a)) current.engines += 1;
       axisCounts.set(a, current);
     }
     for (const a of p.payoffTags) {
@@ -755,9 +758,11 @@ export function inferPrimaryAxesDetailed(profiles: CardSynergyProfile[]): AxisCo
   // Calibrated for full 60-card decks (~30 nonlands). For small seed pools the bar
   // drops proportionally so 5-card intent sets produce meaningful axis signals.
   const MIN_COVERAGE = total <= 4 ? 1 : total <= 8 ? 2 : Math.max(3, Math.ceil(total * 0.12));
-  const qualifying = [...axisCounts.entries()]
+  const rawQualifying = [...axisCounts.entries()]
     .map(([axis, counts]) => ({
       axis,
+      sources: counts.sources,
+      payoffs: counts.payoffs,
       coverage: counts.sources + counts.payoffs,
       score: counts.sources + counts.payoffs * 1.5 + counts.engines * 2,
       // For small pools: 1 payoff + 2 total is enough to qualify.
@@ -766,7 +771,12 @@ export function inferPrimaryAxesDetailed(profiles: CardSynergyProfile[]): AxisCo
         : counts.payoffs >= 2 && counts.sources + counts.payoffs >= 4,
     }))
     .filter((entry) => entry.coverage >= MIN_COVERAGE || entry.qualifiesByPayoffs)
-    .sort((a, b) => b.score - a.score || b.coverage - a.coverage)
+    .sort((a, b) => b.score - a.score || b.coverage - a.coverage);
+  const hasSharedAxis = total >= 2 && rawQualifying.some((e) => e.coverage >= 2);
+  const qualifying = rawQualifying
+    // When multiple seed cards share a multi-card axis, drop orphan 1-source/0-payoff
+    // side-output tags so they do not pollute the shared plan unless explicitly seeded.
+    .filter((entry) => !hasSharedAxis || entry.coverage >= 2 || entry.payoffs >= 1)
     // Up to 5 primary axes (raised from 3) so multi-axis decks aren't truncated;
     // downstream consumers (generateCardReasons, axisScore) handle arbitrary counts.
     .slice(0, 5);
@@ -803,17 +813,30 @@ export function axisScore(
   if (deckAxes.length === 0) return 0;
 
   let score = 0;
+  let hitActiveAxis = false;
+  const nonLandProfiles = deckProfiles.filter((dp) => !dp.isLand);
+  const deckTypalProfiles = nonLandProfiles.filter(
+    (dp) => dp.sourceTags.has("typal") || dp.payoffTags.has("typal"),
+  );
 
   // Source/payoff hits on active axes
   for (const axis of deckAxes) {
-    if (profile.sourceTags.has(axis)) score += 8;
-    if (profile.payoffTags.has(axis)) score += 10;  // payoffs more valuable — they close out games
+    if (axis === "typal" && deckTypalProfiles.length > 0) {
+      const linksTypal = deckTypalProfiles.some(
+        (dp) => axisLinks("typal", profile, dp) || axisLinks("typal", dp, profile),
+      );
+      if (!linksTypal) continue;
+    }
+    if (profile.sourceTags.has(axis)) { score += 8; hitActiveAxis = true; }
+    if (profile.payoffTags.has(axis)) { score += 10; hitActiveAxis = true; } // payoffs more valuable — they close out games
   }
 
-  // Engine role bonus
-  if (profile.engineRole === "engine")  score += 6;
-  if (profile.engineRole === "payoff")  score += 4;
-  if (profile.engineRole === "enabler") score += 3;
+  // Engine role bonus (only when participating in at least one active axis)
+  if (hitActiveAxis) {
+    if (profile.engineRole === "engine")  score += 6;
+    if (profile.engineRole === "payoff")  score += 4;
+    if (profile.engineRole === "enabler") score += 3;
+  }
 
   // Synergy density: how many existing deck cards does this connect with?
   let partners = 0;
