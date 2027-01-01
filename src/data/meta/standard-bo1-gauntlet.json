@@ -822,6 +822,608 @@
       ],
       "side": [],
       "ladderWinRate": 0.525
+    },
+    {
+      "id": "bo1-4-color-reanimator",
+      "name": "4-Color Reanimator",
+      "colors": [
+        "U",
+        "B",
+        "R",
+        "G"
+      ],
+      "sourceUrl": "https://manavault.gg/decks/vv2zskct9f",
+      "main": [
+        {
+          "name": "Ardyn, the Usurper",
+          "qty": 2
+        },
+        {
+          "name": "Awaken the Honored Dead",
+          "qty": 3
+        },
+        {
+          "name": "Breeding Pool",
+          "qty": 4
+        },
+        {
+          "name": "Bringer of the Last Gift",
+          "qty": 4
+        },
+        {
+          "name": "Cavern of Souls",
+          "qty": 4
+        },
+        {
+          "name": "Deceit",
+          "qty": 1
+        },
+        {
+          "name": "Forest",
+          "qty": 1
+        },
+        {
+          "name": "Formidable Speaker",
+          "qty": 4
+        },
+        {
+          "name": "Island",
+          "qty": 1
+        },
+        {
+          "name": "Oblivious Bookworm",
+          "qty": 4
+        },
+        {
+          "name": "Overgrown Tomb",
+          "qty": 4
+        },
+        {
+          "name": "Overlord of the Balemurk",
+          "qty": 3
+        },
+        {
+          "name": "Seasoned Cryomancer",
+          "qty": 4
+        },
+        {
+          "name": "Superior Spider-Man",
+          "qty": 4
+        },
+        {
+          "name": "Swamp",
+          "qty": 1
+        },
+        {
+          "name": "Terror of the Peaks",
+          "qty": 2
+        },
+        {
+          "name": "Town Greeter",
+          "qty": 4
+        },
+        {
+          "name": "Wastewood Verge",
+          "qty": 3
+        },
+        {
+          "name": "Watery Grave",
+          "qty": 3
+        },
+        {
+          "name": "Willowrush Verge",
+          "qty": 2
+        },
+        {
+          "name": "Wistfulness",
+          "qty": 2
+        }
+      ],
+      "metaShare": 0,
+      "side": []
+    },
+    {
+      "id": "bo1-temur-kona",
+      "name": "Temur Kona",
+      "colors": [
+        "U",
+        "R",
+        "G"
+      ],
+      "sourceUrl": "https://www.mtgstocks.com/decks/594532",
+      "main": [
+        {
+          "name": "Formidable Speaker",
+          "qty": 3
+        },
+        {
+          "name": "Kona, Rescue Beastie",
+          "qty": 4
+        },
+        {
+          "name": "Marang River Regent",
+          "qty": 3
+        },
+        {
+          "name": "North Wind Avatar",
+          "qty": 2
+        },
+        {
+          "name": "Lost in the Maze",
+          "qty": 1
+        },
+        {
+          "name": "Omniscience",
+          "qty": 4
+        },
+        {
+          "name": "Ill-Timed Explosion",
+          "qty": 1
+        },
+        {
+          "name": "Sleight of Hand",
+          "qty": 2
+        },
+        {
+          "name": "Stock Up",
+          "qty": 4
+        },
+        {
+          "name": "Winternight Stories",
+          "qty": 1
+        },
+        {
+          "name": "Consult the Star Charts",
+          "qty": 1
+        },
+        {
+          "name": "Fire Magic",
+          "qty": 2
+        },
+        {
+          "name": "Prismari Charm",
+          "qty": 2
+        },
+        {
+          "name": "Spell Snare",
+          "qty": 2
+        },
+        {
+          "name": "Spider-Sense",
+          "qty": 1
+        },
+        {
+          "name": "Botanical Sanctum",
+          "qty": 2
+        },
+        {
+          "name": "Breeding Pool",
+          "qty": 3
+        },
+        {
+          "name": "Cavern of Souls",
+          "qty": 4
+        },
+        {
+          "name": "Forest",
+          "qty": 1
+        },
+        {
+          "name": "Island",
+          "qty": 1
+        },
+        {
+          "name": "Kavaron, Memorial World",
+          "qty": 4
+        },
+        {
+          "name": "Multiversal Passage",
+          "qty": 1
+        },
+        {
+          "name": "Spirebluff Canal",
+          "qty": 4
+        },
+        {
+          "name": "Starting Town",
+          "qty": 2
+        },
+        {
+          "name": "Stomping Ground",
+          "qty": 1
+        },
+        {
+          "name": "Uthros, Titanic Godcore",
+          "qty": 4
+        }
+      ],
+      "metaShare": 0,
+      "side": []
+    },
+    {
+      "id": "bo1-abzan-lifedrain",
+      "name": "Abzan Lifedrain",
+      "colors": [
+        "W",
+        "B",
+        "G"
+      ],
+      "sourceUrl": "https://mtgdecklists.com/decklists/standard/abzan-ah-1426915.html",
+      "main": [
+        {
+          "name": "Plains",
+          "qty": 3
+        },
+        {
+          "name": "Swamp",
+          "qty": 1
+        },
+        {
+          "name": "Godless Shrine",
+          "qty": 4
+        },
+        {
+          "name": "Overgrown Tomb",
+          "qty": 2
+        },
+        {
+          "name": "Temple Garden",
+          "qty": 4
+        },
+        {
+          "name": "Amalia Benavides Aguirre",
+          "qty": 3
+        },
+        {
+          "name": "Case of the Uneaten Feast",
+          "qty": 4
+        },
+        {
+          "name": "Essence Channeler",
+          "qty": 4
+        },
+        {
+          "name": "Starscape Cleric",
+          "qty": 4
+        },
+        {
+          "name": "Lunar Convocation",
+          "qty": 4
+        },
+        {
+          "name": "Hinterland Sanctifier",
+          "qty": 4
+        },
+        {
+          "name": "Starting Town",
+          "qty": 4
+        },
+        {
+          "name": "Haliya, Guided by Light",
+          "qty": 4
+        },
+        {
+          "name": "Multiversal Passage",
+          "qty": 3
+        },
+        {
+          "name": "Virulent Emissary",
+          "qty": 4
+        },
+        {
+          "name": "Aunt May",
+          "qty": 2
+        },
+        {
+          "name": "Leonardo, Cutting Edge",
+          "qty": 2
+        },
+        {
+          "name": "Moseo, Vein's New Dean",
+          "qty": 2
+        },
+        {
+          "name": "Tigra, Feline Fury",
+          "qty": 2
+        }
+      ],
+      "metaShare": 0,
+      "side": []
+    },
+    {
+      "id": "bo1-boros-dwarf",
+      "name": "Boros Dwarf",
+      "colors": [
+        "W",
+        "R"
+      ],
+      "sourceUrl": "https://www.mtggoldfish.com/archetype/standard-boros-dwarves-woe",
+      "main": [
+        {
+          "name": "Basilisk Collar",
+          "qty": 2
+        },
+        {
+          "name": "Bofur, Reliable Guardian",
+          "qty": 1
+        },
+        {
+          "name": "Cavern of Souls",
+          "qty": 4
+        },
+        {
+          "name": "Chainsaw",
+          "qty": 2
+        },
+        {
+          "name": "Doc Ock's Tentacles",
+          "qty": 1
+        },
+        {
+          "name": "Dragonfire Blade",
+          "qty": 4
+        },
+        {
+          "name": "Dwalin, Weaponmaster",
+          "qty": 2
+        },
+        {
+          "name": "Dwarven Mauler",
+          "qty": 4
+        },
+        {
+          "name": "Dáin's Company",
+          "qty": 4
+        },
+        {
+          "name": "Giott, King of the Dwarves",
+          "qty": 1
+        },
+        {
+          "name": "Inspiring Vantage",
+          "qty": 4
+        },
+        {
+          "name": "Kíli the Resourceful",
+          "qty": 4
+        },
+        {
+          "name": "Lavaspur Boots",
+          "qty": 4
+        },
+        {
+          "name": "Leyline Axe",
+          "qty": 4
+        },
+        {
+          "name": "Mountain",
+          "qty": 2
+        },
+        {
+          "name": "Plains",
+          "qty": 3
+        },
+        {
+          "name": "Sacred Foundry",
+          "qty": 4
+        },
+        {
+          "name": "Sunbillow Verge",
+          "qty": 2
+        },
+        {
+          "name": "The Lonely Mountain",
+          "qty": 4
+        },
+        {
+          "name": "Thorin, Mountain-king",
+          "qty": 4
+        }
+      ],
+      "metaShare": 0,
+      "side": []
+    },
+    {
+      "id": "bo1-boros-dragons",
+      "name": "Boros Dragons",
+      "colors": [
+        "W",
+        "R"
+      ],
+      "sourceUrl": "https://www.mtggoldfish.com/archetype/standard-boros-dragons-woe",
+      "main": [
+        {
+          "name": "Burst Lightning",
+          "qty": 4
+        },
+        {
+          "name": "Cavern of Souls",
+          "qty": 3
+        },
+        {
+          "name": "Clarion Conqueror",
+          "qty": 4
+        },
+        {
+          "name": "Erode",
+          "qty": 2
+        },
+        {
+          "name": "Inspiring Vantage",
+          "qty": 4
+        },
+        {
+          "name": "Maelstrom of the Spirit Dragon",
+          "qty": 3
+        },
+        {
+          "name": "Magmatic Hellkite",
+          "qty": 4
+        },
+        {
+          "name": "Momo, Friendly Flier",
+          "qty": 4
+        },
+        {
+          "name": "Mountain",
+          "qty": 1
+        },
+        {
+          "name": "Multiversal Passage",
+          "qty": 4
+        },
+        {
+          "name": "Nova Hellkite",
+          "qty": 4
+        },
+        {
+          "name": "Plains",
+          "qty": 1
+        },
+        {
+          "name": "Sacred Foundry",
+          "qty": 4
+        },
+        {
+          "name": "Sarkhan, Dragon Ascendant",
+          "qty": 4
+        },
+        {
+          "name": "Smaug the Magnificent",
+          "qty": 4
+        },
+        {
+          "name": "Sunbillow Verge",
+          "qty": 4
+        },
+        {
+          "name": "Twinmaw Stormbrood",
+          "qty": 2
+        },
+        {
+          "name": "Voice of Victory",
+          "qty": 4
+        }
+      ],
+      "metaShare": 0,
+      "side": []
+    },
+    {
+      "id": "bo1-dimir-control",
+      "name": "Dimir Control",
+      "colors": [
+        "U",
+        "B"
+      ],
+      "sourceUrl": "https://www.mtggoldfish.com/archetype/standard-dimir-control-woe",
+      "main": [
+        {
+          "name": "Swamp",
+          "qty": 2
+        },
+        {
+          "name": "Theorist's Sanctum",
+          "qty": 2
+        },
+        {
+          "name": "Three Steps Ahead",
+          "qty": 2
+        },
+        {
+          "name": "Great Hall of the Biblioplex",
+          "qty": 1
+        },
+        {
+          "name": "Consult the Star Charts",
+          "qty": 4
+        },
+        {
+          "name": "Restless Reef",
+          "qty": 1
+        },
+        {
+          "name": "Deadly Cover-Up",
+          "qty": 4
+        },
+        {
+          "name": "Georgiou, Terran Emperor",
+          "qty": 1
+        },
+        {
+          "name": "Island",
+          "qty": 3
+        },
+        {
+          "name": "Feed the Cycle",
+          "qty": 1
+        },
+        {
+          "name": "Shipwreck Marsh",
+          "qty": 4
+        },
+        {
+          "name": "Nowhere to Run",
+          "qty": 1
+        },
+        {
+          "name": "Countersculpt",
+          "qty": 4
+        },
+        {
+          "name": "Undercity Sewers",
+          "qty": 1
+        },
+        {
+          "name": "Bitter Triumph",
+          "qty": 1
+        },
+        {
+          "name": "Spell Snare",
+          "qty": 3
+        },
+        {
+          "name": "Shoot the Sheriff",
+          "qty": 1
+        },
+        {
+          "name": "Jace's Machinations",
+          "qty": 2
+        },
+        {
+          "name": "Requiting Hex",
+          "qty": 4
+        },
+        {
+          "name": "The Theorist, Jace Beleren",
+          "qty": 4
+        },
+        {
+          "name": "Watery Grave",
+          "qty": 4
+        },
+        {
+          "name": "The Unicomplex",
+          "qty": 1
+        },
+        {
+          "name": "Break Under Pressure",
+          "qty": 1
+        },
+        {
+          "name": "Gloomlake Verge",
+          "qty": 4
+        },
+        {
+          "name": "Emeritus of Ideation",
+          "qty": 1
+        },
+        {
+          "name": "Petrified Hamlet",
+          "qty": 3
+        }
+      ],
+      "metaShare": 0,
+      "side": []
     }
   ],
   "ladderNote": "ladderWinRate: Untapped.gg Arena ranked Standard Bo1, Bronze-Platinum, Sep 29-Oct 7 2026 (563,828 matches), via the sourceUrl report; lifegain family is reported as 54-55% combined so both lifegain lists use 54.5%; Jund Sacrifice uses the 52-53% band midpoint. Rates include mirror matches.",
@@ -922,5 +1524,6 @@
       "strength": "clear"
     }
   ],
-  "matchupEdgesNote": "Directional matchup notes (winner is favoured) from the same Untapped.gg-based report ('Good against' / 'Struggles against'); the report states these are direction only, pairs with few games omitted."
+  "matchupEdgesNote": "Directional matchup notes (winner is favoured) from the same Untapped.gg-based report ('Good against' / 'Struggles against'); the report states these are direction only, pairs with few games omitted.",
+  "addedListsNote": "Entries with metaShare 0 are published lists added 2027-01-01 without a share of their own: they can be chosen as opponents but carry no weight until the user loads a tier list. Boros Dwarf, Boros Dragons and Dimir Control reuse the best-of-three lists from standard-gauntlet.json."
 }

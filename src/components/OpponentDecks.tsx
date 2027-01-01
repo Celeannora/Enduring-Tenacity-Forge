@@ -8,7 +8,7 @@ import { appLog } from "../lib/appLog";
 import { useDialog } from "./ui/useDialog";
 import { IconCheck, IconClose } from "./ui/icons";
 
-function Modal({ titleId, onClose, children, wide }: { titleId: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ titleId, onClose, children, wide }: { titleId: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useDialog(onClose);
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center bg-abyss/70 sm:items-center sm:p-6" onClick={onClose}>
@@ -21,7 +21,7 @@ function Modal({ titleId, onClose, children, wide }: { titleId: string; onClose:
   );
 }
 
-function ModalHeader({ id, title, sub, onClose, closeLabel }: { id: string; title: string; sub?: ReactNode; onClose: () => void; closeLabel: string }) {
+export function ModalHeader({ id, title, sub, onClose, closeLabel }: { id: string; title: string; sub?: ReactNode; onClose: () => void; closeLabel: string }) {
   return (
     <header className="flex items-start justify-between gap-3 border-b hairline p-4">
       <div className="min-w-0">
@@ -79,7 +79,7 @@ export function OpponentDeckDialog({ deck, onClose }: { deck: GauntletArchetype;
   return (
     <Modal titleId="opp-deck-title" onClose={onClose} wide>
       <ModalHeader id="opp-deck-title" title={deck.name} onClose={onClose} closeLabel="Close decklist"
-        sub={<>{mainN} main-deck cards{sideN ? `, ${sideN} in the sideboard` : ""} · {custom ? "Custom opponent deck" : <>{pct(deck.metaShare)} of the Standard meta{deck.sourceUrl && <> · <a className="underline decoration-line-strong underline-offset-2 hover:text-ink" href={deck.sourceUrl} target="_blank" rel="noreferrer">list on MTGGoldfish</a></>}</>}</>} />
+        sub={<>{mainN} main-deck cards{sideN ? `, ${sideN} in the sideboard` : ""} · {custom ? "Custom opponent deck" : <>{deck.metaShare > 0 ? `${pct(deck.metaShare)} of the Standard meta` : "No meta share"}{deck.sourceUrl && <> · <a className="underline decoration-line-strong underline-offset-2 hover:text-ink" href={deck.sourceUrl} target="_blank" rel="noreferrer">source</a></>}</>}</>} />
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {!cards ? <p className="text-sm text-ink-muted">Loading the list...</p> : (
           <div className="columns-1 gap-6 sm:columns-2">
@@ -116,12 +116,12 @@ export function OpponentDeckDialog({ deck, onClose }: { deck: GauntletArchetype;
 }
 
 /** Add an opponent deck from a pasted list or one of the user's saved decks. */
-export function AddOpponentDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (a: GauntletArchetype) => void }) {
+export function AddOpponentDialog({ onClose, onAdded, initialName = "" }: { onClose: () => void; initialName?: string; onAdded: (a: GauntletArchetype) => void }) {
   const savedDecks = useDeckStore((s) => s.savedDecks);
   const loadSavedDecks = useDeckStore((s) => s.loadSavedDecks);
   const add = useCustomOpponents((s) => s.add);
   const [mode, setMode] = useState<"paste" | "saved">("paste");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName);
   const [text, setText] = useState("");
   const [savedId, setSavedId] = useState("");
   const [error, setError] = useState<string | null>(null);

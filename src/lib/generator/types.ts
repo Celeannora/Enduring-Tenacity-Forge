@@ -7,6 +7,7 @@ import type { DeckEntry, ValidationResult } from "../legality";
 import type { MechanicAxis, AxisConfidence } from "./synergyModel";
 import type { ConstructedFormat, PlayEnvironment } from "../formats";
 import type { LiveWinRateDataset } from "../meta/liveWinRate";
+import type { GauntletSnapshot } from "../engine/gauntlet";
 import type { SeedSynergyGraph } from "../analysis/synergyGraph";
 import type { ComboChain } from "../analysis/comboChainDetector";
 import type { VerifiedCombo } from "./comboLookup";
@@ -242,6 +243,8 @@ export interface GenerateOptions {
    * metagame lists. Computed by the generator for Standard when omitted.
    */
   metaProfile?: MetaProfile;
+  /** Bo1 opponent field for scoring and fitness search; defaults to the active or bundled lists. */
+  fieldSnapshot?: GauntletSnapshot;
   /**
    * Opt-in fitness search after generation: swaps cards to raise the modelled
    * win rate (goldfish execution + matchup spread against the bundled field).

@@ -18,7 +18,10 @@ export interface GauntletArchetype {
   id: string;
   name: string;
   colors: string[];
+  /** Share of the field. 0 = selectable, but left out of the weighted rate. */
   metaShare: number;
+  /** Ladder win rate when the source lists one. */
+  ladderWinRate?: number;
   sourceUrl: string;
   main: GauntletCard[];
   side: GauntletCard[];

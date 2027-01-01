@@ -51,8 +51,9 @@ describe("committed gauntlet", () => {
     for (const a of bo1.archetypes) {
       expect(a.main.reduce((n, c) => n + c.qty, 0)).toBe(60);
       expect(a.side).toHaveLength(0);
-      expect(a.metaShare).toBeGreaterThan(0);
+      expect(a.metaShare).toBeGreaterThanOrEqual(0);
     }
+    expect(bo1.archetypes.filter((a) => a.metaShare > 0).length).toBeGreaterThanOrEqual(8);
     expect(new Set(bo1.archetypes.map((a) => a.id)).size).toBe(bo1.archetypes.length);
 
     expect(resolveGauntletMode("auto", false)).toBe("bo1");

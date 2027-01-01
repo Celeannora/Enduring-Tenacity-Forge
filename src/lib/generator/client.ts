@@ -1,3 +1,4 @@
+import { activeBo1Override } from "../engine/gauntletField";
 import type { GenerateMultiResult, GenerateOptions } from "./types";
 import type { CardRecord } from "../types";
 import type { GeneratorWorkerRequest } from "../../workers/generatorWorker";
@@ -147,7 +148,10 @@ export function generateDecksInWorker(
     };
     worker.onmessageerror = () => finish(new Error("Generator worker message could not be decoded."));
     try {
-      worker.postMessage({ type: "generate", requestId, options, allCards } satisfies GeneratorWorkerRequest);
+      // Workers have no localStorage, so send the field the user is testing against.
+      const fieldSnapshot = options.fieldSnapshot ?? activeBo1Override();
+      const workerOptions = fieldSnapshot ? { ...options, fieldSnapshot } : options;
+      worker.postMessage({ type: "generate", requestId, options: workerOptions, allCards } satisfies GeneratorWorkerRequest);
     } catch (error) {
       finish(error instanceof Error ? error : new Error(String(error)));
     }
