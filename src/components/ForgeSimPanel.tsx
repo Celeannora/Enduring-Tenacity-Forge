@@ -17,6 +17,8 @@ import {
   defaultOpponents,
   fetchEngineSession,
   getGauntletSnapshot,
+  getTierField,
+  setTierField,
   hasUpdatedGauntletSnapshots,
   restoreBundledGauntletSnapshots,
   updateGauntletSnapshots,
@@ -40,12 +42,14 @@ import {
   type GauntletMode,
   type MatchupOutcome,
 } from "../lib/engine";
+import type { TierField } from "../lib/engine/gauntletField";
 import { useDeckStore, useMainboardEntries, useSideboardEntries } from "../store/deckStore";
 import { IconAlert, IconCheck, IconChevron, IconClose, IconPlus } from "./ui/icons";
 import { appLog } from "../lib/appLog";
 import { MatchReview } from "./MatchReview";
 import { DeckTuner } from "./DeckTuner";
 import { AddOpponentDialog, OpponentDeckDialog } from "./OpponentDecks";
+import { TierListDialog } from "./TierListDialog";
 import { useCustomOpponents, isCustomOpponent } from "../lib/customOpponents";
 import { deckSignature, useTestStore, type Scope, type RunSummary, type TrialChange } from "../store/testStore";
 import { extractGames, type EvidenceRun } from "../lib/feedback/deckFeedback";
@@ -207,10 +211,15 @@ export function ForgeSimPanel() {
   const activeDeckId = useDeckStore((s) => s.activeDeckId);
   const customOpponents = useCustomOpponents((s) => s.opponents);
   const removeCustom = useCustomOpponents((s) => s.remove);
-  const allOpponents = useMemo(() => [...activeGauntlet.archetypes, ...customOpponents], [activeGauntlet, customOpponents]);
+  const allOpponents = useMemo(() => {
+    // A pasted list used by the tier list already appears there with its share.
+    const inTier = new Set(activeGauntlet.archetypes.filter((a) => a.id.startsWith("tier-")).map((a) => a.name.toLowerCase()));
+    return [...activeGauntlet.archetypes, ...customOpponents.filter((a) => !inTier.has(a.name.toLowerCase()))];
+  }, [activeGauntlet, customOpponents]);
   const [support, setSupport] = useState<EngineSupport[] | null>(null);
   const [viewing, setViewing] = useState<GauntletArchetype | null>(null);
   const [adding, setAdding] = useState(false);
+  const [tierOpen, setTierOpen] = useState(false);
   // First visit or switching between Bo1 and Bo3 gauntlets: keep preset selection aligned with the active field.
   useEffect(() => {
     const st = useTestStore.getState();
@@ -1061,6 +1070,7 @@ export function ForgeSimPanel() {
   const allClose = verdicts.length > 0 && verdicts.every(({ v }) => v === "close" || v === "none");
   const weakest = verdicts.filter(({ v }) => v !== "none").sort((a, b) => (a.o.run.winRate ?? 1) - (b.o.run.winRate ?? 1))[0];
   const ready = engineState.kind === "ready";
+  const tierField = getTierField();
   const compact = results.length > 0 || (running && !autoBusy && !champBusy);
   const blocked = mainCount < minMain
     ? `Your main deck has ${mainCount} of the ${minMain} cards this format needs.`
@@ -1097,6 +1107,19 @@ export function ForgeSimPanel() {
     setGauntletUpdateNotice("Restored the opponent lists bundled with the app.");
   };
 
+  /** Apply a pasted tier list (or null to remove it) and reselect the preset's opponents from the new field. */
+  const applyTierField = (field: TierField | null) => {
+    setTierField(field);
+    setTierOpen(false);
+    setGauntletRevision((revision) => revision + 1);
+    if (field) setGauntletMode("bo1");
+    const archetypes = getGauntletSnapshot(field ? "bo1" : resolvedMode).archetypes;
+    const want = scope === "custom" ? PRESET_DEFAULTS.quick.opponents : presets[scope as PresetId].opponents;
+    if (scope === "custom") setScope("quick");
+    setSelected(defaultOpponents(archetypes, want));
+    appLog.info("test", field ? "Using your pasted tier list as the Bo1 opponents." : "Stopped using the pasted tier list.");
+  };
+
   const undoLatest = async () => {
     if (!latest?.changeSet) return;
     for (const c of latest.changeSet) {
@@ -1125,7 +1148,7 @@ export function ForgeSimPanel() {
           <details className="mt-1 max-w-2xl">
           <summary className="inline-flex min-h-[32px] cursor-pointer items-center text-xs text-ink-muted hover:text-ink">About and update opponent lists</summary>
           <p className="mt-1 text-sm text-ink-subtle">
-            Opponent lists are snapshots, not live queries to deck sites: Arena Bo1 uses Untapped.gg metagame data with representative lists; Tournament Bo3 uses representative MTGGoldfish Standard lists. Update checks for newer snapshots published with the app and saves them on this device for offline use. Auto picks Bo1 without a sideboard and Bo3 when one is present.
+            Opponent lists are snapshots, not live queries to deck sites: Arena Bo1 uses Untapped.gg metagame data with representative lists, plus published lists marked "No share"; "Use a tier list" replaces the shares with ones you paste; Tournament Bo3 uses representative MTGGoldfish Standard lists. Update checks for newer snapshots published with the app and saves them on this device for offline use. Auto picks Bo1 without a sideboard and Bo3 when one is present.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <button
@@ -1205,8 +1228,10 @@ export function ForgeSimPanel() {
                   ))}
                 </div>
                 <span className="text-ink-subtle">
-                  {resolvedMode === "bo1" ? "Arena Bo1 ladder" : "Tournament Bo3"}, {activeGauntlet.updatedAt.slice(0, 10)}
+                  {resolvedMode === "bo1" ? "Arena Bo1 ladder" : "Tournament Bo3"}, {activeGauntlet.updatedAt.slice(0, 10)}{resolvedMode === "bo1" && tierField ? " (your tier list)" : ""}
                 </span>
+                <button type="button" className="btn-secondary" disabled={running} onClick={() => setTierOpen(true)}>{tierField ? "Change tier list" : "Use a tier list"}</button>
+                {tierField && <button type="button" className="btn-ghost" disabled={running} onClick={() => applyTierField(null)}>Remove tier list</button>}
               </div>
             </div>
             <div role="radiogroup" aria-labelledby="sim-setup" className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -1268,7 +1293,7 @@ export function ForgeSimPanel() {
                       <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
                         <input type="checkbox" className="h-4 w-4 shrink-0 accent-gold" checked={selected.includes(a.id)} disabled={running} onChange={() => toggle(a.id)} />
                         <span className="truncate" title={a.name}>{a.name}</span>
-                        <span className={`ml-auto shrink-0 text-xs tabular-nums ${custom ? "text-ember-ink" : "text-ink-subtle"}`}>{custom ? "Custom" : pct(a.metaShare)}</span>
+                        <span className={`ml-auto shrink-0 text-xs tabular-nums ${custom ? "text-ember-ink" : "text-ink-subtle"}`}>{custom ? "Custom" : a.metaShare > 0 ? pct(a.metaShare) : "No share"}</span>
                       </label>
                       <button type="button" className="btn-ghost h-8 shrink-0 px-2 text-xs" onClick={() => setViewing(a)} aria-label={`Decklist for ${a.name}`}>List</button>
                       {custom && (
@@ -1524,6 +1549,7 @@ export function ForgeSimPanel() {
         <DeckTuner results={[]} runs={evidence!.runs} protectedIds={evidence!.seeds} mainEntries={mainEntries} running={running} onRetest={() => void start()} />
       )}
       {reviewing && <MatchReview outcome={reviewing} onClose={() => setReviewing(null)} />}
+      {tierOpen && <TierListDialog onClose={() => setTierOpen(false)} onApply={applyTierField} />}
       {viewing && <OpponentDeckDialog deck={viewing} onClose={() => setViewing(null)} />}
       {adding && <AddOpponentDialog onClose={() => setAdding(false)} onAdded={(a) => { setAdding(false); setScope("custom"); setSelected((s) => [...s, a.id]); }} />}
     </div>

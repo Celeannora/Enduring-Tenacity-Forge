@@ -1,6 +1,7 @@
 import bo3GauntletJson from "../../data/meta/standard-gauntlet.json";
 import bo1GauntletJson from "../../data/meta/standard-bo1-gauntlet.json";
 import type { GauntletSnapshot } from "./gauntlet";
+import type { TierTable } from "../meta/tierList";
 
 export type GauntletMode = "auto" | "bo1" | "bo3";
 export type ResolvedGauntletMode = "bo1" | "bo3";
@@ -8,6 +9,7 @@ export type ResolvedGauntletMode = "bo1" | "bo3";
 const BO3_GAUNTLET = bo3GauntletJson as GauntletSnapshot;
 const BO1_GAUNTLET = bo1GauntletJson as GauntletSnapshot;
 const CACHE_KEY = "etf-gauntlet-snapshots-v1";
+const TIER_KEY = "etf-tier-field-v1";
 const REMOTE_TIMEOUT_MS = 12_000;
 export const GAUNTLET_SNAPSHOT_URLS = {
   bo1: "https://cdn.jsdelivr.net/gh/Celeannora/Enduring-Tenacity-Forge@main/src/data/meta/standard-bo1-gauntlet.json",
@@ -36,6 +38,7 @@ export function isValidGauntletSnapshot(value: unknown): value is GauntletSnapsh
     if (typeof item.name !== "string" || !item.name.trim()) return false;
     if (!Array.isArray(item.colors) || !item.colors.every((color) => typeof color === "string" && /^[WUBRG]$/.test(color))) return false;
     if (typeof item.metaShare !== "number" || !Number.isFinite(item.metaShare) || item.metaShare < 0 || item.metaShare > 1) return false;
+    if (item.ladderWinRate !== undefined && !(typeof item.ladderWinRate === "number" && item.ladderWinRate >= 0 && item.ladderWinRate <= 1)) return false;
     if (typeof item.sourceUrl !== "string" || !/^https?:\/\//i.test(item.sourceUrl)) return false;
     if (!validBoard(item.main) || !validBoard(item.side)) return false;
     const mainCount = item.main.reduce((sum, card) => sum + card.qty, 0);
@@ -65,6 +68,43 @@ function readSavedPair(): GauntletPair | null {
 
 let updatedPair: GauntletPair | null = readSavedPair();
 
+/** A Bo1 field built from a tier list the user pasted, with the rows it came from. */
+export interface TierField { table: TierTable; snapshot: GauntletSnapshot }
+
+function readTierField(): TierField | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const stored: unknown = JSON.parse(localStorage.getItem(TIER_KEY) ?? "null");
+    if (!isRecord(stored) || !isValidGauntletSnapshot(stored.snapshot) || !isRecord(stored.table)) return null;
+    const { rows, totalMatches } = stored.table;
+    if (typeof totalMatches !== "number" || !Array.isArray(rows) || !rows.every((r) =>
+      isRecord(r) && typeof r.name === "string" && typeof r.winRate === "number" && typeof r.matches === "number")) return null;
+    return { table: stored.table as unknown as TierTable, snapshot: stored.snapshot };
+  } catch {
+    return null;
+  }
+}
+
+let tierField: TierField | null = readTierField();
+
+export function getTierField(): TierField | null { return tierField; }
+
+/** Use (and save) a pasted tier list as the Bo1 field, or pass null to go back to the normal lists. */
+export function setTierField(field: TierField | null): void {
+  if (field && !isValidGauntletSnapshot(field.snapshot)) throw new Error("This tier list could not be turned into an opponent field.");
+  tierField = field;
+  try {
+    if (field) localStorage.setItem(TIER_KEY, JSON.stringify(field));
+    else localStorage.removeItem(TIER_KEY);
+  } catch { /* keep it for this session */ }
+}
+
+/** The Bo1 lists without a pasted tier list applied. */
+export function getBaseBo1Snapshot(): GauntletSnapshot { return updatedPair?.bo1 ?? BO1_GAUNTLET; }
+
+/** The Bo1 field when it differs from the bundled one. Web workers cannot read it themselves, so callers pass it along. */
+export function activeBo1Override(): GauntletSnapshot | undefined { return tierField?.snapshot ?? updatedPair?.bo1; }
+
 /**
  * Resolve `auto` to Bo1 without a sideboard, or Bo3 with one. Explicit modes
  * always take precedence.
@@ -74,10 +114,10 @@ export function resolveGauntletMode(mode: GauntletMode, hasSideboard: boolean): 
   return hasSideboard ? "bo3" : "bo1";
 }
 
-/** Return the downloaded-and-cached snapshot when available, otherwise the bundled baseline. */
+/** Return the pasted tier list (Bo1) or the downloaded-and-cached snapshot when available, otherwise the bundled baseline. */
 export function getGauntletSnapshot(mode: ResolvedGauntletMode): GauntletSnapshot {
   return mode === "bo1"
-    ? updatedPair?.bo1 ?? BO1_GAUNTLET
+    ? tierField?.snapshot ?? getBaseBo1Snapshot()
     : updatedPair?.bo3 ?? BO3_GAUNTLET;
 }
 

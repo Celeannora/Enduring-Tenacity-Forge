@@ -653,7 +653,7 @@ function generateOne(
   // Bo1 gauntlet, derived from card data. Drives interaction scoring and floors.
   let metaProfile = options.metaProfile;
   if (!metaProfile && (options.format === "standard" || options.format === undefined)) {
-    metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), allCards) ?? undefined;
+    metaProfile = buildMetaProfile(options.fieldSnapshot ?? getGauntletSnapshot("bo1"), allCards) ?? undefined;
   }
   if (metaProfile && metaProfile.resolvedShare >= 0.5) {
     reasoning.push(
@@ -1468,7 +1468,7 @@ function generateOne(
     enforceLandFloor(list, landBudget, effectiveColors, allCards, lockedIds, targetMainboardSize, reasoning));
   if (effectiveOptions.fitnessSearch) {
     const field = buildFieldProfiles(
-      resolveFieldDecks(getGauntletSnapshot("bo1").archetypes as unknown as FieldDeckSource[], allCards),
+      resolveFieldDecks((effectiveOptions.fieldSnapshot ?? getGauntletSnapshot("bo1")).archetypes as unknown as FieldDeckSource[], allCards),
     );
     const basics = allCards.filter((c) => /^Basic Land/.test(c.typeLine) && !/Snow/.test(c.typeLine) && c.name !== "Wastes" && effectiveColors.some((k) => c.producedManaJson?.includes(`"${k}"`)));
     const found = fitnessSearch(finalEntries, {
