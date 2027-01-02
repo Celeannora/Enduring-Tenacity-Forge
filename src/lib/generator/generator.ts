@@ -19,6 +19,7 @@ import { normalizeCompositionTargets, fitInitialCurve, compositionWarnings } fro
 import { buildPool } from "./pool";
 import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCmcFor } from "./weights";
 import { surrogateMetrics } from "./surrogate";
+import { manaBaseScore, solveLands } from "./landSolver";
 import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction, isEarlySweeper, isInstantInteraction } from "./interaction";
 import { buildMetaProfile } from "../meta/metaProfile";
 import { fitnessSearch } from "./fitnessSearch";
@@ -1427,6 +1428,8 @@ function generateOne(
       ...found.log.map((l) => `  Fitness swap ${l}`),
     );
   }
+  // Last, so better lands never change which threats the search above picks.
+  finalEntries = retuneLands(finalEntries, allCards, effectiveColors, lockedIds, effectiveOptions, reasoning);
   const surrogate = surrogateMetrics(finalEntries, { trials: 1500, plan: effectiveOptions.comboPlan });
   reasoning.push(
     `Early-game surrogate (${surrogate.trials} games): play by T2 ${(surrogate.playByTurn2 * 100).toFixed(0)}%, mana used T1-5 ${(surrogate.manaEfficiency * 100).toFixed(0)}%, land stumble ${(surrogate.stumbleRate * 100).toFixed(0)}%, answer by T4 ${(surrogate.answerByTurn4 * 100).toFixed(0)}%, two answers by T5 ${(surrogate.twoAnswersByTurn5 * 100).toFixed(0)}%` +
@@ -1944,6 +1947,33 @@ function recommendedBasicLandReserve(colors: ManaColor[], totalLandTarget: numbe
   const reserve = Math.max(floor, Math.ceil(totalLandTarget * ratio));
 
   return Math.min(totalLandTarget, cap, reserve);
+}
+
+/** Re-solve every unlocked land against the finished spell list, keeping the land count. */
+export function retuneLands(
+  entries: DeckEntry[], allCards: CardRecord[], colors: ManaColor[], lockedIds: Set<string>,
+  options: GenerateOptions, reasoning: string[],
+): DeckEntry[] {
+  const isLand = (e: DeckEntry) => e.card.typeLine.includes("Land");
+  const main = entries.filter((e) => e.board === "main");
+  const spells = main.filter((e) => !isLand(e));
+  const movable = (e: DeckEntry) => isLand(e) && !e.quantityLocked && !lockedIds.has(e.card.oracleId);
+  const count = main.filter(movable).reduce((n, e) => n + e.quantity, 0);
+  const size = main.reduce((n, e) => n + e.quantity, 0);
+  const targets = classifyColorRoles(recommendColorSources(spells, countMainLands(main)), spells, size);
+  if (targets.length < 2 || count === 0) return entries;
+  const fixed = main.filter((e) => isLand(e) && !movable(e));
+  // Only colours the spells actually use: identity-only colours never earn a land.
+  const needed = colors.filter((c) => targets.some((t) => t.color === c));
+  if (needed.length < 2) return entries;
+  const basics = Object.fromEntries(needed.map((c) => [c, resolveBasicLand(allCards, BASIC_BY_COLOR[c])]));
+  const solved = solveLands({ spells, fixed, allCards, colors: needed, basics, count, format: options.format });
+  const next = [...spells, ...fixed, ...solved, ...entries.filter((e) => e.board !== "main")];
+  const before = manaBaseScore(entries);
+  const after = manaBaseScore(next);
+  if (solved.reduce((n, e) => n + e.quantity, 0) !== count || after <= before + 1e-6) return entries;
+  reasoning.push(`Mana base: re-solved ${count} land(s) for the final spells; on-time casting score ${(before * 100).toFixed(1)} -> ${(after * 100).toFixed(1)}`);
+  return next;
 }
 
 function mergeSeedColors(colors: ManaColor[], seed: DeckEntry[]): ManaColor[] {
