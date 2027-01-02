@@ -36,6 +36,7 @@ const HELP = [
   "  --discovery-seed <n>     Reproducible uint32 seed (default 12648430).",
   "  --max-ms <n>             Optional soft discovery deadline between builds (1..600000).",
   `  --fitness [n]            Standard only: model-based swaps (default 250, max ${MAX_FITNESS_EVALUATIONS}).`,
+  "  --upgrade-removal        Apply the cheaper removal swaps each build reports.",
   "  --fitness-mode <mode>    With --fitness: single (default) or package.",
   "  --no-quantity-synergy    Disable quantity-aware synergy for comparisons.",
   "  --strategy-scoring       Opt into the experimental evaluator for --discover or --fitness.",
@@ -62,6 +63,7 @@ interface Args {
   maxMs?: number;
   discoverySeed?: number;
   fitnessMode?: "single" | "package";
+  upgradeRemoval?: boolean;
   quantitySynergy?: boolean;
   strategyScoring?: boolean;
   fitness: number;
@@ -130,6 +132,7 @@ function parseArgs(argv: string[]): Args {
       case "--discovery-seed": args.discoverySeed = integer(0, 0xffffffff); break;
       case "--no-quantity-synergy": args.quantitySynergy = false; break;
       case "--strategy-scoring": args.strategyScoring = true; break;
+      case "--upgrade-removal": args.upgradeRemoval = true; break;
       case "--fitness-mode": {
         const mode = next();
         if (mode !== "single" && mode !== "package") throw new Error("--fitness-mode must be single or package");
@@ -230,6 +233,7 @@ async function main(): Promise<void> {
 
   if (args.format === "standard") {
     options.metaProfile = buildMetaProfile(getGauntletSnapshot("bo1"), profilePool) ?? undefined;
+    if (args.upgradeRemoval) options.upgradeRemoval = true;
     if (args.fitness > 0) options.fitnessSearch = { iterations: args.fitness, mode: args.fitnessMode };
     console.error(options.metaProfile ? "Field profile: built from the bundled Bo1 gauntlet" : "Field profile: unavailable");
   }
@@ -276,7 +280,7 @@ async function main(): Promise<void> {
   }
   const decklist = exportGeneratedDeck(result, index, args.name);
   const total = result.validation?.mainCount;
-  const comboReasoning = result.diagnostics.reasoning.filter((line) => /combo|playability|interaction|discovery|fitness/i.test(line));
+  const comboReasoning = result.diagnostics.reasoning.filter((line) => /combo|playability|interaction|discovery|fitness|removal|mana base/i.test(line));
   for (const line of comboReasoning) console.error(`Reasoning: ${line}`);
   console.error(`Deck: ${total} cards, deck score ${result.diagnostics.deckScore.toFixed(0)}`);
 

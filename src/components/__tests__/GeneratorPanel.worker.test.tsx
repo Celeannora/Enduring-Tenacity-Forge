@@ -414,6 +414,13 @@ describe("GeneratorPanel worker dispatch", () => {
     } finally { unsubscribe(); }
   });
 
+  it("sends removal upgrades only when the switch is on", async () => {
+    await toggle("upgrade-removal");
+    await click("Red");
+    await click("Generate Deck");
+    expect(MockGeneratorWorker.instances[0].request!.options.upgradeRemoval).toBe(true);
+  });
+
   it("never sends Standard package fitness after a switch to Modern", async () => {
     await toggle("search-packages");
     const format = container.querySelector<HTMLSelectElement>('[data-testid="gen-format"]')!;

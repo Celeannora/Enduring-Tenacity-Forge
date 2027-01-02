@@ -198,6 +198,7 @@ export function GeneratorPanel() {
   const [discover, setDiscover] = useState(false);
   const [fixedArchetype, setFixedArchetype] = useState(false);
   const [searchPackages, setSearchPackages] = useState(false);
+  const [upgradeRemoval, setUpgradeRemoval] = useState(false);
   const discoveryEnabled = engine === "offline" && discover;
   const [speed, setSpeed] = useState<SpeedProfile | "">("");
   const [spellRatio, setSpellRatio] = useState<SpellRatio | "">("");
@@ -653,6 +654,7 @@ export function GeneratorPanel() {
           discovery: { ...DISCOVERY_LIMITS, fixedArchetype, fixedColors: colorlessOnly || colors.length > 0 },
         } : {}),
         ...(engine === "offline" && format === "standard" && searchPackages ? { fitnessSearch: { iterations: 12, mode: "package" as const } } : {}),
+        ...(engine === "offline" && format === "standard" && upgradeRemoval ? { upgradeRemoval: true } : {}),
         ...currentDeck,
         seedPolicy: deriveSeedPolicy(),
         speed: effectiveSpeed || undefined,
@@ -1074,6 +1076,13 @@ export function GeneratorPanel() {
                 <input type="checkbox" checked={searchPackages} data-testid="search-packages"
                   onChange={(e) => setSearchPackages(e.target.checked)} />
                 Try card packages together (score up to 12 moves per refined list)
+              </label>
+            )}
+            {format === "standard" && (
+              <label className="flex min-h-9 items-center gap-2 text-xs">
+                <input type="checkbox" checked={upgradeRemoval} data-testid="upgrade-removal"
+                  onChange={(e) => setUpgradeRemoval(e.target.checked)} />
+                Swap weak removal for cheaper removal (not shown to win more in simulated games)
               </label>
             )}
           </div>
