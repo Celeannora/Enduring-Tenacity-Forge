@@ -302,6 +302,8 @@ export interface GenerateOptions {
    * win rate (goldfish execution + matchup spread against the bundled field).
    */
   fitnessSearch?: { iterations?: number; seed?: number; mode?: "single" | "package" };
+  /** Apply the cheaper or wider-reaching removal swaps that every build reports. Off by default. */
+  upgradeRemoval?: boolean;
 }
 
 

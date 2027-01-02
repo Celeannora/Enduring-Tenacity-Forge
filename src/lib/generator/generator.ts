@@ -19,7 +19,9 @@ import { normalizeCompositionTargets, fitInitialCurve, compositionWarnings } fro
 import { buildPool } from "./pool";
 import { buildScoreBreakdown, cardScore, cardScoreDetail, deckScore, targetAvgCmcFor } from "./weights";
 import { surrogateMetrics } from "./surrogate";
-import { countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction, isEarlySweeper, isInstantInteraction } from "./interaction";
+import { manaBaseScore, solveLands } from "./landSolver";
+import { answerCost, answerQuality, isFlexibleAnswer } from "./answerQuality";
+import { classifyInteraction, countInteraction, hasSelfDrain, interactionTarget, interactionValue, isCheapInteraction, isEarlySweeper, isInstantInteraction } from "./interaction";
 import { buildMetaProfile } from "../meta/metaProfile";
 import { fitnessSearch } from "./fitnessSearch";
 import { buildFieldProfiles } from "./fitness";
@@ -1427,6 +1429,13 @@ function generateOne(
       ...found.log.map((l) => `  Fitness swap ${l}`),
     );
   }
+  // Last, so removal and lands never change which threats the search above picks.
+  // Always reported; applied only on request, because the swaps did not win more simulated games.
+  const upgraded = finalEntries.map((e) => ({ ...e }));
+  const removalSwaps = upgradeInteraction(upgraded, pool, lockedIds, effectiveOptions, targetAvgCmc);
+  if (removalSwaps && options.upgradeRemoval) finalEntries = upgraded;
+  if (removalSwaps) reasoning.push(`${options.upgradeRemoval ? "Removal upgrade applied" : "Better removal available (not applied)"}: ${removalSwaps}`);
+  finalEntries = retuneLands(finalEntries, allCards, effectiveColors, lockedIds, effectiveOptions, reasoning);
   const surrogate = surrogateMetrics(finalEntries, { trials: 1500, plan: effectiveOptions.comboPlan });
   reasoning.push(
     `Early-game surrogate (${surrogate.trials} games): play by T2 ${(surrogate.playByTurn2 * 100).toFixed(0)}%, mana used T1-5 ${(surrogate.manaEfficiency * 100).toFixed(0)}%, land stumble ${(surrogate.stumbleRate * 100).toFixed(0)}%, answer by T4 ${(surrogate.answerByTurn4 * 100).toFixed(0)}%, two answers by T5 ${(surrogate.twoAnswersByTurn5 * 100).toFixed(0)}%` +
@@ -1944,6 +1953,33 @@ function recommendedBasicLandReserve(colors: ManaColor[], totalLandTarget: numbe
   const reserve = Math.max(floor, Math.ceil(totalLandTarget * ratio));
 
   return Math.min(totalLandTarget, cap, reserve);
+}
+
+/** Re-solve every unlocked land against the finished spell list, keeping the land count. */
+export function retuneLands(
+  entries: DeckEntry[], allCards: CardRecord[], colors: ManaColor[], lockedIds: Set<string>,
+  options: GenerateOptions, reasoning: string[],
+): DeckEntry[] {
+  const isLand = (e: DeckEntry) => e.card.typeLine.includes("Land");
+  const main = entries.filter((e) => e.board === "main");
+  const spells = main.filter((e) => !isLand(e));
+  const movable = (e: DeckEntry) => isLand(e) && !e.quantityLocked && !lockedIds.has(e.card.oracleId);
+  const count = main.filter(movable).reduce((n, e) => n + e.quantity, 0);
+  const size = main.reduce((n, e) => n + e.quantity, 0);
+  const targets = classifyColorRoles(recommendColorSources(spells, countMainLands(main)), spells, size);
+  if (targets.length < 2 || count === 0) return entries;
+  const fixed = main.filter((e) => isLand(e) && !movable(e));
+  // Only colours the spells actually use: identity-only colours never earn a land.
+  const needed = colors.filter((c) => targets.some((t) => t.color === c));
+  if (needed.length < 2) return entries;
+  const basics = Object.fromEntries(needed.map((c) => [c, resolveBasicLand(allCards, BASIC_BY_COLOR[c])]));
+  const solved = solveLands({ spells, fixed, allCards, colors: needed, basics, count, format: options.format });
+  const next = [...spells, ...fixed, ...solved, ...entries.filter((e) => e.board !== "main")];
+  const before = manaBaseScore(entries);
+  const after = manaBaseScore(next);
+  if (solved.reduce((n, e) => n + e.quantity, 0) !== count || after <= before + 1e-6) return entries;
+  reasoning.push(`Mana base: re-solved ${count} land(s) for the final spells; on-time casting score ${(before * 100).toFixed(1)} -> ${(after * 100).toFixed(1)}`);
+  return next;
 }
 
 function mergeSeedColors(colors: ManaColor[], seed: DeckEntry[]): ManaColor[] {
@@ -2597,6 +2633,60 @@ export function enforceInteractionFloor(
   );
 }
 
+
+/**
+ * Trade clunky answers for better ones without changing how many the deck runs.
+ * The floor above only counts answers, so a deck could meet it with slow or
+ * narrow cards while one-mana removal sat unused. Only plain removal spells are
+ * traded; creatures and card-drawing answers do a second job and are left alone.
+ */
+export function upgradeInteraction(
+  entries: DeckEntry[], pool: CardRecord[], lockedIds: Set<string>, options: GenerateOptions,
+  targetAvgCmc: number,
+): string | null {
+  if (!interactionTarget(options.metaProfile, options.archetype, generationMainboardSize(options))) return null;
+  const preferred = new Set(options.preferEntries?.map((e) => e.card.oracleId));
+  const spells = entries.filter((e) => e.board === "main" && !e.card.typeLine.includes("Land"));
+  const pips = new Map<string, number>();
+  let pipTotal = 0;
+  const pipsOf = (c: CardRecord) => [...(c.manaCost ?? "").split("//")[0].matchAll(/\{([WUBRG])\}/g)].map((m) => m[1]);
+  for (const e of spells) for (const p of pipsOf(e.card)) { pips.set(p, (pips.get(p) ?? 0) + e.quantity); pipTotal += e.quantity; }
+  // A one-drop in a colour the deck barely plays is not a turn-one play.
+  const castable = (c: CardRecord) => pipsOf(c).reduce((m, p) => Math.min(m, 0.5 + 0.5 * Math.min(1, (pips.get(p) ?? 0) / (pipTotal || 1) / 0.25)), 1);
+  const value = (c: CardRecord) => answerQuality(c, options.metaProfile) * castable(c);
+  // Creatures and card draw do a second job, so only single-purpose answers are traded.
+  const plain = (c: CardRecord) => ["spot", "edict"].includes(classifyInteraction(c).kind) && !/Creature|Land/.test(c.typeLine.split("//")[0]) && !isCardFlow(c);
+  // A permanent that answers at its printed cost stays useful afterwards; one that needs more mana first is traded.
+  const tradable = (c: CardRecord) => plain(c) && !isFlexibleAnswer(c) &&
+    (/Instant|Sorcery/.test(c.typeLine.split("//")[0]) || answerCost(c).cmc > c.cmc);
+  const cap = (c: CardRecord) => Math.min(maxCopiesForCard(c, options.format), 4);
+  const copies = (c: CardRecord) => entries.filter((e) => e.board === "main" && e.card.oracleId === c.oracleId).reduce((n, e) => n + e.quantity, 0);
+  const candidates = pool
+    .filter((c) => plain(c) && classifyInteraction(c).kind === "spot" && !isNarrowAnswer(c))
+    .map((c) => ({ c, v: value(c), s: cardScore(c, entries, options, targetAvgCmc) }))
+    .filter((x) => Number.isFinite(x.s))
+    .sort((a, b) => b.v - a.v || b.s - a.s || a.c.oracleId.localeCompare(b.c.oracleId));
+  const swaps = new Map<string, number>();
+  for (let guard = 0; guard < 16; guard++) {
+    const victim = entries
+      .filter((e) => e.board === "main" && e.quantity > 0 && !e.quantityLocked && !lockedIds.has(e.card.oracleId) && !preferred.has(e.card.oracleId) && tradable(e.card))
+      .map((e) => ({ e, v: value(e.card) }))
+      .sort((a, b) => a.v - b.v || a.e.card.oracleId.localeCompare(b.e.card.oracleId))[0];
+    // Equal-cost swaps are noise at this resolution: only move to a cheaper answer, or away from a poor one.
+    const cost = victim ? answerCost(victim.e.card).cmc : 0;
+    const pick = victim && candidates.find((x) => x.c.oracleId !== victim.e.card.oracleId && copies(x.c) < cap(x.c) &&
+      x.v >= victim.v + (answerCost(x.c).cmc < cost ? 0.12 : 0.35));
+    if (!victim || !pick) break;
+    victim.e.quantity -= 1;
+    if (victim.e.quantity <= 0) entries.splice(entries.indexOf(victim.e), 1);
+    const existing = entries.find((e) => e.board === "main" && e.card.oracleId === pick.c.oracleId);
+    if (existing) existing.quantity += 1;
+    else entries.push({ card: pick.c, quantity: 1, board: "main" });
+    const key = `-${victim.e.card.name} +${pick.c.name}`;
+    swaps.set(key, (swaps.get(key) ?? 0) + 1);
+  }
+  return swaps.size ? [...swaps].map(([k, n]) => `${n}x ${k}`).join("; ") : null;
+}
 
 /**
  * Final human-playability gate. Trades the worst offenders (narrow answers over
